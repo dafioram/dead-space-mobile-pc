@@ -336,6 +336,18 @@ void test_dynamic_control_prompts() {
     const auto kb_split = make_bindings(false, false, "A", kb_map);
 
     std::string out;
+    // Guest Hud::m_stompSlashMode ([hud + 0x220]): 0 = slash (upward arrow), 1 = stomp (downward arrow).
+    require(input::swipe_context_for_hud_mode(static_cast<std::uint8_t>(input::HudStompSlashMode::slash)) ==
+                SwipePromptContext::slash,
+            "HudStompSlashMode::slash (0) maps to SwipePromptContext::slash");
+    require(input::swipe_context_for_hud_mode(static_cast<std::uint8_t>(input::HudStompSlashMode::stomp)) ==
+                SwipePromptContext::stomp,
+            "HudStompSlashMode::stomp (1) maps to SwipePromptContext::stomp");
+    require(input::format_prompt("SWIPE", kb_split, input::swipe_context_for_hud_mode(0), out) && out == "Press V",
+            "guest mode 0 (slash) formats as Melee key (V), not Stomp");
+    require(input::format_prompt("SWIPE", kb_split, input::swipe_context_for_hud_mode(1), out) && out == "Press Space",
+            "guest mode 1 (stomp) formats as Stomp key (Space)");
+
     // Context-aware SWIPE: stomp vs. slash vs. grapple struggle on keyboard.
     require(input::format_prompt("SWIPE", kb_split, SwipePromptContext::stomp, out) && out == "Press Space",
             "KB stomp arrow uses Space");

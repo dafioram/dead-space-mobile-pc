@@ -535,9 +535,8 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
 
 void on_render_stomp_slash_swipe(cpu::Ctx& c) {
     const u32 hud = c.reg(0);
-    if (hud >= 0x10000 && mem::range_mapped(hud + 0x220, 1)) {
-        g_swipe_ctx.store(mem::r8(hud + 0x220) == 0 ? input::SwipePromptContext::stomp
-                                                    : input::SwipePromptContext::slash,
+    if (hud >= 0x10000 && mem::range_mapped(hud + input::kHudStompSlashModeOffset, 1)) {
+        g_swipe_ctx.store(input::swipe_context_for_hud_mode(mem::r8(hud + input::kHudStompSlashModeOffset)),
                           std::memory_order_relaxed);
     }
 }

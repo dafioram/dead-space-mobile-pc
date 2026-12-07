@@ -14,15 +14,33 @@
 
 namespace input {
 
+// Guest Hud stomp/slash arrow mode byte at [hud + 0x220]:
+//   - slash (0): written by Hud::triggerSlashSuccess (0x69b98); renderHUDStompSlashSwipe
+//                rotates the arrow by pi (pointing up, e.g. power switches).
+//   - stomp (1): written by Hud::triggerStompSuccess (0x69bdc); renderHUDStompSlashSwipe
+//                draws the arrow at 0 rad (pointing down, e.g. crates/corpses).
+inline constexpr std::uint32_t kHudStompSlashModeOffset = 0x220u;
+
+enum class HudStompSlashMode : std::uint8_t {
+    slash = 0,
+    stomp = 1,
+};
+
 // The game's HUD reuses the single string ID "SWIPE" for three distinct actions:
-//   - stomp:    Hud::renderHUDStompSlashSwipe with [hud + 0x220] == 0 (downward arrow)
-//   - slash:    Hud::renderHUDStompSlashSwipe with [hud + 0x220] != 0 (horizontal arrow)
+//   - slash:    Hud::renderHUDStompSlashSwipe with HudStompSlashMode::slash (upward arrow)
+//   - stomp:    Hud::renderHUDStompSlashSwipe with HudStompSlashMode::stomp (downward arrow)
 //   - struggle: Hud::renderHUDSwipe (Necromorph grab / swarm QTE)
 enum class SwipePromptContext {
     struggle,
     stomp,
     slash,
 };
+
+inline constexpr SwipePromptContext swipe_context_for_hud_mode(std::uint8_t raw_mode) {
+    return raw_mode == static_cast<std::uint8_t>(HudStompSlashMode::slash)
+               ? SwipePromptContext::slash
+               : SwipePromptContext::stomp;
+}
 
 struct PromptBindings {
     bool combine_kinesis = false;
