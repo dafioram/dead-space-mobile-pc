@@ -105,6 +105,16 @@ inline SpatialGains compute_spatial_gains(int mode, const Vec3& listener_pos, co
 
 class Mixer {
 public:
+    struct Stats {
+        std::uint64_t sfx_started = 0;
+        std::uint64_t vo_started = 0;
+        std::uint64_t music_started = 0;
+        std::uint64_t voices_stolen = 0;
+        std::size_t peak_sfx_voices = 0;
+        std::uint64_t mixed_frames = 0;
+        std::uint64_t callbacks = 0;
+    };
+
     explicit Mixer(std::uint32_t output_rate = 44100) : output_rate_(output_rate ? output_rate : 44100) {}
 
     void set_output_rate(std::uint32_t rate) {
@@ -225,6 +235,7 @@ public:
             }
         }
 
+        const bool stole = slot->active;
         const int handle = next_handle_++;
         if (next_handle_ <= 0) next_handle_ = 1;
 
@@ -244,6 +255,13 @@ public:
         slot->cur_r = sg.right;
         slot->target_l = sg.left;
         slot->target_r = sg.right;
+        ++stats_.sfx_started;
+        if (stole) ++stats_.voices_stolen;
+        std::size_t active_now = 0;
+        for (const auto& v : sfx_) {
+            if (v.active && !v.stopping) ++active_now;
+        }
+        if (active_now > stats_.peak_sfx_voices) stats_.peak_sfx_voices = active_now;
         return handle;
     }
 
@@ -268,6 +286,7 @@ public:
         vo_.target_l = sfx_volume_;
         vo_.target_r = sfx_volume_;
         pending_vo_next_ = next_event;
+        ++stats_.vo_started;
     }
 
     // Pops the next chained VO event name once the active VO completes.
@@ -299,6 +318,7 @@ public:
         music_.cur_r = 0.0f;
         music_.target_l = music_volume_;
         music_.target_r = music_volume_;
+        ++stats_.music_started;
     }
 
     void stop_music() {
@@ -380,6 +400,19 @@ public:
         return n;
     }
 
+    Stats stats() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        Stats s = stats_;
+        s.mixed_frames = mixed_frames_;
+        return s;
+    }
+
+    void reset_stats() {
+        std::lock_guard<std::mutex> lk(mu_);
+        stats_ = Stats{};
+        mixed_frames_ = 0;
+    }
+
     // Renders `frames` stereo int16 frames into `out_interleaved` (2 * frames int16_t values).
     void mix_s16(std::int16_t* out_interleaved, std::size_t frames) {
         if (!out_interleaved || frames == 0) return;
@@ -392,6 +425,7 @@ public:
             if (v.active) mix_voice_locked(v, frames, false);
         }
         mixed_frames_ += frames;
+        ++stats_.callbacks;
 
         // Soft limiter (linear up to +/-0.85, smooth tanh knee above) to prevent harsh clipping.
         for (std::size_t i = 0; i < frames * 2; ++i) {
@@ -529,6 +563,7 @@ private:
     int next_handle_ = 1;
     std::uint64_t seq_ = 0;
     std::uint64_t mixed_frames_ = 0;
+    Stats stats_{};
     std::vector<float> mix_buf_;
 };
 

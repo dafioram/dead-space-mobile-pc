@@ -247,6 +247,37 @@ void test_fsb_library_and_playback() {
     require_ok(out[9500 * 2] > 2000, "looped FSB4 clip produces steady non-zero output");
 }
 
+void test_mixer_stats_and_reset() {
+    audio_mixer::Mixer mixer(48000);
+    auto clip = make_dc_clip(4800, 0.25f, 48000, 1, false);
+
+    // Fill all 48 slots + steal 2 more.
+    for (int i = 0; i < int(audio_mixer::kMaxSfxVoices) + 2; ++i) {
+        const int h = mixer.play_sfx("ev_" + std::to_string(i), clip, 0, {}, 5.0f, 30.0f);
+        require_ok(h >= 0, "play_sfx succeeded");
+    }
+    mixer.play_vo("vo_1", "", clip);
+    mixer.play_music("mus_1", clip);
+
+    std::vector<std::int16_t> out(512 * 2);
+    mixer.mix_s16(out.data(), 512);
+    mixer.mix_s16(out.data(), 512);
+
+    const auto st = mixer.stats();
+    require_ok(st.sfx_started == audio_mixer::kMaxSfxVoices + 2, "sfx_started counts all started voices");
+    require_ok(st.voices_stolen == 2, "voices_stolen tracks steals past kMaxSfxVoices");
+    require_ok(st.peak_sfx_voices == audio_mixer::kMaxSfxVoices, "peak_sfx_voices tracks high-water mark");
+    require_ok(st.vo_started == 1 && st.music_started == 1, "vo_started and music_started tracked");
+    require_ok(st.callbacks == 2 && st.mixed_frames == 1024, "callbacks and mixed_frames tracked");
+
+    mixer.reset_stats();
+    const auto cleared = mixer.stats();
+    require_ok(cleared.sfx_started == 0 && cleared.vo_started == 0 && cleared.music_started == 0 &&
+                   cleared.voices_stolen == 0 && cleared.peak_sfx_voices == 0 && cleared.callbacks == 0 &&
+                   cleared.mixed_frames == 0,
+               "reset_stats zeroes all mixer counters");
+}
+
 }  // namespace
 
 int main() {
@@ -255,6 +286,7 @@ int main() {
     test_vo_chaining_and_looping();
     test_output_rate_and_buffer_frames();
     test_fsb_library_and_playback();
+    test_mixer_stats_and_reset();
     std::puts("audio_mixer_tests: PASS");
     return 0;
 }

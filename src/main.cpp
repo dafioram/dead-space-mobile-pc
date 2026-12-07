@@ -256,6 +256,7 @@ int main(int argc, char** argv) {
             native_audio::set_dump_path(p.c_str());
         }
         else if (a == "--native-audio") native_audio::set_requested(true);
+        else if (a == "--legacy-audio") native_audio::set_requested(false);
         else if (a == "--data") data = next();
         else if (a == "--no-save") no_save = true;
         else if (a == "--unlock-hard") unlock_hard::set_requested(true);
