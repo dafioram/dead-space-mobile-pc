@@ -2,10 +2,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
 #include "fsb4.h"
+#include "host_file.h"
+#include "ipad_textures.h"
 #include "m3g_image.h"
 #include "tex_decode.h"
 
@@ -249,12 +252,140 @@ void test_fsb4_reader() {
     assert(!fsb4::parse_bank(bank.data(), bank.size(), samples, &err));
 }
 
+void write_file_bytes(const std::filesystem::path& p, const std::vector<std::uint8_t>& bytes) {
+    std::filesystem::create_directories(p.parent_path());
+    std::FILE* f = host_file::open(host_file::utf8(p), "wb");
+    assert(f != nullptr);
+    assert(std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size());
+    std::fclose(f);
+}
+
+std::vector<std::uint8_t> make_pvrtc4_solid(int w, int h, int r5, int g5, int b4) {
+    const int blocks = ((w < 8 ? 8 : w) / 4) * ((h < 8 ? 8 : h) / 4);
+    const std::uint32_t col = pack_opaque_a(r5, g5, b4) | pack_opaque_b(0, 0, 0);
+    std::vector<std::uint8_t> raw;
+    raw.reserve(std::size_t(blocks) * 8u);
+    for (int i = 0; i < blocks; ++i) {
+        wr32(raw, 0x00000000u);  // all color A
+        wr32(raw, col);
+    }
+    return raw;
+}
+
+void test_ipad_textures_index_and_decode() {
+    namespace fs = std::filesystem;
+
+    // 1. Level-0 info mapping & upload hash consistency.
+    std::uint32_t gl_fmt = 0;
+    std::size_t bytes = 0;
+    assert(ipad_textures::android_m3g_level0_info(99, 8, 4, gl_fmt, bytes) && gl_fmt == 0x1907u && bytes == 96);
+    assert(ipad_textures::android_m3g_level0_info(100, 8, 4, gl_fmt, bytes) && gl_fmt == 0x1908u && bytes == 128);
+    assert(ipad_textures::android_m3g_level0_info(116, 8, 8, gl_fmt, bytes) && gl_fmt == tex_decode::k_ETC1_RGB8 && bytes == 32);
+    assert(ipad_textures::android_m3g_level0_info(120, 8, 8, gl_fmt, bytes) && gl_fmt == tex_decode::k_ATC_RGB && bytes == 32);
+    assert(ipad_textures::android_m3g_level0_info(121, 8, 8, gl_fmt, bytes) && gl_fmt == tex_decode::k_ATC_RGBA_EXPLICIT && bytes == 64);
+    assert(!ipad_textures::android_m3g_level0_info(125, 8, 8, gl_fmt, bytes));
+
+    // Verify level-0 hash ignores trailing mip data in Android M3G pixel buffer.
+    std::vector<std::uint8_t> etc_l0(32, 0x3Au);
+    std::vector<std::uint8_t> etc_with_mips = etc_l0;
+    etc_with_mips.resize(32 + 8 + 8, 0xCCu);
+    auto m3g_etc = build_m3g_image(116, 8, 8, etc_with_mips);
+    std::uint64_t hash_etc = 0;
+    m3g_image::Image2D parsed_etc;
+    assert(ipad_textures::compute_m3g_upload_hash(m3g_etc.data(), m3g_etc.size(), hash_etc, parsed_etc));
+    assert(hash_etc == ktx::fnv1a_64_upload_hash(8, 8, tex_decode::k_ETC1_RGB8, etc_l0.data(), etc_l0.size()));
+
+    // 2. End-to-end scan on a temporary directory tree.
+    const fs::path root = fs::temp_directory_path() / "deadspace-ipad-tex-tests";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path and_tex = root / "assets" / "published" / "textures";
+    const fs::path ip2_tex = root / "ios_assets" / "published_ipad2" / "textures";
+
+    // Case A: Higher-res PVRTC4 diffuse (16x16 over 8x8 ETC1) + matching 16x16 specular map.
+    // Use mixed case filenames to verify case-insensitive matching.
+    write_file_bytes(and_tex / "Texture_Suit.m3g", m3g_etc);
+    write_file_bytes(ip2_tex / "texture_suit.m3g",
+                     build_m3g_image(m3g_image::kFormatPvrtc4Rgb, 16, 16, make_pvrtc4_solid(16, 16, 31, 0, 0)));
+    // Specular map: solid mid-green RGB (0, 200, 0) -> luma = (150*200 + 128) >> 8 = 117.
+    std::vector<std::uint8_t> spec_rgb(16 * 16 * 3, 0);
+    for (std::size_t i = 0; i < 16 * 16; ++i) spec_rgb[i * 3 + 1] = 200;
+    write_file_bytes(ip2_tex / "TEXTURE_SUIT_spec.m3g",
+                     build_m3g_image(m3g_image::kFormatRgb, 16, 16, spec_rgb));
+
+    // Case B: Equal-res PVRTC4 diffuse (8x8 over 8x8 RGBA) must NOT replace diffuse,
+    //         but its matching 8x8 *_spec.m3g MUST still attach.
+    std::vector<std::uint8_t> rgba_8x8(8 * 8 * 4, 0x55u);
+    auto m3g_rgba = build_m3g_image(100, 8, 8, rgba_8x8);
+    std::uint64_t hash_rgba = 0;
+    m3g_image::Image2D parsed_rgba;
+    assert(ipad_textures::compute_m3g_upload_hash(m3g_rgba.data(), m3g_rgba.size(), hash_rgba, parsed_rgba));
+    write_file_bytes(and_tex / "texture_equal.m3g", m3g_rgba);
+    write_file_bytes(ip2_tex / "texture_equal.m3g",
+                     build_m3g_image(m3g_image::kFormatPvrtc4Rgba, 8, 8, make_pvrtc4_solid(8, 8, 0, 31, 0)));
+    write_file_bytes(ip2_tex / "texture_equal_spec.m3g",
+                     build_m3g_image(m3g_image::kFormatPvrtc4Rgb, 8, 8, make_pvrtc4_solid(8, 8, 31, 31, 15)));
+
+    // Case C: Equal-res uncompressed RGB (99) over Android ETC1 (116) IS a valid upgrade.
+    std::vector<std::uint8_t> etc_c(32, 0x7Bu);
+    auto m3g_etc_c = build_m3g_image(116, 8, 8, etc_c);
+    std::uint64_t hash_c = 0;
+    assert(ipad_textures::compute_m3g_upload_hash(m3g_etc_c.data(), m3g_etc_c.size(), hash_c, parsed_etc));
+    write_file_bytes(and_tex / "texture_uncomp.m3g", m3g_etc_c);
+    write_file_bytes(ip2_tex / "texture_uncomp.m3g",
+                     build_m3g_image(m3g_image::kFormatRgb, 8, 8, std::vector<std::uint8_t>(8 * 8 * 3, 255)));
+
+    // Case D: Aspect ratio mismatch (16x8 over 8x8) must be rejected for both diffuse and specular.
+    std::vector<std::uint8_t> etc_d(32, 0x91u);
+    auto m3g_etc_d = build_m3g_image(116, 8, 8, etc_d);
+    std::uint64_t hash_d = 0;
+    assert(ipad_textures::compute_m3g_upload_hash(m3g_etc_d.data(), m3g_etc_d.size(), hash_d, parsed_etc));
+    write_file_bytes(and_tex / "texture_badar.m3g", m3g_etc_d);
+    write_file_bytes(ip2_tex / "texture_badar.m3g",
+                     build_m3g_image(m3g_image::kFormatRgb, 16, 8, std::vector<std::uint8_t>(16 * 8 * 3, 255)));
+    write_file_bytes(ip2_tex / "texture_badar_spec.m3g",
+                     build_m3g_image(m3g_image::kFormatRgb, 16, 8, std::vector<std::uint8_t>(16 * 8 * 3, 255)));
+
+    ipad_textures::Index idx;
+    idx.scan(host_file::utf8(root / "assets"), host_file::utf8(root / "ios_assets"));
+    assert(idx.diffuse_count() == 2);  // Suit + Uncomp
+    assert(idx.specular_count() == 2); // Suit + Equal
+
+    const auto* e_suit = idx.find(hash_etc);
+    assert(e_suit && !e_suit->diffuse_path.empty() && e_suit->diffuse_w == 16 && e_suit->diffuse_h == 16);
+    assert(!e_suit->spec_path.empty() && e_suit->spec_w == 16 && e_suit->spec_h == 16);
+
+    const auto* e_equal = idx.find(hash_rgba);
+    assert(e_equal && e_equal->diffuse_path.empty() && !e_equal->spec_path.empty());
+
+    const auto* e_uncomp = idx.find(hash_c);
+    assert(e_uncomp && !e_uncomp->diffuse_path.empty() && e_uncomp->spec_path.empty());
+
+    assert(idx.find(hash_d) == nullptr);
+
+    // 3. Decode diffuse & specular with max_gl_dim box downscale.
+    int dw = 0, dh = 0;
+    std::vector<std::uint8_t> rgba;
+    assert(ipad_textures::decode_diffuse_rgba(e_suit->diffuse_path, 8, dw, dh, rgba));
+    assert(dw == 8 && dh == 8 && rgba.size() == 8 * 8 * 4);
+    assert(rgba[0] == 255 && rgba[1] == 0 && rgba[2] == 0 && rgba[3] == 255);
+
+    int sw = 0, sh = 0;
+    std::vector<std::uint8_t> luma;
+    assert(ipad_textures::decode_specular_luma(e_suit->spec_path, 8, sw, sh, luma));
+    assert(sw == 8 && sh == 8 && luma.size() == 8 * 8);
+    assert(luma[0] == 117);
+
+    fs::remove_all(root, ec);
+}
+
 }  // namespace
 
 int main() {
     test_pvrtc4_basic_and_punchthrough();
     test_m3g_image_parser();
     test_fsb4_reader();
+    test_ipad_textures_index_and_decode();
     std::puts("ios_asset_decoders_tests: PASS");
     return 0;
 }
