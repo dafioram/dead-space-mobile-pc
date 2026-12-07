@@ -42,7 +42,7 @@ last visible row; a bar on the right shows scroll position):
   **Dynamic Lights**, **Specular Highlights**, **Shadows**, **Light Shadows**, **Light Contrast**,
   **Vignette** — see [RENDERING.md](RENDERING.md)), **Texture Packs (Restart)** (No/Yes, enables
   external PNG/HD KTX1 texture overrides on next start — see [TEXTURE_PACKS.md](TEXTURE_PACKS.md)), **V-Sync** (No/Yes, on by default; caps to monitor refresh rate),
-  **Frame Rate Limit** (60 / 120 / 144 / 240 / Unlimited, default 60; rates above 60 are untested
+  **Frame Rate Limit** (30 / 60 / 72 / 90 / 120 / 144 / 240 / Unlimited, default 60; rates above 60 are untested
   beyond walking speed) and **Show FPS** (No/Yes, off by default).
 - **Controls**: **Mouse Sensitivity** (10–300%), **Mouse Smoothing**, **Free Look (Standing)**,
   **Combine Kinesis/Interact** (No/Yes, default No), remappable keyboard/mouse rows (`Esc` cancels;

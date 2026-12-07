@@ -70,7 +70,22 @@ struct PortRow {
     int page;           // 4 = Graphics, 5 = Controls
     int row;            // position on that page, from the top
 };
-const int kFpsLimits[5] = {60, 120, 144, 240, 0};  // Frame Rate Limit options (0 = unlimited)
+struct FpsChoice {
+    const char* id;
+    const char* label;
+    int limit;  // 0 = unlimited
+};
+constexpr FpsChoice kFpsChoices[] = {
+    {"PORT_FPS_30", "30", 30},
+    {"PORT_FPS_60", "60", 60},
+    {"PORT_FPS_72", "72", 72},
+    {"PORT_FPS_90", "90", 90},
+    {"PORT_FPS_120", "120", 120},
+    {"PORT_FPS_144", "144", 144},
+    {"PORT_FPS_240", "240", 240},
+    {"PORT_FPS_OFF", "Unlimited", 0},
+};
+constexpr int kDefaultFpsChoice = 1;  // 60 FPS
 constexpr int kGamePages = 3, kPageGraphics = 4, kPageControls = 5, kPageController = 6;
 constexpr float kRowPitch = 37.0f, kRowTop = 19.0f, kRowScale = 0.8f;  // layout units (the game spaces its rows 60 apart)
 const std::vector<PortRow>& port_rows() {
@@ -507,11 +522,7 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
         add("PORT_LEGACY", "Legacy");
         add("PORT_16X", "16x");
         add("PORT_LOW", "Low");
-        add("PORT_FPS_60", "60");
-        add("PORT_FPS_120", "120");
-        add("PORT_FPS_144", "144");
-        add("PORT_FPS_240", "240");
-        add("PORT_FPS_OFF", "Unlimited");
+        for (const auto& f : kFpsChoices) add(f.id, f.label);
         add("PORT_MEDIUM", "Medium");
         add("PORT_HIGH", "High");
         add("PORT_NATIVE", "Native");
@@ -758,11 +769,14 @@ void on_panel_init(cpu::Ctx& c) {
             pw.shown = r.key == "BLOOM" ? render::bloom() : r.key == "AO" ? render::ao() : r.key == "DLIGHTS" ? render::lights_level() : r.key == "SPECULAR" ? render::specular() : r.key == "SHADOWS" ? render::shadows() : r.key == "LIGHT_CONTRAST" ? render::env_light() : render::sharpen();
             select(pw.w, pw.shown);
         } else if (r.key == "FPS_LIMIT") {
-            set_options(pw.w, {"PORT_FPS_60", "PORT_FPS_120", "PORT_FPS_144", "PORT_FPS_240", "PORT_FPS_OFF"});
+            std::vector<std::string> ids;
+            ids.reserve(std::size(kFpsChoices));
+            for (const auto& f : kFpsChoices) ids.emplace_back(f.id);
+            set_options(pw.w, ids);
             int v = settings::get_int("fps_limit", 60);
-            pw.shown = 0;
-            for (int i = 0; i < 5; i++)
-                if (kFpsLimits[i] == v) pw.shown = i;
+            pw.shown = kDefaultFpsChoice;
+            for (int j = 0; j < int(std::size(kFpsChoices)); j++)
+                if (kFpsChoices[j].limit == v) pw.shown = j;
             select(pw.w, pw.shown);
         } else if (r.key == "VSYNC") {
             set_options(pw.w, {"NO", "YES"});
@@ -901,7 +915,7 @@ void poll_port_rows() {
             render::set_ao(idx);
             settings::set_int("ambient_occlusion", render::ao());
         } else if (r.key == "FPS_LIMIT") {
-            settings::set_int("fps_limit", kFpsLimits[std::clamp(idx, 0, 4)]);
+            settings::set_int("fps_limit", kFpsChoices[std::clamp(idx, 0, int(std::size(kFpsChoices)) - 1)].limit);
         } else if (r.key == "SHOW_FPS") {
             settings::set_int("show_fps", idx ? 1 : 0);
         } else if (r.key == "TEXFILTER") {
