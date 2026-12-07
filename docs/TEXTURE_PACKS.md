@@ -19,9 +19,12 @@ The port supports external texture replacements in both the **Legacy** and **Nat
 Packs in `mods/textures/` are scanned in alphabetical folder-name order (later folders override earlier ones). At runtime, replacement priority is:
 
 1. Custom **PNG** (`<8-hex>.png`) in `mods/textures/<pack>/`
-2. Custom **HD KTX1** (`<16-hex>.ktx`) in `mods/textures/<pack>/` (overrides `gamedata/texture_hd/` for the same hash)
-3. Imported **HD KTX1** (`<16-hex>.ktx`) in `gamedata/texture_hd/`
-4. Stock texture from the imported APK
+2. Custom **HD KTX1** (`<16-hex>.ktx`) in `mods/textures/<pack>/` (overrides `gamedata/texture_hd/` and iPad 2 HD for the same hash)
+3. Imported **iPad 2 HD diffuse** (`gamedata/ios_assets/published_ipad2/textures/*.m3g`, staged via `--ipa`, when higher resolution than stock or uncompressed over compressed)
+4. Imported **HD KTX1** (`<16-hex>.ktx`) in `gamedata/texture_hd/`
+5. Stock texture from the imported APK
+
+When an iPad IPA is imported with `--ipa`, matching **iPad 2 specular maps** (`*_spec.m3g`) are also attached automatically in the **Native** renderer (including when the diffuse texture comes from a custom pack, HD KTX1, or stock Android). Both iPad 2 HD diffuse replacements and specular maps follow **Options > Graphics > Texture Packs (Restart)**.
 
 ---
 

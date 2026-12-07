@@ -50,6 +50,8 @@ void tex_param(GLuint tex, GLenum pname, GLenum value);  // MIN/MAG filter, WRAP
 void texture_level(GLuint tex, int level);                // a level was uploaded (0 = base image changed)
 void texture_game_mipmaps(GLuint tex);                    // the game generated the mip chain itself
 void texture_is_target(GLuint tex);                       // attached to a framebuffer (rendered into)
+void texture_specular_map(GLuint tex, const unsigned char* luma, int w, int h);  // optional authored specular mask (1-byte luma)
+void texture_clear_specular(GLuint tex);
 void texture_deleted(GLuint tex);
 
 // Anisotropic filtering level for 3D draws on the native path (1 = off: the game's own filtering).

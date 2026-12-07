@@ -771,7 +771,7 @@ size_t uncompressed_bpp(GLenum fmt, GLenum type) {
 }
 
 u64 raw_tex_upload_hash(GLenum fmt, GLenum type, int w, int h, u32 guest_addr, const u8* src) {
-    if (!src || !guest_addr || w <= 0 || h <= 0 || texpack::hd_ktx_files() == 0) return 0;
+    if (!src || !guest_addr || w <= 0 || h <= 0 || !texpack::need_raw_upload_hash()) return 0;
     const size_t bpp = uncompressed_bpp(fmt, type);
     if (!bpp) return 0;
     GLint align = 4;
@@ -835,6 +835,43 @@ std::vector<u8> decode_uncompressed_to_rgba(GLenum fmt, GLenum type, int w, int 
     return rgba;
 }
 
+void try_attach_ipad_specular(GLuint tex, u64 raw_hash) {
+    if (raw_hash == 0 || !texpack::has_ipad_specular(raw_hash)) return;
+    int sw = 0, sh = 0;
+    std::vector<u8> luma;
+    if (!texpack::load_ipad_specular(raw_hash, int(g_max_tex_size), sw, sh, luma)) return;
+    render::texture_specular_map(tex, luma.data(), sw, sh);
+    LOGD("texture pack: attached iPad 2 specular map %016llx (%dx%d) to tex=%u",
+         static_cast<unsigned long long>(raw_hash), sw, sh, tex);
+}
+
+bool try_upload_ipad_diffuse(GLenum target, GLuint tex, TexInfo& ti, u64 raw_hash,
+                             int orig_w, int orig_h, const u8* orig_rgba) {
+    if (raw_hash == 0 || !texpack::has_ipad_diffuse(raw_hash)) return false;
+    texpack::Image img;
+    if (!texpack::load_ipad_diffuse(raw_hash, int(g_max_tex_size), img) || img.px.empty()) return false;
+    GLint old_align = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &old_align);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(target, 0, GL_RGBA, img.w, img.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, img.px.data());
+    glPixelStorei(GL_UNPACK_ALIGNMENT, old_align);
+    if (p_glGenerateMipmap) p_glGenerateMipmap(target);
+    render::texture_format(tex, GL_RGBA);
+    render::texture_game_mipmaps(tex);
+    render::texture_pixels(tex, img.px.data(), img.w, img.h);
+    ti.replaced = true;
+    ti.uploaded_w = img.w;
+    ti.uploaded_h = img.h;
+    if (orig_rgba && orig_w > 0 && orig_h > 0) {
+        ti.orig_rgba.assign(orig_rgba, orig_rgba + size_t(orig_w) * size_t(orig_h) * 4);
+    } else {
+        ti.orig_rgba.clear();
+    }
+    LOGD("texture pack: iPad 2 HD %016llx replaces %dx%d (%dx%d)",
+         static_cast<unsigned long long>(raw_hash), orig_w, orig_h, img.w, img.h);
+    return true;
+}
+
 bool try_upload_hd_ktx(GLenum target, GLuint tex, TexInfo& ti, u64 raw_hash,
                        int orig_w, int orig_h, const u8* orig_rgba) {
     if (raw_hash == 0 || !texpack::has_hd_ktx(raw_hash)) return false;
@@ -882,6 +919,8 @@ void upload_rgba(GLenum target, GLint level, int w, int h, const u8* px, u64 raw
         ti.uploaded_w = 0;
         ti.uploaded_h = 0;
         ti.orig_rgba.clear();
+        render::texture_clear_specular(tex);
+        try_attach_ipad_specular(tex, raw_hash);
         const texpack::Image* rep = texpack::on_upload(tex, px, w, h);
         if (rep) {
             render::texture_pixels(tex, rep->px.data(), rep->w, rep->h);
@@ -898,6 +937,8 @@ void upload_rgba(GLenum target, GLint level, int w, int h, const u8* px, u64 raw
             render::texture_game_mipmaps(tex);
             return;
         }
+        if (texpack::has_user_mod_ktx(raw_hash) && try_upload_hd_ktx(target, tex, ti, raw_hash, w, h, px)) return;
+        if (try_upload_ipad_diffuse(target, tex, ti, raw_hash, w, h, px)) return;
         if (try_upload_hd_ktx(target, tex, ti, raw_hash, w, h, px)) return;
         render::texture_pixels(tex, px, w, h);
     } else if (ti.replaced) {
@@ -1370,9 +1411,23 @@ void register_gles() {
             }
             return;
         }
-        if (target == GL_TEXTURE_2D && level == 0 && raw_hash != 0 && texpack::has_hd_ktx(raw_hash)) {
-            std::vector<u8> orig = decode_uncompressed_to_rgba(fmt, type, w, h, src);
-            if (try_upload_hd_ktx(target, tex, t, raw_hash, w, h, orig.empty() ? nullptr : orig.data())) return;
+        if (target == GL_TEXTURE_2D && level == 0 && raw_hash != 0) {
+            render::texture_clear_specular(tex);
+            try_attach_ipad_specular(tex, raw_hash);
+            if (texpack::has_user_mod_ktx(raw_hash)) {
+                std::vector<u8> orig = decode_uncompressed_to_rgba(fmt, type, w, h, src);
+                if (try_upload_hd_ktx(target, tex, t, raw_hash, w, h, orig.empty() ? nullptr : orig.data())) return;
+            }
+            if (texpack::has_ipad_diffuse(raw_hash)) {
+                std::vector<u8> orig = decode_uncompressed_to_rgba(fmt, type, w, h, src);
+                if (try_upload_ipad_diffuse(target, tex, t, raw_hash, w, h, orig.empty() ? nullptr : orig.data())) return;
+            }
+            if (texpack::has_hd_ktx(raw_hash)) {
+                std::vector<u8> orig = decode_uncompressed_to_rgba(fmt, type, w, h, src);
+                if (try_upload_hd_ktx(target, tex, t, raw_hash, w, h, orig.empty() ? nullptr : orig.data())) return;
+            }
+        } else if (target == GL_TEXTURE_2D && level == 0) {
+            render::texture_clear_specular(tex);
         }
         glTexImage2D(target, level, ifmt, w, h, GLint(c.arg(5)), fmt, type, src);
     });
@@ -1427,7 +1482,7 @@ void register_gles() {
             t.uploaded_h = 0;
             t.orig_rgba.clear();
         }
-        const u64 raw_hash = (level <= 0 && target == GL_TEXTURE_2D && texpack::hd_ktx_files() > 0)
+        const u64 raw_hash = (level <= 0 && target == GL_TEXTURE_2D && texpack::need_raw_upload_hash())
                                  ? ktx::fnv1a_64_upload_hash(u32(w), u32(h), u32(fmt), data, size_t(size))
                                  : 0;
         if (!g_dump_dir.empty() && level == 0) {
@@ -1447,8 +1502,22 @@ void register_gles() {
         render::texture_level(tex, level < 0 ? 0 : level);
         if (level < 0) render::texture_game_mipmaps(tex);  // paletted: -level extra mip levels
         auto try_fast_hd = [&]() {
-            return level <= 0 && raw_hash != 0 && !texpack::need_decoded_stock() &&
-                   try_upload_hd_ktx(target, tex, g_tex[tex], raw_hash, w, h, nullptr);
+            if (level > 0 || target != GL_TEXTURE_2D || raw_hash == 0 || texpack::need_decoded_stock()) return false;
+            bool uploaded = false;
+            if (texpack::has_user_mod_ktx(raw_hash)) {
+                uploaded = try_upload_hd_ktx(target, tex, g_tex[tex], raw_hash, w, h, nullptr);
+            }
+            if (!uploaded && texpack::has_ipad_diffuse(raw_hash)) {
+                uploaded = try_upload_ipad_diffuse(target, tex, g_tex[tex], raw_hash, w, h, nullptr);
+            }
+            if (!uploaded && texpack::has_hd_ktx(raw_hash)) {
+                uploaded = try_upload_hd_ktx(target, tex, g_tex[tex], raw_hash, w, h, nullptr);
+            }
+            if (uploaded) {
+                render::texture_clear_specular(tex);
+                try_attach_ipad_specular(tex, raw_hash);
+            }
+            return uploaded;
         };
         if (fmt == k_ATC_RGB || fmt == k_ATC_RGBA_EXPLICIT || fmt == k_ATC_RGBA_INTERP) {
             if (u64(size) < block_bytes(fmt != k_ATC_RGB)) {

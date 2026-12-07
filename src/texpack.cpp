@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "ipad_textures.h"
 #include "ktx_texture.h"
 #include "log.h"
 #include "log_path.h"
@@ -27,7 +28,11 @@ bool g_enabled = false, g_dump = false;
 std::string g_dump_dir;
 std::map<std::string, std::string> g_files;        // "hhhhhhhh", "hhhhhhhh_n", ... -> path
 std::unordered_map<u64, std::string> g_hd_ktx;     // 64-bit FNV-1a raw upload hash -> .ktx path
+std::unordered_set<u64> g_mod_ktx;                 // hashes provided by mods/textures/*/*.ktx (wins over iPad 2)
 std::unordered_set<u64> g_hd_failed;               // hashes whose .ktx failed to read/parse
+ipad_textures::Index g_ipad;                       // staged ios_assets/published_ipad2/textures/ index
+std::unordered_set<u64> g_ipad_diff_failed;        // hashes whose iPad 2 diffuse failed to decode
+std::unordered_set<u64> g_ipad_spec_failed;        // hashes whose iPad 2 specular map failed to decode
 std::unordered_map<unsigned, u32> g_hash_of;       // GL texture -> hash of what the game uploaded
 std::unordered_map<u32, Image> g_colour;           // loaded replacement colour images
 std::unordered_map<u32, char> g_dumped;
@@ -187,7 +192,8 @@ bool save_png(const std::string& path, const u8* rgba, int w, int h) {
     return true;
 }
 
-void init(const std::string& base, bool packs_enabled, bool dump, const std::string& extra_hd_dir) {
+void init(const std::string& base, bool packs_enabled, bool dump, const std::string& extra_hd_dir,
+          const std::string& android_assets_dir, const std::string& ios_assets_dir) {
     g_enabled = packs_enabled;
     const std::string root = base + "mods/textures";
     std::error_code ec;
@@ -205,7 +211,11 @@ void init(const std::string& base, bool packs_enabled, bool dump, const std::str
     }
     g_files.clear();
     g_hd_ktx.clear();
+    g_mod_ktx.clear();
     g_hd_failed.clear();
+    g_ipad.clear();
+    g_ipad_diff_failed.clear();
+    g_ipad_spec_failed.clear();
     g_colour.clear();
     g_hash_of.clear();
     g_dumped.clear();
@@ -218,6 +228,9 @@ void init(const std::string& base, bool packs_enabled, bool dump, const std::str
                 u64 h64 = 0;
                 if (ext == ".ktx" && ktx::parse_hex16(stem, h64)) g_hd_ktx[h64] = host_file::utf8(e.path());
             }
+        }
+        if (!android_assets_dir.empty() && !ios_assets_dir.empty()) {
+            g_ipad.scan(android_assets_dir, ios_assets_dir);
         }
         std::vector<fs::path> packs;
         for (auto& e : fs::directory_iterator(host_file::path(root), ec))
@@ -234,25 +247,76 @@ void init(const std::string& base, bool packs_enabled, bool dump, const std::str
                     g_files[stem] = host_file::utf8(e.path());
                 } else if (ext == ".ktx" && ktx::parse_hex16(stem, h64)) {
                     g_hd_ktx[h64] = host_file::utf8(e.path());
+                    g_mod_ktx.insert(h64);
                 }
             }
     }
-    if (g_hd_ktx.empty()) {
-        LOGI("texture packs: %s, %zu files in %s%s", g_enabled ? "on" : "off", g_files.size(), logging::display_path(root).c_str(),
-             g_dump ? " (dumping the game's textures to _dump)" : "");
-    } else {
-        LOGI("texture packs: %s, %zu PNG files in %s + %zu HD KTX textures%s", g_enabled ? "on" : "off", g_files.size(),
-             logging::display_path(root).c_str(), g_hd_ktx.size(), g_dump ? " (dumping the game's textures to _dump)" : "");
+    std::string extra;
+    if (!g_hd_ktx.empty()) extra += " + " + std::to_string(g_hd_ktx.size()) + " HD KTX textures";
+    if (!g_ipad.empty()) {
+        extra += " + " + std::to_string(g_ipad.diffuse_count()) + " iPad 2 HD diffuse / " +
+                 std::to_string(g_ipad.specular_count()) + " specular maps";
     }
+    LOGI("texture packs: %s, %zu PNG files in %s%s%s", g_enabled ? "on" : "off", g_files.size(),
+         logging::display_path(root).c_str(), extra.c_str(),
+         g_dump ? " (dumping the game's textures to _dump)" : "");
 }
 
 bool packs_enabled() { return g_enabled; }
-int pack_files() { return int(g_files.size() + g_hd_ktx.size()); }
+int pack_files() { return int(g_files.size() + g_hd_ktx.size() + g_ipad.diffuse_count() + g_ipad.specular_count()); }
 int hd_ktx_files() { return int(g_hd_ktx.size()); }
+int ipad_diffuse_files() { return int(g_ipad.diffuse_count()); }
+int ipad_specular_files() { return int(g_ipad.specular_count()); }
+bool need_raw_upload_hash() { return g_enabled && (!g_hd_ktx.empty() || !g_ipad.empty()); }
 bool need_decoded_stock() { return g_dump || (g_enabled && !g_files.empty()); }
 
 bool has_hd_ktx(u64 raw_hash64) {
     return g_enabled && raw_hash64 != 0 && !g_hd_failed.count(raw_hash64) && g_hd_ktx.count(raw_hash64) != 0;
+}
+
+bool has_user_mod_ktx(u64 raw_hash64) {
+    return has_hd_ktx(raw_hash64) && g_mod_ktx.count(raw_hash64) != 0;
+}
+
+bool has_ipad_diffuse(u64 raw_hash64) {
+    if (!g_enabled || raw_hash64 == 0 || g_ipad_diff_failed.count(raw_hash64)) return false;
+    const auto* e = g_ipad.find(raw_hash64);
+    return e && !e->diffuse_path.empty();
+}
+
+bool load_ipad_diffuse(u64 raw_hash64, int max_gl_dim, Image& out) {
+    out = {};
+    if (!has_ipad_diffuse(raw_hash64)) return false;
+    const auto* e = g_ipad.find(raw_hash64);
+    if (!e || e->diffuse_path.empty()) return false;
+    if (!ipad_textures::decode_diffuse_rgba(e->diffuse_path, max_gl_dim, out.w, out.h, out.px)) {
+        g_ipad_diff_failed.insert(raw_hash64);
+        LOGW("texture pack: failed to decode iPad 2 HD texture %s (falling back)",
+             logging::display_path(e->diffuse_path).c_str());
+        return false;
+    }
+    return true;
+}
+
+bool has_ipad_specular(u64 raw_hash64) {
+    if (!g_enabled || raw_hash64 == 0 || g_ipad_spec_failed.count(raw_hash64)) return false;
+    const auto* e = g_ipad.find(raw_hash64);
+    return e && !e->spec_path.empty();
+}
+
+bool load_ipad_specular(u64 raw_hash64, int max_gl_dim, int& w_out, int& h_out, std::vector<u8>& luma_out) {
+    w_out = h_out = 0;
+    luma_out.clear();
+    if (!has_ipad_specular(raw_hash64)) return false;
+    const auto* e = g_ipad.find(raw_hash64);
+    if (!e || e->spec_path.empty()) return false;
+    if (!ipad_textures::decode_specular_luma(e->spec_path, max_gl_dim, w_out, h_out, luma_out)) {
+        g_ipad_spec_failed.insert(raw_hash64);
+        LOGW("texture pack: failed to decode iPad 2 specular map %s (falling back to procedural specular)",
+             logging::display_path(e->spec_path).c_str());
+        return false;
+    }
+    return true;
 }
 
 bool load_hd_ktx(u64 raw_hash64, int max_gl_dim, std::vector<Image>& mips_out) {

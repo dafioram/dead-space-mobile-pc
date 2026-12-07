@@ -182,6 +182,8 @@ void test_texpack_hd_ktx_loading() {
     require(mips.size() == 3 && mips[0].w == 4 && mips[0].h == 4 && mips[2].w == 1, "clamped top mip to 4x4");
 
     // Override check: h_override should decode blue (B >= 250, R <= 10).
+    require(texpack::has_user_mod_ktx(h_override) && !texpack::has_user_mod_ktx(h_hd),
+            "distinguishes user mods/textures KTX from bundled texture_hd KTX");
     require(texpack::load_hd_ktx(h_override, 4096, mips), "load overridden HD KTX");
     require(mips.size() == 3 && mips[0].px[2] >= 250 && mips[0].px[0] <= 10, "mods/textures KTX overrides texture_hd");
 

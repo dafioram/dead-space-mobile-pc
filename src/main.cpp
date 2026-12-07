@@ -438,8 +438,11 @@ int main(int argc, char** argv) {
     }
     save_io::set_profile_root(save_io::utf8_path(data));
     settings::load(data + "/port_settings.ini");
-    const std::string hd_tex_dir = save_io::path_utf8(save_io::utf8_path(assets).parent_path() / "texture_hd");
-    texpack::init(base, settings::get_int("texture_packs", 1) != 0, dump_png || settings::get_int("texture_dump", 0) != 0, hd_tex_dir);
+    const auto game_root = save_io::utf8_path(assets).parent_path();
+    const std::string hd_tex_dir = save_io::path_utf8(game_root / "texture_hd");
+    const std::string ios_assets_dir = save_io::path_utf8(game_root / "ios_assets");
+    texpack::init(base, settings::get_int("texture_packs", 1) != 0, dump_png || settings::get_int("texture_dump", 0) != 0,
+                  hd_tex_dir, assets, ios_assets_dir);
     if (msaa_arg >= 0) settings::set_int("msaa", msaa_arg);
     LOGI("assets: %s", logging::display_path(assets).c_str());
     if (!game_dir.empty())

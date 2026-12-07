@@ -134,6 +134,7 @@ bool g_trace_draws = false, g_trace_next = false;
 GLuint g_prog = 0, g_vao = 0, g_vbo = 0, g_ibo = 0;
 GLint u_mvp, u_texmat0, u_tex0, u_use_tex0, u_use_vcolor, u_color, u_fog, u_fog_color, u_fog_range, u_alpha, u_debug;
 std::unordered_map<GLuint, int> g_tex_kind;  // texture -> 1 RGB(A), 2 ALPHA, 3 LUMINANCE, 4 LUMINANCE_ALPHA
+std::unordered_map<GLuint, GLuint> g_spec_tex;  // diffuse GL texture -> companion luminance specular map texture
 GLint u_revz;
 
 // Per-texture facts for the enhanced filtering. Defaults are the GL ES texture defaults.
@@ -254,6 +255,8 @@ void main() {
 
 const char* kFS = R"(#version 130
 uniform sampler2D u_tex0;
+uniform sampler2D u_specmap;  // optional authored specular mask (iPad 2 *_spec.m3g), bound on unit 4
+uniform int u_use_specmap;
 uniform int u_texwhite;
 uniform int u_use_tex0;   // 0 off, 1 RGB/RGBA, 2 ALPHA (RGB passes through), 3 LUMINANCE, 4 LUMINANCE_ALPHA
 uniform int u_debug;      // 1: flat magenta (geometry check)
@@ -311,7 +314,7 @@ void main() {
         float behind = u_veilz.y / (nz + u_veilz.x);
         cover *= smoothstep(0.08, 0.4, behind - v_eyez);
     }
-    o_veil = vec4(1.0, 1.0, 1.0, cover);
+    o_veil = vec4(1.0, 0.0, 0.0, cover);
     o_nrm = vec4(0.0);
     if (u_gbuf != 0) {
         // The game supplies no normals. The exact face normal comes from screen-space derivatives of the
@@ -328,7 +331,9 @@ void main() {
             n = normalize(mix(fl, sm, smoothstep(0.70, 0.88, dot(sm, fl))));
         }
         o_nrm = vec4(n * 0.5 + 0.5, u_gbuf == 2 ? 0.667 : 1.0);  // alpha: 1 = level and props, 2/3 = things that move
-        o_veil = vec4(0.0, 0.0, 0.0, 1.0);  // (a solid surface: no see-through cover here)
+        float sm = u_use_specmap != 0 ? texture(u_specmap, v_tex0.st / max(v_tex0.q, 1e-6)).r : 0.0;
+        // r = fog coverage (0 on solid), g = authored specular intensity, b = 1 when authored specular map is bound.
+        o_veil = vec4(0.0, sm, u_use_specmap != 0 ? 1.0 : 0.0, 1.0);
     }
 }
 )";
@@ -356,6 +361,7 @@ int g_vc_debug = 0;        // dev: 1 = level drawn without its vertex colours, 2
 bool g_gbuf_draw = false;  // this draw also writes surface normals
 bool g_veil_draw = false;  // this draw is fog: it also writes its coverage
 int g_veil_draws = 0;      // fog draws this frame
+int g_specmap_draws = 0;   // opaque draws using an authored specular map this frame
 int g_veil_draws_prev = 0, g_tile_draws_prev = 0;  // last frame's (dev report)
 bool g_veil_on = true;     // dev: fog is kept out of the lighting
 int g_veil_mode = 0;        // this draw's coverage: 0 plain alpha (fog banks), 1 where it floats in front of the scene
@@ -624,6 +630,30 @@ void apply_state() {
         p_glUniform1i(u_tex0, 0);
         if (g_samplers_ok) p_glBindSampler(0, choose_sampler(g_st.unit[0].tex));
     }
+    {
+        static GLint u_specmap = -2, u_use_specmap = -1;
+        if (u_specmap == -2) {
+            u_specmap = p_glGetUniformLocation(g_prog, "u_specmap");
+            u_use_specmap = p_glGetUniformLocation(g_prog, "u_use_specmap");
+            if (u_specmap >= 0) p_glUniform1i(u_specmap, 4);
+        }
+        GLuint stex = 0;
+        if (g_gbuf_draw && hle::g_veil_target && tex) {
+            auto sit = g_spec_tex.find(g_st.unit[0].tex);
+            if (sit != g_spec_tex.end()) stex = sit->second;
+        }
+        if (u_use_specmap >= 0) p_glUniform1i(u_use_specmap, stex ? 1 : 0);
+        if (stex) {
+            p_glActiveTexture(GL_TEXTURE0 + 4);
+            glBindTexture(GL_TEXTURE_2D, stex);
+            if (g_samplers_ok) {
+                const TexMeta& m = g_tex_meta[g_st.unit[0].tex];
+                const GLenum min_f = p_glGenerateMipmap ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR;
+                p_glBindSampler(4, sampler_for(min_f, GL_LINEAR, m.wrap_s, m.wrap_t, g_aniso));
+            }
+            g_specmap_draws++;
+        }
+    }
     int fog = !g_st.fog ? 0 : g_st.fog_mode == GL_LINEAR ? 1 : g_st.fog_mode == GL_EXP ? 2 : 3;
     p_glUniform1i(u_fog, fog);
     p_glUniform4fv(u_fog_color, 1, g_st.fog_color);
@@ -660,6 +690,7 @@ void upload_and_draw(GLenum mode, const std::vector<u16>& idx) {
     p_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_ibo);
     p_glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(idx.size() * 2), idx.data(), GL_STREAM_DRAW);
     static const GLenum kBoth[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT0 + 1};
+    static const GLenum kAll[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT0 + 1, GL_COLOR_ATTACHMENT0 + 2};
     static const GLenum kVeil[3] = {GL_COLOR_ATTACHMENT0, GL_NONE, GL_COLOR_ATTACHMENT0 + 2};
     static GLint u_veilmode = -2, u_scened = -1, u_veilz = -1;
     if (u_veilmode == -2) {
@@ -671,13 +702,16 @@ void upload_and_draw(GLenum mode, const std::vector<u16>& idx) {
     const int veil_mode = g_veil_draw && g_veil_depth ? g_veil_mode : 0;
     p_glUniform1i(u_veilmode, veil_mode);
     if (veil_mode == 1) p_glUniform4fv(u_veilz, 1, g_veilz);
-    if (g_gbuf_draw) p_glDrawBuffers(2, kBoth);
+    if (g_gbuf_draw) p_glDrawBuffers(hle::g_veil_target ? 3 : 2, hle::g_veil_target ? kAll : kBoth);
     else if (g_veil_draw) p_glDrawBuffers(3, kVeil);
     glDrawElements(mode, GLsizei(idx.size()), GL_UNSIGNED_SHORT, nullptr);
     if (g_gbuf_draw || g_veil_draw) p_glDrawBuffers(1, kBoth);
     if (g_shadow_draw) shadow_pass(mode, GLsizei(idx.size()));
     if (g_gbuf_draw && g_ntiles > 0 && mode == GL_TRIANGLES) tile_pass(mode, GLsizei(idx.size()));
-    if (g_samplers_ok) p_glBindSampler(0, 0);
+    if (g_samplers_ok) {
+        p_glBindSampler(0, 0);
+        p_glBindSampler(4, 0);
+    }
     if (g_clip_ok) p_glClipControl(k_LOWER_LEFT, k_NEGATIVE_ONE_TO_ONE);
     p_glActiveTexture(GL_TEXTURE0 + g_legacy_unit);
     p_glBindVertexArray(0);
@@ -848,8 +882,9 @@ uniform vec4 u_lx[128];     // x = 1: ceiling fan light (blade shadows), y = hea
 uniform vec3 u_wx, u_wy, u_wz;  // the world axes in eye space
 uniform vec4 u_lg[128];     // fan lights: floor offset -> shadow texture offset (2x2, rows)
 uniform sampler2D u_gobo;   // the game's fan shadow texture
-uniform sampler2D u_veil;   // fog coverage (0 = none)
+uniform sampler2D u_veil;   // r = fog coverage (0 = none), gb = authored specular intensity / flag
 uniform int u_veilon;
+uniform int u_specmap_on;
 uniform float u_env;        // environment light: how bright the painted lighting is left (1 = as the game made it)
 uniform vec4 u_tint;        // the game's world tint (white = none): the level's lamps are tinted with the world
 uniform float u_lshade;     // how dark a fixture's blocked light makes the scene
@@ -1072,10 +1107,17 @@ void main() {
                     spec += u_lcol[i].rgb * (att * att * pow(nh, 40.0) * step(0.0, dot(n, ld)));
                 }
             }
-            // No material data: brighter, less saturated surfaces (metal, armour plates) shine more than
-            // dark or strongly coloured ones (cloth, flesh).
+            // Fallback when no authored specular map is bound: brighter, less saturated surfaces
+            // (metal, armour plates) shine more than dark or strongly coloured ones (cloth, flesh).
             float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
             float gloss = (0.12 + mx) * (1.0 - 0.7 * (mx - mn) / max(mx, 0.05));
+            if (u_specmap_on != 0) {
+                vec4 sv = texture(u_veil, uv);
+                if (sv.b > 0.05) {
+                    // Authored iPad 2 specular map (g / b recovers pre-fog intensity):
+                    gloss = clamp(sv.g / sv.b, 0.0, 1.0) * 1.15;
+                }
+            }
             // Spotlights (alarm beacons) keep their own colour: the scene under an alarm is tinted red, and a
             // blue light multiplied by a red surface would all but vanish. They use the surface's brightness.
             if (u_tdebug > 0) { frag = vec4(vec3(tile_light(u_tdebug - 1, p, n, vec3(0.0))) * (0.3 + 0.7 * max(c.r, max(c.g, c.b))), 1.0); return; }
@@ -1457,7 +1499,7 @@ void run_post() {
             glReadBuffer(GL_COLOR_ATTACHMENT0 + 1);
             p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_nrm.fbo);
             p_glBlitFramebuffer(0, 0, g_nrm.w, g_nrm.h, 0, 0, g_nrm.w, g_nrm.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-            if (hle::g_veil_target && g_veil_draws > 0) {  // and of the fog coverage
+            if (hle::g_veil_target && (g_veil_draws > 0 || g_specmap_draws > 0)) {  // fog coverage and authored specular map
                 glReadBuffer(GL_COLOR_ATTACHMENT0 + 2);
                 p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_veil.fbo);
                 p_glBlitFramebuffer(0, 0, g_veil.w, g_veil.h, 0, 0, g_veil.w, g_veil.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
@@ -1527,6 +1569,7 @@ void run_post() {
         const char* names[14] = {"u_scene", "u_b1", "u_b2", "u_b3", "u_ao", "u_nrm", "u_depth", "u_shmap", "u_atlas", "u_gobo", "u_veil", "u_batlas", "u_bmat", "u_avg"};
         const GLuint texs[14] = {g_scene.tex, g_ba[0].tex, g_ba[1].tex, g_ba[2].tex, g_aoa.tex, g_nrm.tex, g_scene_depth, g_shmap, g_atlas, g_gobo_tex, g_veil.tex, g_satlas, g_bmat_tex, g_av[3].tex};
         p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_veilon"), have_nrm && hle::g_veil_target && g_veil_draws > 0 && g_veil_on ? 1 : 0);
+        p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_specmap_on"), have_nrm && hle::g_veil_target && g_specmap_draws > 0 ? 1 : 0);
         for (int u = 0; u < 14; u++) {
             p_glActiveTexture(GL_TEXTURE0 + u);
             glBindTexture(GL_TEXTURE_2D, texs[u]);
@@ -3440,10 +3483,36 @@ void texture_level(GLuint tex, int level) {
 }
 void texture_game_mipmaps(GLuint tex) { g_tex_meta[tex].game_mips = true; }
 void texture_is_target(GLuint tex) { g_tex_meta[tex].target = true; }
+void texture_specular_map(GLuint tex, const unsigned char* luma, int w, int h) {
+    if (!g_available || !tex || !luma || w <= 0 || h <= 0) return;
+    GLint prev_tex = 0, old_align = 4;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &old_align);
+    GLuint& spec_tex = g_spec_tex[tex];
+    if (!spec_tex) glGenTextures(1, &spec_tex);
+    glBindTexture(GL_TEXTURE_2D, spec_tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, w, h, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, luma);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, p_glGenerateMipmap ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    if (p_glGenerateMipmap) p_glGenerateMipmap(GL_TEXTURE_2D);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, old_align);
+    glBindTexture(GL_TEXTURE_2D, GLuint(prev_tex));
+}
+void texture_clear_specular(GLuint tex) {
+    auto it = g_spec_tex.find(tex);
+    if (it != g_spec_tex.end()) {
+        if (it->second) glDeleteTextures(1, &it->second);
+        g_spec_tex.erase(it);
+    }
+}
 void texture_pixels(unsigned tex, const unsigned char* rgba, int w, int h) { texture_pixels_impl(tex, rgba, w, h); }
 void texture_deleted(GLuint tex) {
     g_tex_meta.erase(tex);
     g_tex_kind.erase(tex);
+    texture_clear_specular(tex);
 }
 void set_anisotropy(int level) {
     int v = 1;
@@ -3780,6 +3849,7 @@ void begin_frame() {
     }
     g_veil_draws_prev = g_veil_draws;
     g_veil_draws = 0;
+    g_specmap_draws = 0;
     g_veil_depth = false;
     {
         std::lock_guard lk(g_cross_thread_mutex);
