@@ -2,11 +2,15 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "audio_mixer.h"
+#include "fsb_library.h"
 
 namespace {
 
@@ -131,6 +135,118 @@ void test_output_rate_and_buffer_frames() {
     assert(!mixer.is_playing(h, "rate48"));
 }
 
+void require_ok(bool cond, const char* msg) {
+    if (!cond) throw std::runtime_error(msg);
+}
+
+struct SynthFsbClip {
+    std::string name;
+    std::uint32_t rate;
+    std::uint16_t channels;
+    std::vector<std::int16_t> pcm;
+};
+
+void write_synth_fsb4(const std::filesystem::path& path, const std::vector<SynthFsbClip>& clips) {
+    std::vector<std::uint8_t> shdr;
+    std::vector<std::uint8_t> payload;
+    for (const auto& c : clips) {
+        std::vector<std::uint8_t> rec(80, 0);
+        rec[0] = 80;  // entry length
+        const std::size_t n = std::min<std::size_t>(c.name.size(), 29);
+        std::memcpy(rec.data() + 2, c.name.data(), n);
+        const std::uint32_t frames = std::uint32_t(c.pcm.size() / c.channels);
+        const std::uint32_t bytes = std::uint32_t(c.pcm.size() * 2);
+        auto put32 = [&](std::size_t off, std::uint32_t v) {
+            rec[off] = std::uint8_t(v & 0xFFu);
+            rec[off + 1] = std::uint8_t((v >> 8) & 0xFFu);
+            rec[off + 2] = std::uint8_t((v >> 16) & 0xFFu);
+            rec[off + 3] = std::uint8_t((v >> 24) & 0xFFu);
+        };
+        put32(32, frames);
+        put32(36, bytes);
+        put32(40, 0);
+        put32(44, frames > 0 ? frames - 1 : 0);
+        put32(48, fsb4::kModePcm16);
+        put32(52, c.rate);
+        rec[62] = std::uint8_t(c.channels & 0xFFu);
+        rec[63] = std::uint8_t((c.channels >> 8) & 0xFFu);
+        shdr.insert(shdr.end(), rec.begin(), rec.end());
+        for (std::int16_t s : c.pcm) {
+            payload.push_back(std::uint8_t(std::uint16_t(s) & 0xFFu));
+            payload.push_back(std::uint8_t((std::uint16_t(s) >> 8) & 0xFFu));
+        }
+    }
+    std::vector<std::uint8_t> hdr(48, 0);
+    std::memcpy(hdr.data(), "FSB4", 4);
+    auto puth = [&](std::size_t off, std::uint32_t v) {
+        hdr[off] = std::uint8_t(v & 0xFFu);
+        hdr[off + 1] = std::uint8_t((v >> 8) & 0xFFu);
+        hdr[off + 2] = std::uint8_t((v >> 16) & 0xFFu);
+        hdr[off + 3] = std::uint8_t((v >> 24) & 0xFFu);
+    };
+    puth(4, std::uint32_t(clips.size()));
+    puth(8, std::uint32_t(shdr.size()));
+    puth(12, std::uint32_t(payload.size()));
+    std::ofstream f(path, std::ios::binary);
+    f.write(reinterpret_cast<const char*>(hdr.data()), std::streamsize(hdr.size()));
+    f.write(reinterpret_cast<const char*>(shdr.data()), std::streamsize(shdr.size()));
+    f.write(reinterpret_cast<const char*>(payload.data()), std::streamsize(payload.size()));
+}
+
+void test_fsb_library_and_playback() {
+    namespace fs = std::filesystem;
+    const fs::path tmp = fs::temp_directory_path() / "deadspace_fsb_library_test";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    fs::create_directories(tmp, ec);
+    struct Cleanup {
+        fs::path p;
+        ~Cleanup() { std::error_code e; fs::remove_all(p, e); }
+    } cleanup{tmp};
+
+    write_synth_fsb4(tmp / "weapons.fsb", {
+        {"fire_loop", 44100, 1, std::vector<std::int16_t>(4410, 16384)},
+        {"dup_truncated_name_000000000", 22050, 1, std::vector<std::int16_t>(2205, 8192)},
+        {"dup_truncated_name_000000000", 22050, 2, std::vector<std::int16_t>(4410 * 2, 24576)},
+    });
+    write_synth_fsb4(tmp / "ambient.fsb", {
+        {"BurstRifleShellCasings", 26760, 2, std::vector<std::int16_t>(2676 * 2, 12000)},
+    });
+
+    fsb_library::Library lib;
+    require_ok(lib.index_directory(tmp) == 2, "indexed both synthetic FSB4 banks");
+    require_ok(lib.bank_count() == 2 && lib.clip_count() == 4, "exact bank and clip counts");
+    require_ok(fsb_library::Library::is_explicit_ref("fsb://weapons.fsb#fire_loop"), "fsb:// detected");
+    require_ok(fsb_library::Library::is_explicit_ref("weapons.fsb#2"), "bank.fsb#index detected");
+    require_ok(!fsb_library::Library::is_explicit_ref("published/sounds/sfx/fire_loop.sps"), "sps not explicit fsb");
+
+    // Explicit bank+name, bank+index disambiguation, and case-insensitive stem fallback.
+    const auto* e_fire = lib.find("fsb://weapons.fsb#FIRE_LOOP");
+    require_ok(e_fire != nullptr && e_fire->sample.sample_rate == 44100 && e_fire->sample.duration_ms() == 100,
+               "explicit bank+name resolved with O(1) duration");
+    const auto* e_idx2 = lib.find("weapons.fsb#2");
+    require_ok(e_idx2 != nullptr && e_idx2->sample.channels == 2 && e_idx2->sample.duration_ms() == 200,
+               "index disambiguates duplicate 30-char truncated FSB4 names");
+    const auto* e_stem = lib.find("published/sounds/ambient/burstrifleshellcasings.sps");
+    require_ok(e_stem != nullptr && e_stem->bank_name == "ambient.fsb" && e_stem->sample.sample_rate == 26760,
+               "missing sps falls back to FSB4 by stem");
+
+    // Seek-based decode straight into audio_mixer::Mixer at 48 kHz with loop override.
+    auto clip = std::make_shared<audio_mixer::Clip>();
+    std::string err;
+    require_ok(lib.load_clip(*e_fire, *clip, true, &err), "load_clip succeeded");
+    require_ok(clip->loop && clip->frame_count == 4410 && clip->sample_rate == 44100, "clip metadata exact");
+    require_ok(std::fabs(clip->samples[0] - 0.5f) < 1e-4f, "PCM16 16384 converts to 0.5f");
+
+    audio_mixer::Mixer mixer(48000);
+    const int h = mixer.play_sfx("fire_loop", clip, 0, {}, 5.0f, 30.0f);
+    require_ok(h >= 0, "FSB4 clip plays in host mixer");
+    std::vector<std::int16_t> out(9600 * 2);  // 200 ms > 100 ms clip -> verifies seamless looping
+    mixer.mix_s16(out.data(), 9600);
+    require_ok(mixer.is_playing(h, "fire_loop"), "looped FSB4 clip remains active past 1x duration");
+    require_ok(out[9500 * 2] > 2000, "looped FSB4 clip produces steady non-zero output");
+}
+
 }  // namespace
 
 int main() {
@@ -138,6 +254,7 @@ int main() {
     test_polyphony_and_handles();
     test_vo_chaining_and_looping();
     test_output_rate_and_buffer_frames();
+    test_fsb_library_and_playback();
     std::puts("audio_mixer_tests: PASS");
     return 0;
 }

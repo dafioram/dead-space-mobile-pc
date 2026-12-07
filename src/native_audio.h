@@ -14,6 +14,13 @@ void set_dump_path(const char* path);
 // Installs im::SoundManager entry hooks. Must be called before SoundManager runs.
 bool install();
 
+// Queries and plays clips directly from indexed iOS/iPad FSB4 banks (published/sounds/*.fsb).
+// `ref` accepts explicit bank refs ("fsb://weapons.fsb#fire_loop", "weapons.fsb#2") or bare stems.
+bool has_fsb_clip(const char* ref);
+int play_fsb_clip(const char* ref, bool loop = false, int mode = 0, float x = 0.0f, float y = 0.0f, float z = 0.0f,
+                  float min_range = 5.0f, float max_range = 30.0f);
+void stop_handle(int handle);
+
 // Stops mixing and closes the host SDL2 audio device cleanly.
 void shutdown();
 
