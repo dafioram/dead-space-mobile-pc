@@ -45,6 +45,12 @@ Both are SBIN v2 databases:
 - `stringdata/<lang>/deadspace.bin` stores `StringTable` → `StringPair { stringid, string, halversion }`, resolving
   each `Step.ID` to localized text.
 
+## Host audio backend (default)
+
+By default the port replaces `im::SoundManager` (`src/native_audio.cpp`) with a native host SDL2 mixer (`src/audio_mixer.h`) and pure-C++ EA-XAS1 / FSB4 decoding (`src/sps_decode.h`, `src/fsb_library.h`), providing 48 simultaneous SFX voices plus dedicated VO and Music slots at the host device's native sample rate and bypassing guest `EAAudioCore`. A single-line playback summary (`native audio: summary ...`) is logged on shutdown.
+
+Pass `--legacy-audio` to fall back to the original guest `EAAudioCore` mixer (which also runs automatically if any `SoundManager` hook symbol is unavailable). `--native-audio` remains accepted as an explicit no-op.
+
 ## Runtime playback & chaining (`libDeadSpace.so`)
 
 1. Triggers (`SoundEmitter::playSound` or `GameObject::playSound`) call **both** `SoundManager::playSound(key, pos)`

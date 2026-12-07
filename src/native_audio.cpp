@@ -35,9 +35,14 @@ constexpr u32 kCatSfxHashA = 0x5c770db7u;
 constexpr u32 kCatSfxHashB = 0x17705d3eu;
 constexpr u32 kCatMusicHash = 0xedf036d6u;
 
-bool g_requested = false;
+bool g_requested = true;
 bool g_active = false;
 bool g_initialized = false;
+
+std::size_t g_sps_decoded = 0;
+std::size_t g_fsb_decoded = 0;
+std::size_t g_missing_clips = 0;
+std::size_t g_failed_decodes = 0;
 
 SDL_AudioDeviceID g_dev = 0;
 audio_mixer::Mixer g_mixer(44100);
@@ -162,11 +167,13 @@ std::shared_ptr<const audio_mixer::Clip> load_fsb_clip(const std::string& key, c
     auto clip = std::make_shared<audio_mixer::Clip>();
     std::string err;
     if (!g_fsb_lib.load_clip(entry, *clip, loop_override, &err)) {
+        ++g_failed_decodes;
         LOGW("native audio: failed to decode FSB4 %s#%s: %s", entry.bank_name.c_str(), entry.sample.name.c_str(),
              err.c_str());
         if (cache) g_clip_cache[cache_key] = nullptr;
         return nullptr;
     }
+    ++g_fsb_decoded;
     if (cache) g_clip_cache[cache_key] = clip;
     return clip;
 }
@@ -179,6 +186,7 @@ std::shared_ptr<const audio_mixer::Clip> load_sps_clip(const std::string& sb_rel
     if (fsb_library::Library::is_explicit_ref(sb_rel)) {
         const auto* entry = g_fsb_lib.find(sb_rel);
         if (!entry) {
+            ++g_missing_clips;
             LOGW("native audio: missing FSB4 clip %s", sb_rel.c_str());
             if (cache) g_clip_cache[sb_rel] = nullptr;
             return nullptr;
@@ -191,6 +199,7 @@ std::shared_ptr<const audio_mixer::Clip> load_sps_clip(const std::string& sb_rel
         if (const auto* entry = g_fsb_lib.find(sb_rel)) {
             return load_fsb_clip(sb_rel, *entry, cache, false);
         }
+        ++g_missing_clips;
         LOGW("native audio: missing clip %s", full.c_str());
         if (cache) g_clip_cache[sb_rel] = nullptr;
         return nullptr;
@@ -199,10 +208,12 @@ std::shared_ptr<const audio_mixer::Clip> load_sps_clip(const std::string& sb_rel
     std::vector<float> fpcm;
     std::string err;
     if (!sps_decode::decode_float(raw.data(), raw.size(), hdr, fpcm, &err)) {
+        ++g_failed_decodes;
         LOGW("native audio: failed to decode %s: %s", full.c_str(), err.c_str());
         if (cache) g_clip_cache[sb_rel] = nullptr;
         return nullptr;
     }
+    ++g_sps_decoded;
     auto clip = std::make_shared<audio_mixer::Clip>();
     clip->sample_rate = hdr.sample_rate;
     clip->channels = hdr.channels;
@@ -644,7 +655,24 @@ void shutdown() {
         SDL_CloseAudioDevice(g_dev);
         g_dev = 0;
     }
+    if (g_initialized) {
+        const auto st = g_mixer.stats();
+        const u32 rate = g_mixer.output_rate();
+        const double secs = rate > 0 ? double(st.mixed_frames) / double(rate) : 0.0;
+        LOGI("native audio: summary %.1fs mixed (callbacks=%llu, sfx=%llu, vo=%llu, music=%llu, peak_voices=%u/%u, "
+             "stolen=%llu, decoded_sps=%u, decoded_fsb=%u, missing=%u, errors=%u)",
+             secs, static_cast<unsigned long long>(st.callbacks), static_cast<unsigned long long>(st.sfx_started),
+             static_cast<unsigned long long>(st.vo_started), static_cast<unsigned long long>(st.music_started),
+             unsigned(st.peak_sfx_voices), unsigned(audio_mixer::kMaxSfxVoices),
+             static_cast<unsigned long long>(st.voices_stolen), unsigned(g_sps_decoded), unsigned(g_fsb_decoded),
+             unsigned(g_missing_clips), unsigned(g_failed_decodes));
+    }
     g_mixer.stop_all();
+    g_mixer.reset_stats();
+    g_sps_decoded = 0;
+    g_fsb_decoded = 0;
+    g_missing_clips = 0;
+    g_failed_decodes = 0;
     g_current_music_clip.reset();
     g_current_music_event.clear();
     g_queued_music_event.clear();

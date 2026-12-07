@@ -1404,6 +1404,8 @@ void install() {
     if (!subtitle_defaults::install()) LOGW("subtitle defaults: unrecognized game code; defaults unchanged");
     if (native_audio::requested()) {
         if (!native_audio::install()) LOGW("native audio: unavailable; falling back to legacy audio");
+    } else {
+        LOGI("audio: legacy guest EAAudioCore mode requested (--legacy-audio)");
     }
     if (!native_audio::active()) {
         if (!audio_voices::install()) LOGW("audio voices: unrecognized game code; voice limit unchanged");
