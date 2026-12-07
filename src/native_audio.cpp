@@ -16,6 +16,7 @@
 #include "audio_mixer.h"
 #include "cpu.h"
 #include "elf_loader.h"
+#include "fsb_library.h"
 #include "hle/hle.h"
 #include "host_file.h"
 #include "log.h"
@@ -46,6 +47,7 @@ std::FILE* g_dump_file = nullptr;
 std::string g_dump_path;
 
 std::unordered_map<std::string, sound_base::Record> g_records;
+fsb_library::Library g_fsb_lib;
 std::unordered_map<std::string, std::shared_ptr<const audio_mixer::Clip>> g_clip_cache;
 std::unordered_map<std::string, u32> g_duration_cache;
 std::unordered_map<std::string, std::size_t> g_last_variant;
@@ -150,14 +152,45 @@ std::vector<u8> read_host_bytes(const std::string& path, std::size_t max_bytes =
     return buf;
 }
 
+std::shared_ptr<const audio_mixer::Clip> load_fsb_clip(const std::string& key, const fsb_library::Entry& entry,
+                                                       bool cache, bool loop_override) {
+    const std::string cache_key = loop_override ? (key + "#loop") : key;
+    if (cache) {
+        auto it = g_clip_cache.find(cache_key);
+        if (it != g_clip_cache.end()) return it->second;
+    }
+    auto clip = std::make_shared<audio_mixer::Clip>();
+    std::string err;
+    if (!g_fsb_lib.load_clip(entry, *clip, loop_override, &err)) {
+        LOGW("native audio: failed to decode FSB4 %s#%s: %s", entry.bank_name.c_str(), entry.sample.name.c_str(),
+             err.c_str());
+        if (cache) g_clip_cache[cache_key] = nullptr;
+        return nullptr;
+    }
+    if (cache) g_clip_cache[cache_key] = clip;
+    return clip;
+}
+
 std::shared_ptr<const audio_mixer::Clip> load_sps_clip(const std::string& sb_rel, bool cache) {
     if (cache) {
         auto it = g_clip_cache.find(sb_rel);
         if (it != g_clip_cache.end()) return it->second;
     }
+    if (fsb_library::Library::is_explicit_ref(sb_rel)) {
+        const auto* entry = g_fsb_lib.find(sb_rel);
+        if (!entry) {
+            LOGW("native audio: missing FSB4 clip %s", sb_rel.c_str());
+            if (cache) g_clip_cache[sb_rel] = nullptr;
+            return nullptr;
+        }
+        return load_fsb_clip(sb_rel, *entry, cache, false);
+    }
     const std::string full = resolve_sps_path(sb_rel);
     const std::vector<u8> raw = read_host_bytes(full);
     if (raw.empty()) {
+        if (const auto* entry = g_fsb_lib.find(sb_rel)) {
+            return load_fsb_clip(sb_rel, *entry, cache, false);
+        }
         LOGW("native audio: missing clip %s", full.c_str());
         if (cache) g_clip_cache[sb_rel] = nullptr;
         return nullptr;
@@ -230,6 +263,13 @@ void ensure_initialized() {
         LOGI("native audio: loaded %u soundBase records", unsigned(g_records.size()));
     } else {
         LOGW("native audio: failed to parse %s", sb_path.c_str());
+    }
+
+    g_fsb_lib.clear();
+    const std::size_t fsb_banks = g_fsb_lib.index_directory(host_file::path(hle::g_assets_dir + "/published/sounds"));
+    if (fsb_banks > 0) {
+        LOGI("native audio: indexed %u FSB4 clip(s) across %u bank(s)",
+             unsigned(g_fsb_lib.clip_count()), unsigned(fsb_banks));
     }
 
     if (!g_dump_path.empty()) {
@@ -381,10 +421,17 @@ void hk_get_sfx_length(cpu::Ctx& c) {
     } else {
         auto rit = g_records.find(name);
         if (rit != g_records.end() && !rit->second.files.empty()) {
-            const std::vector<u8> head = read_host_bytes(resolve_sps_path(rit->second.files[0]), 24);
-            sps_decode::Header hdr;
-            if (sps_decode::parse_header(head.data(), head.size(), hdr)) {
-                ms = hdr.duration_ms();
+            const std::string& ref = rit->second.files[0];
+            if (fsb_library::Library::is_explicit_ref(ref)) {
+                if (const auto* entry = g_fsb_lib.find(ref)) ms = entry->sample.duration_ms();
+            } else {
+                const std::vector<u8> head = read_host_bytes(resolve_sps_path(ref), 24);
+                sps_decode::Header hdr;
+                if (sps_decode::parse_header(head.data(), head.size(), hdr)) {
+                    ms = hdr.duration_ms();
+                } else if (const auto* entry = g_fsb_lib.find(ref)) {
+                    ms = entry->sample.duration_ms();
+                }
             }
         }
         g_duration_cache[name] = ms;
@@ -564,6 +611,34 @@ bool install() {
     return true;
 }
 
+bool has_fsb_clip(const char* ref) {
+    if (!g_active || !ref || !*ref) return false;
+    ensure_initialized();
+    return g_fsb_lib.find(ref) != nullptr;
+}
+
+int play_fsb_clip(const char* ref, bool loop, int mode, float x, float y, float z, float min_range, float max_range) {
+    if (!g_active || !ref || !*ref) return -1;
+    ensure_initialized();
+    if (!sound_enabled_in_tweaks()) return -1;
+    const auto* entry = g_fsb_lib.find(ref);
+    if (!entry) return -1;
+    auto clip = load_fsb_clip(std::string("fsb://") + entry->bank_name + "#" + std::to_string(entry->sample_index),
+                              *entry, true, loop);
+    if (!clip) return -1;
+    const audio_mixer::Vec3 pos{x, y, z};
+    audio_mixer::Vec3 lpos, lfwd;
+    if (mode > 0 && !pos.is_zero() && read_listener(lpos, lfwd)) {
+        g_mixer.set_listener(lpos, lfwd);
+    }
+    return g_mixer.play_sfx(entry->sample.name, clip, mode, pos, min_range, max_range);
+}
+
+void stop_handle(int handle) {
+    if (!g_active || handle < 0) return;
+    g_mixer.stop_sfx(handle, {});
+}
+
 void shutdown() {
     if (g_dev) {
         SDL_CloseAudioDevice(g_dev);
@@ -576,6 +651,7 @@ void shutdown() {
     g_clip_cache.clear();
     g_duration_cache.clear();
     g_records.clear();
+    g_fsb_lib.clear();
     g_initialized = false;
     std::lock_guard<std::mutex> lk(g_dump_mu);
     if (g_dump_file) {
