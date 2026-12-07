@@ -99,8 +99,10 @@ constexpr u32 kGrappleGestureSwipeB = 0;
 // game functions / vtables
 u32 fn_player_event, fn_hud_event, fn_is_paused, fn_in_rig, fn_in_pause_menu, fn_is_alive;
 u32 fn_get_hud, fn_can_change_facing, fn_can_change_position;
-u32 fn_change_weapon, fn_can_change_weapon;
+u32 fn_change_weapon, fn_can_change_weapon, fn_is_weapon_available;
 u32 vt_vector2, vt_action;
+
+constexpr u32 kWeaponIndexStasis = 4;
 
 bool g_trace = false;
 
@@ -609,6 +611,13 @@ bool player_is_alive(u32 player) {
     return player && fn_is_alive && (cpu::call(fn_is_alive, {player}) & 0xff);
 }
 
+bool stasis_allowed(u32 player) {
+    if (!player) return false;
+    if (!fn_is_weapon_available) return stasis_action_allowed(false, false);
+    const bool owned = (cpu::call(fn_is_weapon_available, {player, kWeaponIndexStasis}) & 0xff) != 0;
+    return stasis_action_allowed(true, owned);
+}
+
 bool dialog_open();
 
 bool player_owns_input(u32 player) {
@@ -888,6 +897,8 @@ void on_player_update(cpu::Ctx& c) {
             if (act == ActionEventId::alt_fire &&
                 s32(mem::r32(player + kPlayerStateOffset)) == int(PlayableState::telekinesis))
                 break;  // never switch fire mode while carrying
+            if (act == ActionEventId::stasis && !stasis_allowed(player))
+                break;  // Stasis module not acquired yet (carried over in New Game+)
             snap_free_look(player);
             send_action(fn_player_event, player, act);
             break;
@@ -1010,6 +1021,12 @@ void on_player_event(cpu::Ctx& c) {
         noninteractive_sequence(c.reg(0))) {
         if (g_trace) LOGI("[input] melee discarded during noninteractive scripted sequence");
         cpu::skip_function(c, 1);  // recognized/consumed, as native ActionEventId::slash returns
+        return;
+    }
+    if (type == u32(NativeEventType::action) && mem::r32(ev + 8) == u32(ActionEventId::stasis) &&
+        !stasis_allowed(c.reg(0))) {
+        if (g_trace) LOGI("[input] stasis discarded before module is acquired");
+        cpu::skip_function(c, 1);  // recognized/consumed, as native ActionEventId::stasis returns
         return;
     }
     if (!g_trace) return;
@@ -1356,6 +1373,7 @@ void install() {
     fn_can_change_position = elf::find("_ZNK18GameObjectPlayable17canChangePositionEv");
     fn_change_weapon = elf::find("_ZN18GameObjectPlayable12changeWeaponENS_11WeaponIndexE");
     fn_can_change_weapon = elf::find("_ZNK18GameObjectPlayable15canChangeWeaponEv");
+    fn_is_weapon_available = elf::find("_ZNK18GameObjectPlayable17isWeaponAvailableENS_11WeaponIndexE");
     fn_cine_transition = elf::find("_ZN19GameObjectCinematic15stateTransitionENS_5StateE");
     vt_vector2 = elf::find("_ZTV12Vector2Event") + 8;
     vt_action = elf::find("_ZTV11ActionEvent") + 8;

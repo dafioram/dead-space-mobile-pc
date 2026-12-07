@@ -190,4 +190,14 @@ inline bool should_send_idle_move_stop(bool moving_now, bool was_moving, bool ne
     return !moving_now && (was_moving || need_resume_sync);
 }
 
+// Native GameObjectPlayable::onEvent(ActionEventId::stasis) checks only that the
+// WeaponStasis object exists (it is always created in init() with availability
+// cleared until acquired or carried over into New Game+), relying on
+// InputSchemeBasic's touch button being disabled until Weapon::m_available is set.
+// Enforce that availability gate for direct stasis actions; fail open only if the
+// native availability query symbol is absent on an unrecognized binary.
+inline bool stasis_action_allowed(bool query_available, bool stasis_owned) {
+    return !query_available || stasis_owned;
+}
+
 }  // namespace input

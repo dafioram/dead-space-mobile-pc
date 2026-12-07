@@ -1057,6 +1057,12 @@ void test_grapple_start_recovery() {
                 int(input::ActionEventId::zero_g_jump) == 12 && int(input::ActionEventId::stomp) == 13 &&
                 int(input::ActionEventId::slash) == 14 && int(input::ActionEventId::interact) == 16,
             "ActionEventId values must match native ActionEvent action IDs");
+    require(!input::stasis_action_allowed(true, false),
+            "stasis must be blocked before the Stasis module is acquired");
+    require(input::stasis_action_allowed(true, true),
+            "stasis must be allowed once acquired or carried over in New Game+");
+    require(input::stasis_action_allowed(false, false),
+            "stasis fails open if the native weapon availability query symbol is absent");
 
     input::GrappleStartRecovery recovery;
     // Never triggers while either intro animation is still playing, even across long ambush sequences.
