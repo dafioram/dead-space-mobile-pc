@@ -8,6 +8,7 @@
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#include <random>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -68,6 +69,7 @@ u32 g_last_ticks = 0;
 u32 g_bound_world = 0;
 std::vector<u32> g_zone_addrs;  // parallel to g_sched.plan().zones
 std::unordered_map<u32, u64> g_counted_deaths;  // obj addr -> elapsed_ms of last counted death
+std::mt19937 g_rng{0x53555256u};
 
 int g_pending_launch_arena = 0;  // 1..4 to launch on main thread via loadLevelCheated
 bool g_pending_retry = false;
@@ -444,6 +446,7 @@ void on_level_load(const std::string& level_id) {
     g_new_best_score = false;
     g_pending_heal_frac = 0.0f;
     g_last_ticks = SDL_GetTicks();
+    g_rng.seed(g_last_ticks ^ u32(arena->number * 0x9e3779b9u));
     g_bound_world = 0;
     g_zone_addrs.clear();
     g_counted_deaths.clear();
@@ -594,10 +597,11 @@ void game_frame(u32 world, u32 player) {
             }
         }
 
-        const CandidateZone* chosen = nullptr;
-        float chosen_dist = 1e30f;
-        const CandidateZone* fallback = nullptr;
-        float fallback_dist = 1e30f;
+        // Match original iPad ScriptSurvival::DoSpawn(): pick a random idle zone within
+        // [FromPlayerRangeMin, FromPlayerRangeMax] (falling back to a random idle zone >= 2.5m away).
+        std::vector<std::pair<const CandidateZone*, float>> in_range;
+        std::vector<std::pair<const CandidateZone*, float>> far_fallback;
+        std::vector<std::pair<const CandidateZone*, float>> any_fallback;
         for (const auto& c : cands) {
             const u32 state = mem::r32(c.addr + kSpawnZoneStateOffset);
             const u32 cur_enemy = mem::r32(c.addr + kSpawnZoneCurrentEnemyOffset);
@@ -606,22 +610,22 @@ void game_frame(u32 world, u32 player) {
             const objs::Vec3 zpos = objs::pos(c.addr);
             const float dx = zpos.x - ppos.x, dy = zpos.y - ppos.y, dz = zpos.z - ppos.z;
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-            // Prefer the nearest idle zone inside [rmin, rmax] so enemies engage immediately
-            // instead of spawning across the arena and waiting idle out of line-of-sight.
             if (dist >= c.rmin && dist <= c.rmax) {
-                if (dist < chosen_dist) {
-                    chosen = &c;
-                    chosen_dist = dist;
-                }
-            } else if (dist >= 2.5f || !fallback) {
-                if (!fallback || (fallback_dist < 2.5f && dist >= 2.5f) ||
-                    ((dist >= 2.5f) == (fallback_dist >= 2.5f) && dist < fallback_dist)) {
-                    fallback = &c;
-                    fallback_dist = dist;
-                }
+                in_range.push_back({&c, dist});
+            } else if (dist >= 2.5f) {
+                far_fallback.push_back({&c, dist});
+            } else {
+                any_fallback.push_back({&c, dist});
             }
         }
-        if (!chosen) chosen = fallback;
+        const CandidateZone* chosen = nullptr;
+        float chosen_dist = 0.0f;
+        const auto& pool = !in_range.empty() ? in_range : (!far_fallback.empty() ? far_fallback : any_fallback);
+        if (!pool.empty()) {
+            const std::size_t pick = std::uniform_int_distribution<std::size_t>(0, pool.size() - 1)(g_rng);
+            chosen = pool[pick].first;
+            chosen_dist = pool[pick].second;
+        }
         if (chosen) {
             // Re-assert idle + reusable flags before spawning so the zone always resets cleanly.
             mem::w32(chosen->addr + kSpawnZoneStateOffset, 0);
@@ -637,12 +641,10 @@ void game_frame(u32 world, u32 player) {
             const int alive_after = fn_world_keep_alive ? int(cpu::call(fn_world_keep_alive, {world})) : -1;
             if (total_spawns <= 5) {
                 LOGI("[survival] spawn #%d wave=%zu zone=%s type=%s dist=%.1fm alive=%d->%d", total_spawns, wi + 1,
-                     chosen->actor_name.c_str(), chosen->spawn_type.c_str(),
-                     chosen == fallback ? fallback_dist : chosen_dist, alive_enemies, alive_after);
+                     chosen->actor_name.c_str(), chosen->spawn_type.c_str(), chosen_dist, alive_enemies, alive_after);
             } else {
                 LOGD("[survival] spawn #%d wave=%zu zone=%s type=%s dist=%.1fm alive=%d->%d", total_spawns, wi + 1,
-                     chosen->actor_name.c_str(), chosen->spawn_type.c_str(),
-                     chosen == fallback ? fallback_dist : chosen_dist, alive_enemies, alive_after);
+                     chosen->actor_name.c_str(), chosen->spawn_type.c_str(), chosen_dist, alive_enemies, alive_after);
             }
             break;  // one spawn per global stagger window; busy waves fall through to later entries in due_waves
         }
@@ -782,13 +784,19 @@ void draw(int screen_w, int screen_h) {
         const auto* arena = survival_core::find_arena_by_number(arena_num);
         const char* title = arena ? arena->title : "SURVIVAL";
         const float px = std::max(1.5f, sh / 300.0f);
+        char tier_str[24];
+        if (total_waves > 0 && wave >= total_waves) {
+            std::snprintf(tier_str, sizeof tier_str, "MAX");
+        } else {
+            std::snprintf(tier_str, sizeof tier_str, "TIER %d", wave);
+        }
         char hud[160];
         if (combo > 1) {
-            std::snprintf(hud, sizeof hud, "%s  |  %s  |  WAVE %d/%d  |  KILLS %d (x%d)  |  SCORE %d", title,
-                          survival_core::format_time(elapsed_ms).c_str(), wave, total_waves, kills, combo, score);
+            std::snprintf(hud, sizeof hud, "%s  |  %s  |  %s  |  KILLS %d (x%d)  |  SCORE %d", title,
+                          survival_core::format_time(elapsed_ms).c_str(), tier_str, kills, combo, score);
         } else {
-            std::snprintf(hud, sizeof hud, "%s  |  %s  |  WAVE %d/%d  |  KILLS %d  |  SCORE %d", title,
-                          survival_core::format_time(elapsed_ms).c_str(), wave, total_waves, kills, score);
+            std::snprintf(hud, sizeof hud, "%s  |  %s  |  %s  |  KILLS %d  |  SCORE %d", title,
+                          survival_core::format_time(elapsed_ms).c_str(), tier_str, kills, score);
         }
         const float tw = hle::overlay_text(-10000, -10000, px, hud, 0);
         const float hx = (sw - tw) * 0.5f;
@@ -812,8 +820,8 @@ void draw(int screen_w, int screen_h) {
             char line1[96], line2[96];
             std::snprintf(line1, sizeof line1, "TIME: %s%s   KILLS: %d",
                           survival_core::format_time(elapsed_ms).c_str(), nb_time ? " (NEW BEST!)" : "", kills);
-            std::snprintf(line2, sizeof line2, "SCORE: %d%s   WAVE: %d/%d", score, nb_score ? " (NEW BEST!)" : "",
-                          wave, total_waves);
+            std::snprintf(line2, sizeof line2, "SCORE: %d%s   %s", score, nb_score ? " (NEW BEST!)" : "",
+                          tier_str);
             const float hw = hle::overlay_text(-10000, -10000, gpx * 1.4f, hdr, 0);
             const float w1 = hle::overlay_text(-10000, -10000, gpx, line1, 0);
             const float w2 = hle::overlay_text(-10000, -10000, gpx, line2, 0);
