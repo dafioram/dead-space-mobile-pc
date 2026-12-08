@@ -1,0 +1,432 @@
+// Pure C++20 Survival Mode data parsers, wave scheduler, scoring, and save-safety predicates.
+// Zero SDL or guest-memory dependencies so all logic can be unit-tested standalone.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include "sbin.h"
+
+namespace survival_core {
+
+struct ArenaInfo {
+    int number;            // 1..4
+    const char* level_id;  // "survival_01".."survival_04"
+    const char* map_file;  // "01_survival.scene.sb".."04_survival.scene.sb"
+    const char* title;     // Display name
+    const char* env_desc;  // Short environment subtitle
+};
+
+inline constexpr std::array<ArenaInfo, 4> kArenas = {{
+    {1, "survival_01", "01_survival.scene.sb", "Miner Threat", "Mining Deck"},
+    {2, "survival_02", "02_survival.scene.sb", "Boom Room", "Exterior Hull"},
+    {3, "survival_03", "03_survival.scene.sb", "Waterworks", "Water Plant"},
+    {4, "survival_04", "04_survival.scene.sb", "No Pressure", "Exterior Deck"},
+}};
+
+inline const ArenaInfo* find_arena_by_number(int n) {
+    if (n < 1 || n > int(kArenas.size())) return nullptr;
+    return &kArenas[std::size_t(n - 1)];
+}
+
+inline const ArenaInfo* find_arena_by_id(std::string_view id) {
+    for (const auto& a : kArenas) {
+        if (id == a.level_id) return &a;
+    }
+    return nullptr;
+}
+
+inline const ArenaInfo* find_arena_by_map(std::string_view map_file) {
+    for (const auto& a : kArenas) {
+        if (map_file == a.map_file) return &a;
+    }
+    return nullptr;
+}
+
+// Returns true for campaign level/checkpoint saves that must never be overwritten during Survival Mode.
+inline bool is_campaign_save_filename(std::string_view path) {
+    std::string low;
+    low.reserve(path.size());
+    for (char ch : path) low.push_back(char(std::tolower(static_cast<unsigned char>(ch))));
+    return low.ends_with("_levelsave.sb") || low.ends_with("_checkpointsave.sb");
+}
+
+inline std::string format_time(std::uint64_t elapsed_ms) {
+    const std::uint64_t total_sec = elapsed_ms / 1000u;
+    const std::uint64_t mins = total_sec / 60u;
+    const std::uint64_t secs = total_sec % 60u;
+    char buf[24];
+    std::snprintf(buf, sizeof buf, "%02llu:%02llu", static_cast<unsigned long long>(mins),
+                  static_cast<unsigned long long>(secs));
+    return buf;
+}
+
+struct SpawnZoneSpec {
+    std::string actor_name;
+    std::string team_name;
+    std::string wave_name;
+    std::string spawn_type;
+    float range_min = 0.0f;
+    float range_max = 99.0f;
+    int priority = 1;
+};
+
+struct WaveSpec {
+    std::string actor_name;
+    std::string team_name;
+    std::string spawner_label;  // e.g. "slashers", "brutes", "uberslashers", "wave1"
+    int activate_delay_ms = 0;
+    int initial_spawn_delay_ms = 5000;
+    int spawn_time_decay_ms = 500;
+    int min_spawn_time_ms = 1000;
+    std::vector<std::size_t> zone_indices;
+};
+
+struct ScenePlan {
+    std::vector<SpawnZoneSpec> zones;
+    std::vector<WaveSpec> waves;
+
+    bool valid() const { return !waves.empty() && !zones.empty(); }
+};
+
+namespace detail {
+
+template <class T>
+inline T read_le(const std::uint8_t* p) {
+    T v{};
+    std::memcpy(&v, p, sizeof(T));
+    return v;
+}
+
+template <class T>
+inline void write_le(std::uint8_t* p, T v) {
+    std::memcpy(p, &v, sizeof(T));
+}
+
+}  // namespace detail
+
+// Parses a survival .scene.sb database and extracts all DSSurvivalComponent waves and
+// DSSpawnComponent zones, linking each wave to its spawn zones by DSTeamComponent.Name
+// (with WaveName fallback if a map omits team tags).
+inline bool parse_survival_scene(const std::vector<std::uint8_t>& file_bytes, ScenePlan& out) {
+    out = ScenePlan{};
+    sbin::Database db;
+    if (!db.parse(file_bytes)) return false;
+
+    const int s_actor = db.find_struct("actor");
+    const int s_surv = db.find_struct("DSSurvivalComponent");
+    const int s_spawn = db.find_struct("DSSpawnComponent");
+    const int s_team = db.find_struct("DSTeamComponent");
+    if (s_actor < 0 || s_surv < 0 || s_spawn < 0) return false;
+
+    const int o_actor_name = db.field_offset(s_actor, "name");
+    const int o_actor_comps = db.field_offset(s_actor, "components");
+    if (o_actor_name < 0 || o_actor_comps < 0) return false;
+
+    const int o_act_delay = db.field_offset(s_surv, "ActivateDelay");
+    const int o_init_delay = db.field_offset(s_surv, "InitialSpawnDelay");
+    const int o_decay = db.field_offset(s_surv, "SpawnTimeDecay");
+    const int o_min_time = db.field_offset(s_surv, "MinSpawnTime");
+    const int o_spawner_name = db.field_offset(s_surv, "SpawnerName");
+
+    const int o_spawn_type = db.field_offset(s_spawn, "SpawnType");
+    const int o_range_max = db.field_offset(s_spawn, "FromPlayerRangeMax");
+    const int o_range_min = db.field_offset(s_spawn, "FromPlayerRangeMin");
+    const int o_wave_name = db.field_offset(s_spawn, "WaveName");
+    const int o_priority = db.field_offset(s_spawn, "Priority");
+
+    const int o_team_name = s_team >= 0 ? db.field_offset(s_team, "Name") : -1;
+
+    for (std::size_t idx = 0; idx < db.object_count(); ++idx) {
+        if (db.kind(idx) != 0 || int(db.struct_of(idx)) != s_actor) continue;
+        const std::uint8_t* ab = db.body(idx);
+        if (!ab) continue;
+        const std::string actor_name = db.string(detail::read_le<std::uint16_t>(ab + o_actor_name));
+        const std::int32_t comps_ref = detail::read_le<std::int32_t>(ab + o_actor_comps);
+        if (comps_ref < 0 || std::size_t(comps_ref) >= db.object_count()) continue;
+        if (db.kind(std::size_t(comps_ref)) != 2 || db.array_elem_type(std::size_t(comps_ref)) != 15) continue;
+
+        const std::uint32_t count = db.array_count(std::size_t(comps_ref));
+        const std::uint8_t* arr = db.body(std::size_t(comps_ref));
+        if (!arr) continue;
+
+        std::string team_name;
+        bool has_surv = false;
+        WaveSpec wave;
+        bool has_spawn = false;
+        SpawnZoneSpec zone;
+
+        for (std::uint32_t k = 0; k < count; ++k) {
+            const std::int32_t cref = detail::read_le<std::int32_t>(arr + k * 4u);
+            if (cref < 0 || std::size_t(cref) >= db.object_count()) continue;
+            if (db.kind(std::size_t(cref)) != 0) continue;
+            const int csi = int(db.struct_of(std::size_t(cref)));
+            const std::uint8_t* cb = db.body(std::size_t(cref));
+            if (!cb) continue;
+
+            if (csi == s_team && o_team_name >= 0) {
+                team_name = db.string(detail::read_le<std::uint16_t>(cb + o_team_name));
+            } else if (csi == s_surv) {
+                has_surv = true;
+                wave.actor_name = actor_name;
+                if (o_act_delay >= 0) wave.activate_delay_ms = std::max(0, detail::read_le<std::int32_t>(cb + o_act_delay));
+                if (o_init_delay >= 0)
+                    wave.initial_spawn_delay_ms = std::max(250, detail::read_le<std::int32_t>(cb + o_init_delay));
+                if (o_decay >= 0) wave.spawn_time_decay_ms = std::max(0, detail::read_le<std::int32_t>(cb + o_decay));
+                if (o_min_time >= 0)
+                    wave.min_spawn_time_ms = std::max(250, detail::read_le<std::int32_t>(cb + o_min_time));
+                if (o_spawner_name >= 0)
+                    wave.spawner_label = db.string(detail::read_le<std::uint16_t>(cb + o_spawner_name));
+            } else if (csi == s_spawn) {
+                has_spawn = true;
+                zone.actor_name = actor_name;
+                if (o_spawn_type >= 0) zone.spawn_type = db.string(detail::read_le<std::uint16_t>(cb + o_spawn_type));
+                if (o_range_min >= 0) zone.range_min = detail::read_le<float>(cb + o_range_min);
+                if (o_range_max >= 0) zone.range_max = detail::read_le<float>(cb + o_range_max);
+                if (o_wave_name >= 0) zone.wave_name = db.string(detail::read_le<std::uint16_t>(cb + o_wave_name));
+                if (o_priority >= 0) zone.priority = detail::read_le<std::int32_t>(cb + o_priority);
+            }
+        }
+
+        if (has_surv) {
+            wave.team_name = team_name;
+            out.waves.push_back(std::move(wave));
+        }
+        if (has_spawn && !zone.actor_name.empty()) {
+            zone.team_name = team_name;
+            out.zones.push_back(std::move(zone));
+        }
+    }
+
+    if (out.waves.empty() || out.zones.empty()) return false;
+
+    std::stable_sort(out.waves.begin(), out.waves.end(),
+                     [](const WaveSpec& a, const WaveSpec& b) { return a.activate_delay_ms < b.activate_delay_ms; });
+
+    for (auto& w : out.waves) {
+        if (!w.team_name.empty()) {
+            for (std::size_t zi = 0; zi < out.zones.size(); ++zi) {
+                if (out.zones[zi].team_name == w.team_name) w.zone_indices.push_back(zi);
+            }
+        }
+        if (w.zone_indices.empty() && !w.actor_name.empty()) {
+            for (std::size_t zi = 0; zi < out.zones.size(); ++zi) {
+                if (out.zones[zi].wave_name == w.actor_name) w.zone_indices.push_back(zi);
+            }
+        }
+    }
+
+    return out.valid();
+}
+
+// Rewrites Level.Type from "survival" to "map" in iPad's published/data/level_index.sb so
+// Android's GameWorld::initLevel constructs GameModeMap cleanly without touching story chapters.
+inline bool patch_level_index_for_survival(const std::vector<std::uint8_t>& ipad_level_index,
+                                           std::vector<std::uint8_t>& out, int* patched_count = nullptr) {
+    out.clear();
+    if (patched_count) *patched_count = 0;
+    sbin::Database db;
+    if (!db.parse(ipad_level_index)) return false;
+
+    const int s_level = db.find_struct("Level");
+    if (s_level < 0) return false;
+    const int o_type = db.field_offset(s_level, "Type");
+    if (o_type < 0) return false;
+
+    const std::uint16_t map_str = db.find_string("map");
+    if (map_str == 0) return false;
+
+    int count = 0;
+    for (std::size_t idx = 0; idx < db.object_count(); ++idx) {
+        if (db.kind(idx) != 2 || db.array_elem_type(idx) != 16 || int(db.array_struct(idx)) != s_level) continue;
+        const std::uint32_t n = db.array_count(idx);
+        const std::uint32_t stride = db.array_stride(idx);
+        std::uint8_t* base = db.body(idx);
+        if (!base || stride == 0) continue;
+        for (std::uint32_t k = 0; k < n; ++k) {
+            std::uint8_t* rec = base + std::size_t(k) * stride;
+            const std::uint16_t cur = detail::read_le<std::uint16_t>(rec + o_type);
+            if (db.string(cur) == "survival") {
+                detail::write_le<std::uint16_t>(rec + o_type, map_str);
+                ++count;
+            }
+        }
+    }
+    if (count == 0) return false;
+    out = db.serialize();
+    if (patched_count) *patched_count = count;
+    return !out.empty();
+}
+
+class Scheduler {
+public:
+    static constexpr int kDefaultMaxEnemies = 6;
+    static constexpr int kDefaultMaxWithBrute = 3;
+    static constexpr int kGlobalSpawnStaggerMs = 650;
+    static constexpr int kComboWindowMs = 6000;
+    static constexpr int kMaxCombo = 5;
+    static constexpr int kBannerDurationMs = 3500;
+
+    void reset(const ScenePlan& plan) {
+        plan_ = plan;
+        wave_states_.assign(plan_.waves.size(), WaveState{});
+        for (std::size_t i = 0; i < plan_.waves.size(); ++i) {
+            wave_states_[i].cur_delay_ms = std::max(250, plan_.waves[i].initial_spawn_delay_ms);
+            wave_states_[i].cooldown_ms = 0;
+            wave_states_[i].unlocked = false;
+            wave_states_[i].next_zone_cursor = 0;
+        }
+        elapsed_ms_ = 0;
+        stagger_ms_ = 0;
+        kills_ = 0;
+        score_ = 0;
+        combo_ = 0;
+        combo_timer_ms_ = 0;
+        current_wave_ = 0;
+        dead_ = false;
+        banner_text_.clear();
+        banner_ms_ = 0;
+        total_spawns_ = 0;
+    }
+
+    // Advances timers by dt_ms and appends indices of waves ready to trigger a spawn now.
+    void tick(int dt_ms, int alive_enemies, bool brute_alive, int max_normal, int max_with_brute,
+              std::vector<std::size_t>& due_waves_out) {
+        due_waves_out.clear();
+        if (dead_ || dt_ms <= 0 || plan_.waves.empty()) return;
+        const int dt = std::min(dt_ms, 250);
+        elapsed_ms_ += std::uint64_t(dt);
+
+        if (combo_timer_ms_ > 0) {
+            combo_timer_ms_ = std::max(0, combo_timer_ms_ - dt);
+            if (combo_timer_ms_ == 0) combo_ = 0;
+        }
+        if (banner_ms_ > 0) {
+            banner_ms_ = std::max(0, banner_ms_ - dt);
+            if (banner_ms_ == 0) banner_text_.clear();
+        }
+        if (stagger_ms_ > 0) {
+            stagger_ms_ = std::max(0, stagger_ms_ - dt);
+        }
+
+        // Unlock waves whose ActivateDelay has elapsed.
+        for (std::size_t i = 0; i < plan_.waves.size(); ++i) {
+            auto& ws = wave_states_[i];
+            if (!ws.unlocked && elapsed_ms_ >= std::uint64_t(plan_.waves[i].activate_delay_ms)) {
+                ws.unlocked = true;
+                ws.cooldown_ms = 0;  // ready immediately once unlocked
+                const int wave_num = int(i) + 1;
+                if (wave_num > current_wave_) {
+                    current_wave_ = wave_num;
+                    set_wave_banner(wave_num, plan_.waves[i].spawner_label);
+                }
+            }
+            if (ws.unlocked && ws.cooldown_ms > 0) {
+                ws.cooldown_ms = std::max(0, ws.cooldown_ms - dt);
+            }
+        }
+
+        const int cap = brute_alive ? (max_with_brute > 0 ? max_with_brute : kDefaultMaxWithBrute)
+                                    : (max_normal > 0 ? max_normal : kDefaultMaxEnemies);
+        if (alive_enemies >= cap || stagger_ms_ > 0) return;
+
+        // Prioritize the most recently unlocked due wave first so escalations (e.g. Brutes/Ubers)
+        // are felt immediately while older waves continue filling remaining slots.
+        for (std::size_t rev = plan_.waves.size(); rev > 0; --rev) {
+            const std::size_t i = rev - 1;
+            const auto& w = plan_.waves[i];
+            const auto& ws = wave_states_[i];
+            if (!ws.unlocked || ws.cooldown_ms > 0 || w.zone_indices.empty()) continue;
+            due_waves_out.push_back(i);
+            break;  // spawn one per stagger window for smooth pacing
+        }
+    }
+
+    // Call after successfully spawning from wave `wave_idx`.
+    void on_wave_spawned(std::size_t wave_idx) {
+        if (wave_idx >= wave_states_.size()) return;
+        const auto& w = plan_.waves[wave_idx];
+        auto& ws = wave_states_[wave_idx];
+        ws.cooldown_ms = ws.cur_delay_ms;
+        ws.cur_delay_ms = std::max(w.min_spawn_time_ms, ws.cur_delay_ms - w.spawn_time_decay_ms);
+        if (!w.zone_indices.empty()) {
+            ws.next_zone_cursor = (ws.next_zone_cursor + 1u) % w.zone_indices.size();
+        }
+        stagger_ms_ = kGlobalSpawnStaggerMs;
+        ++total_spawns_;
+    }
+
+    std::size_t zone_cursor(std::size_t wave_idx) const {
+        return wave_idx < wave_states_.size() ? wave_states_[wave_idx].next_zone_cursor : 0u;
+    }
+
+    // Records a Necromorph kill. Returns a small health-fraction bonus (0.0f..0.08f) for combo streaks.
+    float record_kill(bool is_brute = false) {
+        if (dead_) return 0.0f;
+        ++kills_;
+        combo_ = std::min(kMaxCombo, combo_ + 1);
+        combo_timer_ms_ = kComboWindowMs;
+        const int base = is_brute ? 500 : 100;
+        score_ += base * combo_;
+        if (is_brute) return 0.12f;
+        if (combo_ >= 4) return 0.06f;
+        if (combo_ >= 2) return 0.03f;
+        return 0.0f;
+    }
+
+    void mark_dead() { dead_ = true; }
+
+    const ScenePlan& plan() const { return plan_; }
+    std::uint64_t elapsed_ms() const { return elapsed_ms_; }
+    int kills() const { return kills_; }
+    int score() const { return score_; }
+    int combo() const { return combo_; }
+    int current_wave() const { return current_wave_; }
+    int total_waves() const { return int(plan_.waves.size()); }
+    bool is_dead() const { return dead_; }
+    int total_spawns() const { return total_spawns_; }
+    const std::string& banner_text() const { return banner_text_; }
+
+private:
+    struct WaveState {
+        bool unlocked = false;
+        int cur_delay_ms = 5000;
+        int cooldown_ms = 0;
+        std::size_t next_zone_cursor = 0;
+    };
+
+    void set_wave_banner(int wave_num, const std::string& label) {
+        std::string pretty = label;
+        for (char& c : pretty) c = char(std::toupper(static_cast<unsigned char>(c)));
+        if (pretty.empty()) {
+            banner_text_ = "WAVE " + std::to_string(wave_num);
+        } else {
+            banner_text_ = "WAVE " + std::to_string(wave_num) + " - " + pretty;
+        }
+        banner_ms_ = kBannerDurationMs;
+    }
+
+    ScenePlan plan_{};
+    std::vector<WaveState> wave_states_;
+    std::uint64_t elapsed_ms_ = 0;
+    int stagger_ms_ = 0;
+    int kills_ = 0;
+    int score_ = 0;
+    int combo_ = 0;
+    int combo_timer_ms_ = 0;
+    int current_wave_ = 0;
+    bool dead_ = false;
+    int total_spawns_ = 0;
+    std::string banner_text_;
+    int banner_ms_ = 0;
+};
+
+}  // namespace survival_core

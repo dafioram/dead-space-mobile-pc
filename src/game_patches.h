@@ -10,6 +10,7 @@ namespace patches {
 
 // Asset overrides: returns patched file contents for the given asset path, or null.
 std::shared_ptr<const std::vector<u8>> asset(const std::string& path);
+void append_asset_list(const std::string& dir, std::vector<std::string>& names);
 
 // Installs code hooks into the loaded game library.
 void install();

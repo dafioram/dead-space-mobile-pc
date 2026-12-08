@@ -35,6 +35,8 @@
 #include "input.h"
 #include "log.h"
 #include "objects.h"
+#include "survival_mode.h"
+#include "survival_mode_core.h"
 
 namespace console {
 
@@ -105,6 +107,8 @@ const Command kCommands[] = {
     {"/god", "", "toggle god mode (no damage)"},
     {"/bandana", "", "toggle infinite ammo"},
     {"/level_", "MAP", "load a level, e.g. /level_01_gov_02"},
+    {"/survival", "", "list iPad Survival arenas and best records (or press F4)"},
+    {"/survival_", "N", "launch iPad Survival arena 1-4 (requires --ipa; story saves protected)"},
     {"/kill", "", "kill the player"},
     {"/credits_", "AMOUNT", "set credits (not add); can autosave"},
     {"/nodes_", "AMOUNT", "set power nodes (not add); can autosave"},
@@ -158,6 +162,9 @@ const std::vector<std::string>& level_ids() {
             auto dot = n.find(".scene.sb");
             if (dot == std::string::npos || n.rfind("00_", 0) == 0 || n.find("test") != std::string::npos) continue;
             r.push_back(n.substr(0, dot));
+        }
+        for (const auto& a : survival_core::kArenas) {
+            if (survival::arena_available(a.number)) r.push_back(a.level_id);
         }
         std::sort(r.begin(), r.end());
         return r;
@@ -277,6 +284,21 @@ void run(const std::string& raw) {
         g_bandana = !g_bandana;
         return print(g_bandana ? "infinite ammo on" : "infinite ammo off");
     }
+    if (line == "/survival") {
+        return print(survival::status_summary());
+    }
+    if (line.rfind("/survival_", 0) == 0) {
+        if (!survival::available()) return fail("survival mode unavailable: import an iPad IPA with --ipa first");
+        const std::string arg = line.substr(10);
+        char* end = nullptr;
+        long n = arg.empty() ? 0 : std::strtol(arg.c_str(), &end, 10);
+        if (!end || *end || n < 1 || n > 4) return fail("choose arena 1-4, e.g. /survival_1 (or type /survival)");
+        if (!survival::arena_available(int(n))) return fail("survival arena " + std::to_string(n) + " not found in ios_assets");
+        set_open(false);
+        survival::launch_arena(int(n));
+        const auto* a = survival_core::find_arena_by_number(int(n));
+        return print(std::string("launching Survival arena ") + std::to_string(n) + (a ? std::string(": ") + a->title : ""));
+    }
     if (line == "/level" || line.rfind("/level_", 0) == 0) {
         std::string id = line.size() > 7 ? line.substr(7) : "";
         auto& ids = level_ids();
@@ -310,6 +332,17 @@ std::vector<Suggestion> suggestions(const std::string& raw) {
     std::vector<Suggestion> out;
     std::string line = normalize(raw);
     if (line.empty() || line[0] != '/') return out;
+    if (line.rfind("/survival_", 0) == 0) {
+        std::string arg = line.substr(10);
+        for (const auto& a : survival_core::kArenas) {
+            if (!survival::arena_available(a.number)) continue;
+            std::string num = std::to_string(a.number);
+            if (num.rfind(arg, 0) == 0) {
+                out.push_back({"/survival_" + num, "/survival_" + num + "  - " + a.title + " (" + a.env_desc + ")"});
+            }
+        }
+        return out;
+    }
     if (line.rfind("/level_", 0) == 0) {  // level ids
         std::string arg = line.substr(7);
         for (auto& l : level_ids())

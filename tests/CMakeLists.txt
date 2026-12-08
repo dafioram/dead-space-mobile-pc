@@ -205,6 +205,11 @@ target_include_directories(audio_mixer_tests PRIVATE ../src)
 add_test(NAME audio_mixer COMMAND audio_mixer_tests)
 set_tests_properties(audio_mixer PROPERTIES TIMEOUT 60)
 
+add_executable(survival_mode_tests survival_mode_tests.cpp ../src/sbin.cpp)
+target_include_directories(survival_mode_tests PRIVATE ../src)
+add_test(NAME survival_mode COMMAND survival_mode_tests)
+set_tests_properties(survival_mode PROPERTIES TIMEOUT 60)
+
 if (DEADSPACE_BUILD_APP)
     add_executable(jit_execution_tests jit_execution_tests.cpp ../src/cpu.cpp ../src/memory.cpp ../src/log.cpp)
     target_include_directories(jit_execution_tests PRIVATE ../src)

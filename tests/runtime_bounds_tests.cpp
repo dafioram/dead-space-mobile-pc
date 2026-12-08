@@ -15,7 +15,10 @@
 #include <fstream>
 Config g_config;
 std::atomic<bool> g_quit{false};
-namespace patches {std::shared_ptr<const std::vector<u8>> asset(const std::string&){return {};}}
+namespace patches {
+std::shared_ptr<const std::vector<u8>> asset(const std::string&) { return {}; }
+void append_asset_list(const std::string&, std::vector<std::string>&) {}
+}
 #endif
 
 namespace {
