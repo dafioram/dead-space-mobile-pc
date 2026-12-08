@@ -78,6 +78,22 @@ enum class PickerKind : int {
     Chapter = 3,
 };
 
+// Native SaveGame::SaveType values (verified in SaveGame::getSaveType / GameWorld::initObjects).
+enum class SaveType : u32 {
+    None = 0u,
+    Level = 1u,       // Carry over player gear/stats; start level fresh at starting spawn
+    Checkpoint = 2u,  // Restore checkpoint transform, actors, objectives, and triggers
+};
+
+// Native LayerGameWorld fade-out action enum (verified in LayerGameWorld::onFadeOutFinished).
+enum class GameWorldFadeAction : u32 {
+    QuitToMainMenu = 7u,
+    EndLevel = 8u,
+    RestartCheckpoint = 9u,
+    RestartLevel = 10u,
+    StartCredits = 11u,
+};
+
 // Native guest object field offsets (verified against libDeadSpace.so).
 constexpr u32 kMinValidGuestPtr = 0x10000u;
 constexpr u32 kGameObjectTypeOffset = 0x28u;
@@ -96,6 +112,8 @@ constexpr u32 kTweaksMaxWithBruteOffset = 0x106cu;
 constexpr u32 kMainMenuStateOffset = 0x4cu;
 constexpr u32 kMainMenuStateTimeOffset = 0x50u;
 constexpr u32 kMainMenuSelectedProfileOffset = 0x1bcu;
+constexpr u32 kSaveGameChapterReplayOffset = 0xe2u;
+constexpr u32 kGameWorldFadeActionOffset = 0x16a0u;
 constexpr u32 kLayoutIdOffset = 0x10u;
 constexpr u32 kSubLayoutLayoutOffset = 0x6cu;
 constexpr u32 kStringIdEventNameOffset = 0x08u;
@@ -105,6 +123,8 @@ constexpr u32 kSmallButtonSize = 0x164u;
 constexpr u32 kAllocatorDefaultAlign = 4u;
 constexpr u32 kGuestWstringStructSize = 0x18u;
 constexpr u32 kTimedLowClockWarningMs = 30000u;
+constexpr int kProfileSlotCount = 3;
+constexpr int kNoProfileSelected = -1;
 
 // Survival Mode runtime tuning & bounds.
 constexpr int kMinTweaksMaxEnemies = 2;
@@ -130,15 +150,19 @@ int g_startup_arena = 0;
 std::mutex g_mu;
 std::atomic<bool> g_active{false};
 std::atomic<bool> g_pending_survival{false};
+std::atomic<bool> g_chapter_replay_active{false};
+std::atomic<bool> g_pending_chapter_replay{false};
 std::atomic<int> g_picker_kind{static_cast<int>(PickerKind::None)};
 int g_picker_cursor = 0;
 int g_unlocked_chapters = 1;
+int g_selected_profile_slot = kNoProfileSelected;
 
 int g_active_arena_num = 0;
 survival_core::Mode g_next_launch_mode = survival_core::Mode::Endless;
 survival_core::Scheduler g_sched;
 bool g_zones_bound = false;
 bool g_gear_granted = false;
+bool g_used_profile_loadout = false;
 bool g_gameplay_started = false;
 bool g_best_updated = false;
 bool g_new_best_time = false;
@@ -151,9 +175,11 @@ std::vector<u32> g_zone_addrs;  // parallel to g_sched.plan().zones
 std::unordered_map<u32, u64> g_counted_deaths;  // obj addr -> elapsed_ms of last counted death
 std::mt19937 g_rng{kRngInitialSeed};
 
-int g_pending_launch_arena = 0;  // 1..4 to launch on main thread via loadLevelCheated
+int g_pending_launch_arena = 0;  // 1..4 to launch on main thread
 survival_core::Mode g_pending_launch_mode = survival_core::Mode::Endless;
 std::string g_pending_launch_chapter;
+std::string g_pending_chapter_level;
+std::string g_active_chapter_level;
 bool g_pending_retry = false;
 std::atomic<bool> g_pending_play_menu_back{false};
 
@@ -176,6 +202,7 @@ u32 fn_give_weapons = 0;
 u32 fn_player_get_health_max = 0;
 u32 fn_player_set_health = 0;
 u32 fn_app_inst = 0;
+u32 fn_load_level = 0;
 u32 fn_load_level_cheated = 0;
 u32 fn_get_game_alloc = 0;
 u32 fn_entity_get_id = 0;
@@ -192,8 +219,12 @@ u32 fn_menu_set_layout_title = 0;
 u32 fn_settings_inst = 0;
 u32 fn_settings_profile_active = 0;
 u32 fn_settings_get_profile = 0;
+u32 fn_settings_get_profile_index = 0;
+u32 fn_settings_set_profile_index = 0;
 u32 fn_save_has_completed = 0;
 u32 fn_save_get_current_level = 0;
+u32 fn_save_load_checkpoint = 0;
+u32 fn_save_load_level = 0;
 u32 fn_wstring_dealloc = 0;
 u32 g_brute_intro_begin = 0;
 u32 g_brute_intro_end = 0;
@@ -442,6 +473,105 @@ void on_main_menu_clear_layout(cpu::Ctx&) {
     g_play_menu_needs_init = false;
 }
 
+bool is_non_story_session() {
+    return g_active.load(std::memory_order_relaxed) ||
+           g_pending_survival.load(std::memory_order_relaxed) ||
+           g_chapter_replay_active.load(std::memory_order_relaxed) ||
+           g_pending_chapter_replay.load(std::memory_order_relaxed);
+}
+
+void clear_profile_chapter_replay_flags() {
+    if (!fn_settings_inst || !fn_settings_get_profile) return;
+    const u32 settings = cpu::call(fn_settings_inst, {});
+    if (settings < kMinValidGuestPtr) return;
+    for (int slot = 0; slot < kProfileSlotCount; ++slot) {
+        const u32 sp_ptr = cpu::call(fn_settings_get_profile, {settings, u32(slot)});
+        if (sp_ptr < kMinValidGuestPtr || !mem::range_mapped(sp_ptr, 4)) continue;
+        const u32 save = mem::r32(sp_ptr);
+        if (save >= kMinValidGuestPtr && mem::range_mapped(save + kSaveGameChapterReplayOffset, 1)) {
+            mem::w8(save + kSaveGameChapterReplayOffset, 0);
+        }
+    }
+}
+
+// Loads the selected active profile's checkpoint/level save into memory and sets EA's native
+// SaveGame::m_isChapterReplay flag (+0xe2) so the hero's weapons, upgrades, RIG stats, credits,
+// and inventory carry into a Chapter Replay or Survival arena at its starting spawn point
+// without touching the profile's Story progress on disk.
+bool prepare_profile_carryover(int* slot_out) {
+    if (slot_out) *slot_out = kNoProfileSelected;
+    if (!fn_settings_inst || !fn_settings_profile_active || !fn_settings_get_profile) return false;
+
+    int slot = kNoProfileSelected;
+    if (g_main_menu >= kMinValidGuestPtr && mem::range_mapped(g_main_menu + kMainMenuSelectedProfileOffset, 4)) {
+        slot = int(mem::r32(g_main_menu + kMainMenuSelectedProfileOffset));
+    } else if (g_selected_profile_slot >= 0 && g_selected_profile_slot < kProfileSlotCount) {
+        slot = g_selected_profile_slot;
+    } else if (fn_settings_get_profile_index) {
+        slot = int(cpu::call(fn_settings_get_profile_index, {cpu::call(fn_settings_inst, {})}));
+    }
+    if (slot < 0 || slot >= kProfileSlotCount) return false;
+
+    const u32 settings = cpu::call(fn_settings_inst, {});
+    if (settings < kMinValidGuestPtr) return false;
+    if ((cpu::call(fn_settings_profile_active, {settings, u32(slot)}) & 0xffu) == 0) return false;
+
+    if (fn_settings_set_profile_index) {
+        cpu::call(fn_settings_set_profile_index, {settings, u32(slot)});
+    }
+    const u32 sp_ptr = cpu::call(fn_settings_get_profile, {settings, u32(slot)});
+    if (sp_ptr < kMinValidGuestPtr || !mem::range_mapped(sp_ptr, 4)) return false;
+    const u32 save = mem::r32(sp_ptr);
+    if (save < kMinValidGuestPtr || !mem::range_mapped(save + kSaveGameChapterReplayOffset, 1)) return false;
+
+    bool loaded = false;
+    if (fn_save_load_checkpoint) {
+        loaded = (cpu::call(fn_save_load_checkpoint, {save}) & 0xffu) != 0;
+    }
+    if (!loaded && fn_save_load_level) {
+        loaded = (cpu::call(fn_save_load_level, {save}) & 0xffu) != 0;
+    }
+    if (!loaded) return false;
+
+    mem::w8(save + kSaveGameChapterReplayOffset, 1);
+    g_selected_profile_slot = slot;
+    if (slot_out) *slot_out = slot;
+    return true;
+}
+
+void on_save_get_save_type(cpu::Ctx& c) {
+    // Match EA's iPad SaveGame::GetSaveType() chapter-replay behavior: report SaveType::Level (1)
+    // during Chapter Select and Survival Mode so GameObjectPlayable::fromSerialized carries over
+    // the hero's weapons/upgrades/RIG/inventory while spawning fresh at the level start and
+    // ignoring old-chapter actors, doors, objectives, and triggers.
+    if (is_non_story_session()) {
+        cpu::skip_function(c, static_cast<u32>(SaveType::Level));
+    }
+}
+
+void on_save_write_blocked(cpu::Ctx& c) {
+    // Skip SaveGame::saveCheckpoint and SaveGame::markLevelEnd during Survival Mode and
+    // Chapter Replay so neither in-memory profile data nor disk saves are modified.
+    if (is_non_story_session()) {
+        cpu::skip_function(c, 0);
+    }
+}
+
+void on_game_world_fade_out_finished(cpu::Ctx& c) {
+    // Match EA's iPad LayerGameWorld::OnFadeOutFinished(): when completing a replayed chapter
+    // via Chapter Select, return cleanly to the main menu instead of advancing the Story save
+    // to the next chapter or rolling credits.
+    if (!g_chapter_replay_active.load(std::memory_order_relaxed)) return;
+    const u32 layer = c.reg(0);
+    if (layer < kMinValidGuestPtr || !mem::range_mapped(layer + kGameWorldFadeActionOffset, 4)) return;
+    const u32 action = mem::r32(layer + kGameWorldFadeActionOffset);
+    if (action == static_cast<u32>(GameWorldFadeAction::EndLevel) ||
+        action == static_cast<u32>(GameWorldFadeAction::StartCredits)) {
+        mem::w32(layer + kGameWorldFadeActionOffset, static_cast<u32>(GameWorldFadeAction::QuitToMainMenu));
+        LOGI("[survival] chapter replay finished -> returning to main menu without altering Story save");
+    }
+}
+
 void on_main_menu_init_widgets(cpu::Ctx& c) {
     const u32 menu = c.reg(0);
     g_main_menu = menu;
@@ -451,6 +581,22 @@ void on_main_menu_init_widgets(cpu::Ctx& c) {
                           mem::r32(menu + kMainMenuStateOffset) == static_cast<u32>(MainMenuState::PlayModeSelect));
     g_play_menu_needs_init = on_play;
     g_on_play_menu.store(on_play, std::memory_order_relaxed);
+
+    // When returning to the main menu from Survival or Chapter Replay, clear non-story flags
+    // and restore SaveGame::m_isChapterReplay to 0 so Story Mode resumes normally.
+    if (!g_pending_survival.load(std::memory_order_relaxed) &&
+        !g_pending_chapter_replay.load(std::memory_order_relaxed)) {
+        if (g_active.exchange(false, std::memory_order_relaxed)) {
+            std::lock_guard lk(g_mu);
+            save_personal_bests_locked();
+            g_active_arena_num = 0;
+        }
+        if (g_chapter_replay_active.exchange(false, std::memory_order_relaxed)) {
+            std::lock_guard lk(g_mu);
+            g_active_chapter_level.clear();
+        }
+        clear_profile_chapter_replay_flags();
+    }
 }
 
 void on_main_menu_update_layout(cpu::Ctx& c) {
@@ -506,6 +652,15 @@ void on_main_menu_string_event(cpu::Ctx& c) {
     const std::string id = read_guest_wstring(ev + kStringIdEventNameOffset);
 
     if (state == static_cast<u32>(MainMenuState::Profile) && id == "BTN_OK") {
+        if (mem::range_mapped(menu + kMainMenuSelectedProfileOffset, 4)) {
+            const int slot = int(mem::r32(menu + kMainMenuSelectedProfileOffset));
+            if (slot >= 0 && slot < kProfileSlotCount) {
+                g_selected_profile_slot = slot;
+                if (fn_settings_inst && fn_settings_set_profile_index) {
+                    cpu::call(fn_settings_set_profile_index, {cpu::call(fn_settings_inst, {}), u32(slot)});
+                }
+            }
+        }
         if (fn_menu_state_transition) {
             cpu::call(fn_menu_state_transition, {menu, static_cast<u32>(MainMenuState::PlayModeSelect)});
             cpu::skip_function(c, 1);
@@ -775,28 +930,66 @@ PickerLayout compute_picker_layout(PickerKind kind, float sw, float sh) {
 void trigger_level_load_now(int arena_num, survival_core::Mode mode) {
     const auto* arena = survival_core::find_arena_by_number(arena_num);
     if (!arena || !arena_available(arena_num)) return;
-    if (!fn_app_inst || !fn_load_level_cheated) {
-        LOGW("[survival] cannot load %s: Application::loadLevelCheated unavailable", arena->level_id);
+    if (!fn_app_inst || (!fn_load_level && !fn_load_level_cheated)) {
+        LOGW("[survival] cannot load %s: Application level loader unavailable", arena->level_id);
         return;
     }
     {
         std::lock_guard lk(g_mu);
         g_next_launch_mode = mode;
+        g_pending_chapter_level.clear();
+        g_active_chapter_level.clear();
     }
+    g_chapter_replay_active.store(false, std::memory_order_relaxed);
+    g_pending_chapter_replay.store(false, std::memory_order_relaxed);
     g_pending_survival.store(true, std::memory_order_relaxed);
-    LOGI("[survival] launching arena %d (%s / %s, mode=%s)", arena->number, arena->title, arena->level_id,
-         mode == survival_core::Mode::Timed ? "timed" : "endless");
+
+    int slot = kNoProfileSelected;
+    if (fn_load_level && prepare_profile_carryover(&slot)) {
+        {
+            std::lock_guard lk(g_mu);
+            g_used_profile_loadout = true;
+        }
+        LOGI("[survival] launching arena %d (%s / %s, mode=%s, profile=%d carryover=1)", arena->number, arena->title,
+             arena->level_id, mode == survival_core::Mode::Timed ? "timed" : "endless", slot);
+        cpu::call(fn_load_level, {cpu::call(fn_app_inst, {}), guest::wstring(arena->level_id), 0u});
+        return;
+    }
+
+    {
+        std::lock_guard lk(g_mu);
+        g_used_profile_loadout = false;
+    }
+    if (!fn_load_level_cheated) return;
+    LOGI("[survival] launching arena %d (%s / %s, mode=%s, empty slot fallback loadout)", arena->number, arena->title,
+         arena->level_id, mode == survival_core::Mode::Timed ? "timed" : "endless");
     cpu::call(fn_load_level_cheated, {cpu::call(fn_app_inst, {}), guest::wstring(arena->level_id)});
 }
 
 void trigger_chapter_load_now(const std::string& level_id) {
     if (level_id.empty()) return;
-    if (!fn_app_inst || !fn_load_level_cheated) {
-        LOGW("[survival] cannot load chapter %s: Application::loadLevelCheated unavailable", level_id.c_str());
+    if (!fn_app_inst || (!fn_load_level && !fn_load_level_cheated)) {
+        LOGW("[survival] cannot load chapter %s: Application level loader unavailable", level_id.c_str());
         return;
     }
+    {
+        std::lock_guard lk(g_mu);
+        g_pending_chapter_level = level_id;
+    }
     g_pending_survival.store(false, std::memory_order_relaxed);
-    LOGI("[survival] launching chapter %s via Chapter Select", level_id.c_str());
+    g_active.store(false, std::memory_order_relaxed);
+    g_pending_chapter_replay.store(true, std::memory_order_relaxed);
+
+    int slot = kNoProfileSelected;
+    if (fn_load_level && prepare_profile_carryover(&slot)) {
+        LOGI("[survival] launching chapter %s via Chapter Select (profile=%d carryover=1, saves suppressed)",
+             level_id.c_str(), slot);
+        cpu::call(fn_load_level, {cpu::call(fn_app_inst, {}), guest::wstring(level_id), 0u});
+        return;
+    }
+
+    if (!fn_load_level_cheated) return;
+    LOGI("[survival] launching chapter %s via Chapter Select (empty slot, saves suppressed)", level_id.c_str());
     cpu::call(fn_load_level_cheated, {cpu::call(fn_app_inst, {}), guest::wstring(level_id)});
 }
 
@@ -862,6 +1055,8 @@ void install() {
     fn_player_get_health_max = elf::find("_ZNK18GameObjectPlayable12getHealthMaxEv");
     fn_player_set_health = elf::find("_ZN18GameObjectPlayable9setHealthEfa");
     fn_app_inst = elf::find("_ZN11Application11getInstanceEv");
+    fn_load_level =
+        elf::find("_ZN11Application9loadLevelERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEi");
     fn_load_level_cheated =
         elf::find("_ZN11Application16loadLevelCheatedEN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEE");
     fn_get_game_alloc = elf::find("_Z19GetAllocatorForGamev");
@@ -885,8 +1080,12 @@ void install() {
     fn_settings_inst = elf::find("_ZN8Settings11getInstanceEv");
     fn_settings_profile_active = elf::find("_ZN8Settings15isProfileActiveEi");
     fn_settings_get_profile = elf::find("_ZNK8Settings10getProfileEi");
+    fn_settings_get_profile_index = elf::find("_ZNK8Settings15getProfileIndexEv");
+    fn_settings_set_profile_index = elf::find("_ZN8Settings15setProfileIndexEi");
     fn_save_has_completed = elf::find("_ZNK8SaveGame20hasGameBeenCompletedEv");
     fn_save_get_current_level = elf::find("_ZN8SaveGame17getCurrentLevelIdEv");
+    fn_save_load_checkpoint = elf::find("_ZN8SaveGame18loadCheckpointSaveEv");
+    fn_save_load_level = elf::find("_ZN8SaveGame13loadLevelSaveEv");
     fn_wstring_dealloc =
         elf::find("_ZN5eastl12basic_stringIwN2im20StringEASTLAllocatorEE14DeallocateSelfEv");
 
@@ -974,15 +1173,33 @@ void install() {
         if (!cpu::hook_entry(fn, "LayerMainMenu::clearLayout", on_main_menu_clear_layout))
             LOGW("[survival] could not hook LayerMainMenu::clearLayout");
     }
+
+    // Hook SaveGame and LayerGameWorld so Chapter Select and Survival Mode carry over the
+    // selected profile's character stats non-destructively without touching Story saves.
+    if (u32 fn = elf::find("_ZNK8SaveGame11getSaveTypeEv")) {
+        if (!cpu::hook_entry(fn, "SaveGame::getSaveType", on_save_get_save_type))
+            LOGW("[survival] could not hook SaveGame::getSaveType");
+    }
+    if (u32 fn = elf::find("_ZN8SaveGame14saveCheckpointEP9GameWorld")) {
+        if (!cpu::hook_entry(fn, "SaveGame::saveCheckpoint", on_save_write_blocked))
+            LOGW("[survival] could not hook SaveGame::saveCheckpoint");
+    }
+    if (u32 fn = elf::find(
+            "_ZN8SaveGame12markLevelEndERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP9GameWorld")) {
+        if (!cpu::hook_entry(fn, "SaveGame::markLevelEnd", on_save_write_blocked))
+            LOGW("[survival] could not hook SaveGame::markLevelEnd");
+    }
+    if (u32 fn = elf::find("_ZN14LayerGameWorld17onFadeOutFinishedEv")) {
+        if (!cpu::hook_entry(fn, "LayerGameWorld::onFadeOutFinished", on_game_world_fade_out_finished))
+            LOGW("[survival] could not hook LayerGameWorld::onFadeOutFinished");
+    }
 }
 
 bool available() { return g_arena_count > 0; }
 int available_arena_count() { return g_arena_count; }
 bool arena_available(int n) { return n >= 1 && n <= 4 && g_arena_present[std::size_t(n - 1)]; }
 bool is_active() { return g_active.load(std::memory_order_relaxed); }
-bool suppress_campaign_saves() {
-    return g_active.load(std::memory_order_relaxed) || g_pending_survival.load(std::memory_order_relaxed);
-}
+bool suppress_campaign_saves() { return is_non_story_session(); }
 bool picker_open() { return g_picker_kind.load(std::memory_order_relaxed) != static_cast<int>(PickerKind::None); }
 
 void set_startup_arena(int n) {
@@ -1081,8 +1298,40 @@ void on_level_load(const std::string& level_id) {
             LOGI("[survival] exited Survival Mode");
         }
         g_pending_survival.store(false, std::memory_order_relaxed);
+
+        bool entering_chapter_replay = false;
+        {
+            std::lock_guard lk(g_mu);
+            if (g_pending_chapter_replay.load(std::memory_order_relaxed) && level_id == g_pending_chapter_level) {
+                g_active_chapter_level = level_id;
+                g_pending_chapter_level.clear();
+                entering_chapter_replay = true;
+            } else if (g_chapter_replay_active.load(std::memory_order_relaxed) &&
+                       level_id == g_active_chapter_level) {
+                // Restarting the same replayed chapter after death keeps Chapter Replay active.
+                entering_chapter_replay = true;
+            } else {
+                g_pending_chapter_level.clear();
+                g_active_chapter_level.clear();
+            }
+        }
+        g_pending_chapter_replay.store(false, std::memory_order_relaxed);
+        g_chapter_replay_active.store(entering_chapter_replay, std::memory_order_relaxed);
+        if (entering_chapter_replay) {
+            LOGI("[survival] Chapter Replay active for %s (Story saves suppressed)", level_id.c_str());
+        } else {
+            clear_profile_chapter_replay_flags();
+        }
         return;
     }
+
+    {
+        std::lock_guard lk(g_mu);
+        g_pending_chapter_level.clear();
+        g_active_chapter_level.clear();
+    }
+    g_pending_chapter_replay.store(false, std::memory_order_relaxed);
+    g_chapter_replay_active.store(false, std::memory_order_relaxed);
 
     auto map_bytes = asset(std::string("published/maps/") + arena->map_file);
     survival_core::ScenePlan plan;
@@ -1172,7 +1421,8 @@ void game_frame(u32 world, u32 player) {
 
     const u32 now = SDL_GetTicks();
     int dt_ms = 0;
-    bool need_gear = false;
+    bool need_fallback_gear = false;
+    bool need_full_health = false;
     {
         std::lock_guard lk(g_mu);
         if (g_last_ticks != 0 && now >= g_last_ticks) dt_ms = int(now - g_last_ticks);
@@ -1180,14 +1430,24 @@ void game_frame(u32 world, u32 player) {
         if (!g_zones_bound || g_bound_world != world) {
             bind_spawn_zones_locked(world);
         }
-        if (!g_gear_granted && fn_give_weapons) {
+        if (!g_gear_granted) {
             g_gear_granted = true;
-            need_gear = true;
+            if (g_used_profile_loadout) {
+                need_full_health = true;
+            } else if (fn_give_weapons) {
+                need_fallback_gear = true;
+            }
         }
     }
-    if (need_gear) {
+    if (need_fallback_gear) {
         cpu::call(fn_give_weapons, {player});
-        LOGI("[survival] granted full Survival weapon loadout");
+        LOGI("[survival] granted fallback Survival weapon loadout (no active save profile)");
+    } else if (need_full_health && fn_player_get_health_max && fn_player_set_health) {
+        // Match EA's GameObjectPlayable::fromSerialized Survival path: keep the profile's
+        // weapons/upgrades/RIG/inventory and top health up to max at arena start.
+        const u32 max_bits = cpu::call(fn_player_get_health_max, {player});
+        cpu::call(fn_player_set_health, {player, max_bits, 0});
+        LOGI("[survival] carried over active profile hero stats/gear (health topped up to max)");
     }
 
     // Do not advance survival timers or spawn enemies while paused/menus/picker are open.
