@@ -94,6 +94,11 @@ enum class GameWorldFadeAction : u32 {
     StartCredits = 11u,
 };
 
+// Native Item::Type values relevant to Survival starter ammo.
+enum class ItemType : u32 {
+    PlasmaCutterAmmo = 7u,
+};
+
 // Native guest object field offsets (verified against libDeadSpace.so).
 constexpr u32 kMinValidGuestPtr = 0x10000u;
 constexpr u32 kGameObjectTypeOffset = 0x28u;
@@ -107,6 +112,20 @@ constexpr u32 kSpawnZoneReusableOffset = 0x188u;
 constexpr u32 kSpawnZoneCurrentEnemyOffset = 0x18cu;
 constexpr u32 kSpawnZoneSurvivalFlagOffset = 0x1e0u;
 constexpr u32 kPlayerHealthOffset = 0x25cu;
+constexpr u32 kPlayerHealthFilterOffset = 0x260u;
+constexpr u32 kPlayerWeaponsBaseOffset = 0x2d4u;
+constexpr u32 kPlayerPlasmaCutterOffset = 0x2d4u;
+constexpr u32 kPlayerPlasmaSawOffset = 0x2e4u;
+constexpr u32 kPlayerCurrentWeaponOffset = 0x2e8u;
+constexpr u32 kPlayerStasisOffset = 0x308u;
+constexpr u32 kPlayerKinesisFlagOffset = 0x52du;
+constexpr u32 kPlayerInventoryOffset = 0x530u;
+constexpr u32 kWeaponOwnedOffset = 0x174u;
+constexpr u32 kWeaponVtblSetClipSlot = 0x1bcu;
+constexpr u32 kWeaponVtblGetClipSizeSlot = 0x1c4u;
+constexpr u32 kWeaponIndexPlasmaCutter = 0u;
+constexpr u32 kMaxWeaponIndex = 4u;
+constexpr u32 kItemStructSize = 0x10u;
 constexpr u32 kTweaksMaxEnemiesOffset = 0x1068u;
 constexpr u32 kTweaksMaxWithBruteOffset = 0x106cu;
 constexpr u32 kMainMenuStateOffset = 0x4cu;
@@ -198,9 +217,15 @@ u32 fn_world_keep_alive = 0;
 u32 fn_world_obj_alive = 0;
 u32 fn_player_allow_spawns = 0;
 u32 fn_tweaks_get = 0;
-u32 fn_give_weapons = 0;
 u32 fn_player_get_health_max = 0;
 u32 fn_player_set_health = 0;
+u32 fn_player_get_stasis_max = 0;
+u32 fn_player_set_stasis = 0;
+u32 fn_player_set_current_weapon = 0;
+u32 fn_signal_filter_set_steady = 0;
+u32 fn_weapon_set_ammo_display = 0;
+u32 fn_item_ctor = 0;
+u32 fn_inventory_add_item = 0;
 u32 fn_app_inst = 0;
 u32 fn_load_level = 0;
 u32 fn_load_level_cheated = 0;
@@ -374,23 +399,25 @@ void trigger_story_for_selected_profile(u32 menu) {
 }
 
 int query_unlocked_chapters_for_profile(u32 menu) {
-    if (!fn_settings_inst || !fn_settings_profile_active || !fn_settings_get_profile) return 1;
-    if (menu < kMinValidGuestPtr || !mem::range_mapped(menu + kMainMenuSelectedProfileOffset, 4)) return 1;
+    if (!fn_settings_inst || !fn_settings_profile_active || !fn_settings_get_profile) return 0;
+    if (menu < kMinValidGuestPtr || !mem::range_mapped(menu + kMainMenuSelectedProfileOffset, 4)) return 0;
     const int slot = int(mem::r32(menu + kMainMenuSelectedProfileOffset));
     const u32 settings = cpu::call(fn_settings_inst, {});
-    if ((cpu::call(fn_settings_profile_active, {settings, u32(slot)}) & 0xffu) == 0) return 1;
+    if ((cpu::call(fn_settings_profile_active, {settings, u32(slot)}) & 0xffu) == 0) {
+        return survival_core::unlocked_chapter_count("", false, false);
+    }
     const u32 sp_ptr = cpu::call(fn_settings_get_profile, {settings, u32(slot)});
-    if (sp_ptr < kMinValidGuestPtr || !mem::range_mapped(sp_ptr, 4)) return 1;
+    if (sp_ptr < kMinValidGuestPtr || !mem::range_mapped(sp_ptr, 4)) return 0;
     const u32 save = mem::r32(sp_ptr);
-    if (save < kMinValidGuestPtr) return 1;
+    if (save < kMinValidGuestPtr) return 0;
     const bool completed = fn_save_has_completed && ((cpu::call(fn_save_has_completed, {save}) & 0xffu) != 0);
-    return survival_core::unlocked_chapter_count(read_save_current_level(save), completed);
+    return survival_core::unlocked_chapter_count(read_save_current_level(save), completed, true);
 }
 
-void open_picker(PickerKind kind, int unlocked_chapters = 1) {
+void open_picker(PickerKind kind, int unlocked_chapters = 0) {
     if (kind == PickerKind::Chapter) {
-        g_unlocked_chapters = std::clamp(unlocked_chapters, 1, int(survival_core::kChapters.size()));
-        g_picker_cursor = 0;
+        g_unlocked_chapters = std::clamp(unlocked_chapters, 0, int(survival_core::kChapters.size()));
+        g_picker_cursor = g_unlocked_chapters > 0 ? 0 : -1;
     } else if (kind == PickerKind::Endless || kind == PickerKind::Timed) {
         g_picker_cursor = 0;
         for (int i = 0; i < 4; ++i) {
@@ -896,12 +923,111 @@ struct PickerLayout {
     const char* footer = "";
 };
 
+// Matches EA's iPad GameObjectPlayable::FromSerialized Survival starter logic:
+// preserves any weapons/upgrades/ammo already carried over from the selected profile,
+// fills in only missing essentials (Plasma Cutter + 1 full clip + 1 spare clip, Plasma Saw,
+// Kinesis, Stasis), ensures a valid equipped weapon, and refills Health & Stasis to max.
+void apply_survival_starter_kit(u32 player) {
+    if (player < kMinValidGuestPtr) return;
+    bool granted_cutter = false;
+
+    if (mem::range_mapped(player + kPlayerPlasmaCutterOffset, 4)) {
+        const u32 cutter = mem::r32(player + kPlayerPlasmaCutterOffset);
+        if (cutter >= kMinValidGuestPtr && mem::range_mapped(cutter + kWeaponOwnedOffset, 1) &&
+            (mem::r8(cutter + kWeaponOwnedOffset) == 0 || !g_used_profile_loadout)) {
+            mem::w8(cutter + kWeaponOwnedOffset, 1);
+            granted_cutter = true;
+            u32 clip_size = 0;
+            if (mem::range_mapped(cutter, 4)) {
+                const u32 vt = mem::r32(cutter);
+                if (vt >= kMinValidGuestPtr && mem::range_mapped(vt + kWeaponVtblGetClipSizeSlot, 4)) {
+                    const u32 fn_get_clip_size = mem::r32(vt + kWeaponVtblGetClipSizeSlot);
+                    const u32 fn_set_clip = mem::r32(vt + kWeaponVtblSetClipSlot);
+                    if (fn_get_clip_size >= kMinValidGuestPtr) {
+                        clip_size = cpu::call(fn_get_clip_size, {cutter});
+                    }
+                    if (clip_size > 0 && fn_set_clip >= kMinValidGuestPtr) {
+                        cpu::call(fn_set_clip, {cutter, clip_size});
+                    }
+                }
+            }
+            if (fn_weapon_set_ammo_display) {
+                cpu::call(fn_weapon_set_ammo_display, {cutter});
+            }
+            if (clip_size > 0 && fn_item_ctor && fn_inventory_add_item &&
+                mem::range_mapped(player + kPlayerInventoryOffset, 4)) {
+                const u32 inv = mem::r32(player + kPlayerInventoryOffset);
+                if (inv >= kMinValidGuestPtr) {
+                    static u32 item_buf = 0;
+                    if (!item_buf) item_buf = mem::data_alloc(kItemStructSize, 4);
+                    for (u32 off = 0; off < kItemStructSize; off += 4) mem::w32(item_buf + off, 0);
+                    cpu::call(fn_item_ctor,
+                              {item_buf, static_cast<u32>(ItemType::PlasmaCutterAmmo), clip_size});
+                    cpu::call(fn_inventory_add_item, {inv, item_buf, player});
+                }
+            }
+        }
+    }
+
+    if (mem::range_mapped(player + kPlayerPlasmaSawOffset, 4)) {
+        const u32 saw = mem::r32(player + kPlayerPlasmaSawOffset);
+        if (saw >= kMinValidGuestPtr && mem::range_mapped(saw + kWeaponOwnedOffset, 1) &&
+            mem::r8(saw + kWeaponOwnedOffset) == 0) {
+            mem::w8(saw + kWeaponOwnedOffset, 1);
+        }
+    }
+    if (mem::range_mapped(player + kPlayerKinesisFlagOffset, 1) &&
+        mem::r8(player + kPlayerKinesisFlagOffset) == 0) {
+        mem::w8(player + kPlayerKinesisFlagOffset, 1);
+    }
+    if (mem::range_mapped(player + kPlayerStasisOffset, 4)) {
+        const u32 stasis = mem::r32(player + kPlayerStasisOffset);
+        if (stasis >= kMinValidGuestPtr && mem::range_mapped(stasis + kWeaponOwnedOffset, 1) &&
+            mem::r8(stasis + kWeaponOwnedOffset) == 0) {
+            mem::w8(stasis + kWeaponOwnedOffset, 1);
+        }
+    }
+
+    // Equip Plasma Cutter if the current weapon slot is invalid or unowned.
+    if (fn_player_set_current_weapon && mem::range_mapped(player + kPlayerCurrentWeaponOffset, 4)) {
+        const u32 cur_idx = mem::r32(player + kPlayerCurrentWeaponOffset);
+        bool valid_cur = false;
+        if (cur_idx <= kMaxWeaponIndex && mem::range_mapped(player + kPlayerWeaponsBaseOffset + cur_idx * 4u, 4)) {
+            const u32 cur_wpn = mem::r32(player + kPlayerWeaponsBaseOffset + cur_idx * 4u);
+            if (cur_wpn >= kMinValidGuestPtr && mem::range_mapped(cur_wpn + kWeaponOwnedOffset, 1) &&
+                mem::r8(cur_wpn + kWeaponOwnedOffset) != 0) {
+                valid_cur = true;
+            }
+        }
+        if (!valid_cur) {
+            cpu::call(fn_player_set_current_weapon, {player, kWeaponIndexPlasmaCutter});
+        }
+    }
+
+    if (fn_player_get_health_max && fn_player_set_health) {
+        const u32 max_hp = cpu::call(fn_player_get_health_max, {player});
+        cpu::call(fn_player_set_health, {player, max_hp, 0});
+        if (fn_signal_filter_set_steady && mem::range_mapped(player + kPlayerHealthOffset, 4)) {
+            cpu::call(fn_signal_filter_set_steady,
+                      {player + kPlayerHealthFilterOffset, mem::r32(player + kPlayerHealthOffset)});
+        }
+    }
+    if (fn_player_get_stasis_max && fn_player_set_stasis) {
+        const u32 max_stasis = cpu::call(fn_player_get_stasis_max, {player});
+        cpu::call(fn_player_set_stasis, {player, max_stasis});
+    }
+
+    LOGI("[survival] initialized Survival loadout (profile_carryover=%d starter_cutter_granted=%d, health/stasis full)",
+         g_used_profile_loadout ? 1 : 0, granted_cutter ? 1 : 0);
+}
+
 PickerLayout compute_picker_layout(PickerKind kind, float sw, float sh) {
     PickerLayout l;
     l.rows = picker_row_count(kind);
     if (kind == PickerKind::Chapter) {
         l.header = "// CHAPTER SELECT";
-        l.footer = "ENTER / CLICK: LAUNCH CHAPTER   ESC: BACK";
+        l.footer = g_unlocked_chapters > 0 ? "ENTER / CLICK: LAUNCH CHAPTER   ESC: BACK"
+                                           : "START STORY ON THIS SLOT TO UNLOCK CHAPTERS   ESC: BACK";
         l.px = std::max(1.35f, sh / 360.0f);
     } else if (kind == PickerKind::Timed) {
         l.header = "// SURVIVAL: 5 MINUTES TO KILL";
@@ -1051,9 +1177,15 @@ void install() {
     fn_world_obj_alive = elf::find("_ZN9GameWorld19getObjectAliveCountEN10GameObject4TypeE");
     fn_player_allow_spawns = elf::find("_ZNK18GameObjectPlayable11allowSpawnsEv");
     fn_tweaks_get = elf::find("_ZN6Tweaks3getEv");
-    fn_give_weapons = elf::find("_ZN18GameObjectPlayable19debugGiveAllWeaponsEv");
     fn_player_get_health_max = elf::find("_ZNK18GameObjectPlayable12getHealthMaxEv");
     fn_player_set_health = elf::find("_ZN18GameObjectPlayable9setHealthEfa");
+    fn_player_get_stasis_max = elf::find("_ZNK18GameObjectPlayable12getStasisMaxEv");
+    fn_player_set_stasis = elf::find("_ZN18GameObjectPlayable9setStasisEf");
+    fn_player_set_current_weapon = elf::find("_ZN18GameObjectPlayable16setCurrentWeaponENS_11WeaponIndexE");
+    fn_signal_filter_set_steady = elf::find("_ZN12SignalFilter14setSteadyStateEf");
+    fn_weapon_set_ammo_display = elf::find("_ZN6Weapon19setAmmoDisplayCountEv");
+    fn_item_ctor = elf::find("_ZN4ItemC1ENS_4TypeEj");
+    fn_inventory_add_item = elf::find("_ZN9Inventory7addItemER4ItemPK18GameObjectPlayable");
     fn_app_inst = elf::find("_ZN11Application11getInstanceEv");
     fn_load_level =
         elf::find("_ZN11Application9loadLevelERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEi");
@@ -1421,8 +1553,7 @@ void game_frame(u32 world, u32 player) {
 
     const u32 now = SDL_GetTicks();
     int dt_ms = 0;
-    bool need_fallback_gear = false;
-    bool need_full_health = false;
+    bool need_starter_kit = false;
     {
         std::lock_guard lk(g_mu);
         if (g_last_ticks != 0 && now >= g_last_ticks) dt_ms = int(now - g_last_ticks);
@@ -1432,22 +1563,11 @@ void game_frame(u32 world, u32 player) {
         }
         if (!g_gear_granted) {
             g_gear_granted = true;
-            if (g_used_profile_loadout) {
-                need_full_health = true;
-            } else if (fn_give_weapons) {
-                need_fallback_gear = true;
-            }
+            need_starter_kit = true;
         }
     }
-    if (need_fallback_gear) {
-        cpu::call(fn_give_weapons, {player});
-        LOGI("[survival] granted fallback Survival weapon loadout (no active save profile)");
-    } else if (need_full_health && fn_player_get_health_max && fn_player_set_health) {
-        // Match EA's GameObjectPlayable::fromSerialized Survival path: keep the profile's
-        // weapons/upgrades/RIG/inventory and top health up to max at arena start.
-        const u32 max_bits = cpu::call(fn_player_get_health_max, {player});
-        cpu::call(fn_player_set_health, {player, max_bits, 0});
-        LOGI("[survival] carried over active profile hero stats/gear (health topped up to max)");
+    if (need_starter_kit) {
+        apply_survival_starter_kit(player);
     }
 
     // Do not advance survival timers or spawn enemies while paused/menus/picker are open.
@@ -1655,9 +1775,17 @@ bool event(const SDL_Event& e) {
     const int rows = picker_row_count(cur_kind);
     auto move_cursor = [&](int delta) {
         if (rows <= 0) return;
+        if (cur_kind == PickerKind::Chapter && g_unlocked_chapters <= 0) {
+            g_picker_cursor = -1;
+            return;
+        }
+        const int start = g_picker_cursor < 0 ? 0 : g_picker_cursor;
         for (int tries = 0; tries < rows; ++tries) {
-            g_picker_cursor = (g_picker_cursor + delta + rows) % rows;
-            if (picker_row_enabled(cur_kind, g_picker_cursor)) break;
+            const int cand = (start + delta * (tries + 1) + rows * 2) % rows;
+            if (picker_row_enabled(cur_kind, cand)) {
+                g_picker_cursor = cand;
+                break;
+            }
         }
     };
 

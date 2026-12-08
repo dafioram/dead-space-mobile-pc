@@ -441,12 +441,16 @@ void test_timed_mode_countdown_and_completion() {
 
 void test_chapter_catalog_and_unlocks() {
     require(survival_core::kChapters.size() == 12, "12 story chapters");
-    require(survival_core::unlocked_chapter_count("", false) == 1, "empty profile unlocks chapter 1");
-    require(survival_core::unlocked_chapter_count("01_gov_01", false) == 1, "ch1");
-    require(survival_core::unlocked_chapter_count("01_gov_04", false) == 3, "mines tram maps to ch3");
-    require(survival_core::unlocked_chapter_count("03_water_01", false) == 6, "waterworks ch6");
-    require(survival_core::unlocked_chapter_count("05_tube_03", false) == 10, "titan tram maps to ch10");
-    require(survival_core::unlocked_chapter_count("01_gov_01", true) == 12, "completed game unlocks all 12");
+    require(survival_core::unlocked_chapter_count("", false, false) == 0,
+            "inactive/empty profile locks all 12 chapters");
+    require(survival_core::unlocked_chapter_count("06_titan_reactor_01", true, false) == 0,
+            "inactive profile stays locked even if stale fields passed");
+    require(survival_core::unlocked_chapter_count("", false, true) == 1, "active profile with empty level unlocks ch1");
+    require(survival_core::unlocked_chapter_count("01_gov_01", false, true) == 1, "ch1");
+    require(survival_core::unlocked_chapter_count("01_gov_04", false, true) == 3, "mines tram maps to ch3");
+    require(survival_core::unlocked_chapter_count("03_water_01", false, true) == 6, "waterworks ch6");
+    require(survival_core::unlocked_chapter_count("05_tube_03", false, true) == 10, "titan tram maps to ch10");
+    require(survival_core::unlocked_chapter_count("01_gov_01", true, true) == 12, "completed game unlocks all 12");
 }
 
 }  // namespace

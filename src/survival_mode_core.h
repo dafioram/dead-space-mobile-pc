@@ -115,8 +115,12 @@ inline constexpr std::array<ChapterInfo, 12> kChapters = {{
     {12, "06_titan_reactor_01", "Yesterday's Problem"},
 }};
 
-// Returns how many chapters (1..12) are unlocked for a save profile.
-inline int unlocked_chapter_count(std::string_view current_level_id, bool game_completed) {
+// Returns how many chapters (0..12) are unlocked for a save profile.
+// Matches EA's iPad ChapterSelectPanel: an empty (inactive) save slot locks all 12 chapters;
+// a completed profile unlocks all 12; otherwise chapters up to current_level_id are unlocked.
+inline int unlocked_chapter_count(std::string_view current_level_id, bool game_completed,
+                                  bool profile_active = true) {
+    if (!profile_active) return 0;
     if (game_completed) return int(kChapters.size());
     for (const auto& ch : kChapters) {
         if (current_level_id == ch.level_id) return ch.number;
