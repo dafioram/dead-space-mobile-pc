@@ -188,6 +188,7 @@ void register_java_classes() {
         std::vector<std::string> names;
         std::error_code ec;
         for (auto& e : fs::directory_iterator(host_file::path(asset_path(name)), ec)) names.push_back(host_file::utf8(e.path().filename()));
+        patches::append_asset_list(name, names);
         std::sort(names.begin(), names.end());
         auto arr = make_array('L', u32(names.size()));
         if (!arr) return JValue{};

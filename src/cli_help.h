@@ -34,6 +34,9 @@ Game files and profiles:
   --unlock-hard              Unlock Hard difficulty in settings.sb via the game's
                              own Settings::unlockHard() after settings load.
                              No-op if already unlocked; respects --no-save.
+  --survival N               Start in iPad Survival Mode arena N (1-4: Miner Threat,
+                             Boom Room, Waterworks, No Pressure; requires --ipa).
+                             Campaign saves are protected; press F4 in-game to switch.
 
 Display and graphics:
   --width W --height H       Game resolution (default: desktop resolution).

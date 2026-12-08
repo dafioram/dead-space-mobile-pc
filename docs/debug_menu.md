@@ -124,6 +124,8 @@ Commands are case-insensitive; spaces are accepted in place of underscores.
 | `/kill` | Kill the player using the normal death path |
 | `/level` | List available playable map IDs from your assets |
 | `/level_MAP` | Developer level load, e.g. `/level_01_gov_02`; may affect progress |
+| `/survival` | List available iPad Survival Mode arenas and personal bests (requires `--ipa`; also accessible via `F4`) |
+| `/survival_N` | Launch iPad Survival Mode arena `1`–`4` (`Miner Threat`, `Boom Room`, `Waterworks`, `No Pressure`); campaign level/checkpoint saves are protected |
 | `/spawn_NAME_COUNT` | Spawn 1–20 enemies, e.g. `/spawn_lurker_1`; may disturb scripts |
 
 `/level_MAP` uses the game's developer level select, which also moves the current save profile to that

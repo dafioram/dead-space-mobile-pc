@@ -33,6 +33,7 @@
 #include "audio_voices.h"
 #include "native_audio.h"
 #include "sound_base_patch.h"
+#include "survival_mode.h"
 #include "unlock_hard.h"
 
 namespace patches {
@@ -1257,10 +1258,14 @@ void on_load_level(cpu::Ctx& c) {
     LOGI("loading level %s", id.c_str());
     g_mirror_normal.clear();
     render::scene_changed();
-    if (g_level_override.empty() || id == g_level_override) return;
-    LOGI("debug: loading %s instead", g_level_override.c_str());
-    c.set_reg(1, guest::wstring(g_level_override));
-    g_level_override.clear();
+    std::string effective_id = id;
+    if (!g_level_override.empty() && id != g_level_override) {
+        LOGI("debug: loading %s instead", g_level_override.c_str());
+        effective_id = g_level_override;
+        c.set_reg(1, guest::wstring(g_level_override));
+        g_level_override.clear();
+    }
+    survival::on_level_load(effective_id);
 }
 
 // ---------------------------------------------------------------- portal culling
@@ -1352,6 +1357,7 @@ bool main_menu_quit_added() { return g_main_menu_quit_added; }
 std::shared_ptr<const std::vector<u8>> asset(const std::string& path) {
     std::string p = path;
     while (!p.empty() && p[0] == '/') p.erase(0, 1);
+    if (auto s = survival::asset(p)) return s;
     bool layouts = p == "published/layoutdata/layouts.xml.sb";
     bool sound_base_file = p == "published/sounds/soundBase.sb";
     const Lang* lang = nullptr;
@@ -1397,6 +1403,13 @@ std::shared_ptr<const std::vector<u8>> asset(const std::string& path) {
     g_assets[p] = result;
     set_pad_text_state(result);
     return result;
+}
+
+void append_asset_list(const std::string& dir, std::vector<std::string>& names) {
+    std::string p = dir;
+    while (!p.empty() && p[0] == '/') p.erase(0, 1);
+    while (!p.empty() && p.back() == '/') p.pop_back();
+    if (p == "published/maps") survival::append_map_listings(names);
 }
 
 void install() {

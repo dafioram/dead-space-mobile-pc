@@ -2,6 +2,8 @@
 // suppressing cleanup, changing the save format or inventing a recovery slot.
 #include "save_lifecycle.h"
 #include "save_io.h"
+#include "survival_mode.h"
+#include "survival_mode_core.h"
 #include "cpu.h"
 #include "elf_loader.h"
 #include "log.h"
@@ -26,6 +28,21 @@ void enter(cpu::Ctx& c, Operation operation, const std::string& path = {}, bool 
     c.set_reg(14, return_stub);
 }
 void on_save(cpu::Ctx& c) {
+    if (survival::suppress_campaign_saves()) {
+        const u32 ref = c.reg(1);
+        std::string path;
+        if (mem::range_mapped(ref, 8)) {
+            const u32 p = mem::r32(ref), e = mem::r32(ref + 4);
+            if (p && e > p && (e - p) <= 1024 && mem::range_mapped(p, e - p)) {
+                for (u32 q = p; q < e; q += 2) path += char(mem::r16(q));
+            }
+        }
+        if (survival_core::is_campaign_save_filename(path)) {
+            LOGI("[survival] suppressed campaign save write path=%s", path.c_str());
+            cpu::skip_function(c, 1);
+            return;
+        }
+    }
     save_io::begin_save();
     enter(c, Operation::save);
     LOGD("[save-io] native filename serialization BEGIN (per-file publication deferred until result/close)");

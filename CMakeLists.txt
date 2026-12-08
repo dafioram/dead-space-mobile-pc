@@ -59,6 +59,7 @@ add_executable(deadspace
     src/audio_voices.cpp
     src/native_audio.cpp
     src/sound_base_patch.cpp
+    src/survival_mode.cpp
     src/unlock_hard.cpp
     src/rig_credits.cpp
     src/rig_credits_layout.cpp

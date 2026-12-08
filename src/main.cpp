@@ -31,6 +31,7 @@
 #include "elf_loader.h"
 #include "game_patches.h"
 #include "native_audio.h"
+#include "survival_mode.h"
 #include "unlock_hard.h"
 #include "console.h"
 #include "devmode.h"
@@ -234,6 +235,7 @@ int main(int argc, char** argv) {
     u64 exit_frame = 0, gl_trace_frame = 0;
     bool res_set = false;
     int msaa_arg = -1;
+    int survival_arg = 0;
     bool crash_test = false;
     bool dump_png = false;
 #ifdef __APPLE__
@@ -285,6 +287,14 @@ int main(int argc, char** argv) {
         else if (a == "--msaa") msaa_arg = std::stoi(next());
         else if (a == "--trace-input") input::set_trace(true);
         else if (a == "--level") patches::set_level_override(next());
+        else if (a == "--survival") {
+            int val = 0;
+            if (!render::gl_caps::parse_positive_int(next(), val) || val < 1 || val > 4) {
+                std::fputs("--survival requires an arena number from 1 to 4\n", stderr);
+                return 2;
+            }
+            survival_arg = val;
+        }
         else if (a == "--teleport") {  // debug: ClassName[:x;y;z]
             std::string v = next();
             size_t c = v.find(':');
@@ -444,6 +454,15 @@ int main(int argc, char** argv) {
     const std::string ios_assets_dir = save_io::path_utf8(game_root / "ios_assets");
     texpack::init(base, settings::get_int("texture_packs", 1) != 0, dump_png || settings::get_int("texture_dump", 0) != 0,
                   hd_tex_dir, assets, ios_assets_dir);
+    survival::init(ios_assets_dir);
+    if (survival_arg > 0) {
+        if (survival::arena_available(survival_arg)) {
+            survival::set_startup_arena(survival_arg);
+        } else {
+            LOGW("[survival] --survival %d requested, but iPad Survival maps are not staged; import an iPad IPA with --ipa first",
+                 survival_arg);
+        }
+    }
     if (msaa_arg >= 0) settings::set_int("msaa", msaa_arg);
     LOGI("assets: %s", logging::display_path(assets).c_str());
     if (!game_dir.empty())
@@ -557,6 +576,7 @@ int main(int argc, char** argv) {
     console::install();
     menu_nav::install();
     save_lifecycle::install();
+    survival::install();
     LOGI("running %zu static constructors", elf::g_game.init_array.size());
     elf::run_init_array(elf::g_game);
 
@@ -630,6 +650,7 @@ int main(int argc, char** argv) {
         while (SDL_PollEvent(&e)) {
             float gx, gy;
             if (console::event(e)) continue;
+            if (survival::event(e)) continue;
             // loading screen "press any key to continue": any key or mouse button taps where the game waits for
             // one; the left / right arrow keys swipe through its hints
             if (patches::loading_wait() && ((e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.sym < SDLK_F1 || e.key.keysym.sym > SDLK_F12)) ||
@@ -654,7 +675,7 @@ int main(int argc, char** argv) {
             case SDL_QUIT: g_quit = true; break;
             case SDL_MOUSEBUTTONDOWN:
                 if (e.button.button == SDL_BUTTON_LEFT && to_game(e.button.x, e.button.y, gx, gy)) {
-                    if (patches::options_click(gx, gy) || menu_nav::click(gx, gy)) break;
+                    if (survival::click(gx, gy) || patches::options_click(gx, gy) || menu_nav::click(gx, gy)) break;
                     mouse_down = true;
                     send_touch(g_touch.down, 0, gx, gy);
                 }
@@ -712,6 +733,7 @@ int main(int argc, char** argv) {
         render::begin_frame();
         native(kRenderer, "NativeOnDrawFrame", "()V", renderer);
         render::end_frame();
+        survival::game_frame(input::world(), input::player());
         if (gl_trace_frame && frames + 1 == gl_trace_frame) cpu::set_gl_trace(false);
         // skipping a cinematic: run extra game frames per displayed frame, without vsync
         static bool ff_vsync_off = false;
@@ -782,6 +804,7 @@ int main(int argc, char** argv) {
                 hle::overlay_text(x, y, px, txt, 0xffe060ffu);
             }
         }
+        survival::draw(g_config.screen_w, g_config.screen_h);
         console::draw(g_config.screen_w, g_config.screen_h);
         menu_nav::frame(input::controls_active());
         hle::overlay_draw();  // debug overlays queued during the game frame
