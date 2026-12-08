@@ -33,16 +33,54 @@ namespace {
 
 namespace fs = std::filesystem;
 
+// Native guest GameMode::GameModeType enum (verified from GameMode*::getMode()).
+enum class GameModeType : u32 {
+    Map = 0,       // Story / standard map
+    Tram = 1,      // Tram sequence
+    Boss = 2,      // Boss arena
+    Survival = 3,  // iPad Survival Mode
+};
+
+// Native GameObjectSpawnZone::State values representing an idle/reusable zone.
+enum class SpawnZoneState : u32 {
+    Idle = 0,
+    Finished = 4,
+};
+
+// Native GameObject::Type IDs relevant to Survival Mode.
+enum class GameObjectType : u32 {
+    Brute = 0x19u,
+};
+
+// Native guest object field offsets (verified against libDeadSpace.so).
+constexpr u32 kMinValidGuestPtr = 0x10000u;
+constexpr u32 kGameObjectTypeOffset = 0x28u;
+constexpr u32 kGameObjectActorDataOffset = 0x2cu;
+constexpr u32 kActorDataNameBeginOffset = 0x0cu;
+constexpr u32 kActorDataNameEndOffset = 0x10u;
+constexpr u32 kActorDataMinReadSize = 0x14u;
+constexpr u32 kActorNameMaxBytes = 512u;
 constexpr u32 kSpawnZoneStateOffset = 0x174u;
 constexpr u32 kSpawnZoneReusableOffset = 0x188u;
 constexpr u32 kSpawnZoneCurrentEnemyOffset = 0x18cu;
-constexpr u32 kSpawnZoneTypeOffset = 0x19cu;
 constexpr u32 kSpawnZoneSurvivalFlagOffset = 0x1e0u;
-constexpr u32 kGameObjectTypeOffset = 0x28u;
-constexpr u32 kGameObjectTypeBrute = 0x19u;
 constexpr u32 kPlayerHealthOffset = 0x25cu;
 constexpr u32 kTweaksMaxEnemiesOffset = 0x1068u;
 constexpr u32 kTweaksMaxWithBruteOffset = 0x106cu;
+
+// Survival Mode runtime tuning & bounds.
+constexpr int kMinTweaksMaxEnemies = 2;
+constexpr int kMaxTweaksMaxEnemies = 16;
+constexpr int kMinTweaksMaxWithBrute = 1;
+constexpr int kMaxTweaksMaxWithBrute = 12;
+constexpr float kDefaultMaxSpawnRange = 99.0f;
+constexpr float kFallbackMinSpawnDistance = 2.5f;
+constexpr u64 kDeathDedupWindowMs = 5000u;
+constexpr u64 kDeathDedupPruneAgeMs = 10000u;
+constexpr std::size_t kDeathDedupPruneThreshold = 64u;
+constexpr u32 kEnemySlotAvailable = 1u;
+constexpr u32 kRngInitialSeed = 0x53555256u;  // "SURV"
+constexpr u32 kArenaSeedSalt = 0x9e3779b9u;
 
 std::string g_ios_assets_dir;
 std::array<bool, 4> g_arena_present{};
@@ -69,7 +107,7 @@ u32 g_last_ticks = 0;
 u32 g_bound_world = 0;
 std::vector<u32> g_zone_addrs;  // parallel to g_sched.plan().zones
 std::unordered_map<u32, u64> g_counted_deaths;  // obj addr -> elapsed_ms of last counted death
-std::mt19937 g_rng{0x53555256u};
+std::mt19937 g_rng{kRngInitialSeed};
 
 int g_pending_launch_arena = 0;  // 1..4 to launch on main thread via loadLevelCheated
 bool g_pending_retry = false;
@@ -136,9 +174,9 @@ void on_necromorph_death(cpu::Ctx& c) {
     const u32 obj = c.reg(0);
     if (!obj) return;
     bool is_brute = false;
-    if (obj >= 0x10000 && mem::range_mapped(obj + kGameObjectTypeOffset, 4)) {
-        // GameObject::m_type is stored at +0x28 (verified in GameWorld::getObjectAliveCount); Brute = 0x19.
-        is_brute = mem::r32(obj + kGameObjectTypeOffset) == kGameObjectTypeBrute;
+    if (obj >= kMinValidGuestPtr && mem::range_mapped(obj + kGameObjectTypeOffset, 4)) {
+        // GameObject::m_type is stored at +0x28 (verified in GameWorld::getObjectAliveCount).
+        is_brute = mem::r32(obj + kGameObjectTypeOffset) == static_cast<u32>(GameObjectType::Brute);
     }
     int kills_now = 0;
     int score_now = 0;
@@ -146,11 +184,11 @@ void on_necromorph_death(cpu::Ctx& c) {
         std::lock_guard lk(g_mu);
         const u64 now_ms = g_sched.elapsed_ms();
         auto it = g_counted_deaths.find(obj);
-        if (it != g_counted_deaths.end() && now_ms < it->second + 5000u) return;
+        if (it != g_counted_deaths.end() && now_ms < it->second + kDeathDedupWindowMs) return;
         g_counted_deaths[obj] = now_ms;
-        if (g_counted_deaths.size() > 64) {
+        if (g_counted_deaths.size() > kDeathDedupPruneThreshold) {
             for (auto p = g_counted_deaths.begin(); p != g_counted_deaths.end();) {
-                if (now_ms >= p->second + 10000u) p = g_counted_deaths.erase(p);
+                if (now_ms >= p->second + kDeathDedupPruneAgeMs) p = g_counted_deaths.erase(p);
                 else ++p;
             }
         }
@@ -182,23 +220,23 @@ void on_enemy_query_slot(cpu::Ctx& c) {
     // from anywhere in the arena instead of idling out of LOS behind story mode's 2-slot cap.
     // EnemyManager::requestSlot() stays untouched so simultaneous melee attacks remain capped.
     if (g_active.load(std::memory_order_relaxed)) {
-        cpu::skip_function(c, 1);
+        cpu::skip_function(c, kEnemySlotAvailable);
     }
 }
 
 void on_gamemode_map_get_mode(cpu::Ctx& c) {
     // ActionIntroSequenceBrute::start/onAnimWindow* already contain EA's native Survival check
-    // (world->m_gameMode->getMode() == 3) to skip camera hijacking, FOV overrides, and player
-    // freezing while the Waterworks Brute jumps down and roars. Return 3 only for those callers
-    // so Android's stripped LayerGameWorld Survival paths are not triggered.
+    // (world->m_gameMode->getMode() == GameModeType::Survival) to skip camera hijacking, FOV
+    // overrides, and player freezing while the Waterworks Brute jumps down and roars. Return
+    // Survival only for those callers so Android's stripped LayerGameWorld paths stay untouched.
     if (g_active.load(std::memory_order_relaxed)) {
         const u32 lr = c.lr();
         if (lr >= g_brute_intro_begin && lr < g_brute_intro_end) {
-            c.ret(3);
+            c.ret(static_cast<u32>(GameModeType::Survival));
             return;
         }
     }
-    c.ret(0);
+    c.ret(static_cast<u32>(GameModeType::Map));
 }
 
 void on_brute_intro_cleanup(cpu::Ctx& c) {
@@ -225,13 +263,13 @@ void bind_spawn_zones_locked(u32 world) {
     // Layout verified in GameWorld::getObjectByActorName: obj+0x2c -> ActorData*, +0x0c/+0x10 -> wstring begin/end.
     std::unordered_map<std::string, u32> by_actor;
     for (u32 obj : objs::world_objects(world)) {
-        if (obj < 0x10000 || !mem::range_mapped(obj, kSpawnZoneSurvivalFlagOffset + 1)) continue;
+        if (obj < kMinValidGuestPtr || !mem::range_mapped(obj, kSpawnZoneSurvivalFlagOffset + 1)) continue;
         if (vtbl_spawnzone && mem::r32(obj) != vtbl_spawnzone) continue;
-        const u32 actor_data = mem::r32(obj + 0x2c);
-        if (actor_data < 0x10000 || !mem::range_mapped(actor_data, 0x14)) continue;
-        const u32 p = mem::r32(actor_data + 0x0c);
-        const u32 e = mem::r32(actor_data + 0x10);
-        if (!p || e <= p || (e - p) > 512 || !mem::range_mapped(p, e - p)) continue;
+        const u32 actor_data = mem::r32(obj + kGameObjectActorDataOffset);
+        if (actor_data < kMinValidGuestPtr || !mem::range_mapped(actor_data, kActorDataMinReadSize)) continue;
+        const u32 p = mem::r32(actor_data + kActorDataNameBeginOffset);
+        const u32 e = mem::r32(actor_data + kActorDataNameEndOffset);
+        if (!p || e <= p || (e - p) > kActorNameMaxBytes || !mem::range_mapped(p, e - p)) continue;
         std::string name;
         name.reserve((e - p) / 2);
         for (u32 q = p; q < e; q += 2) name += char(mem::r16(q));
@@ -524,7 +562,7 @@ void on_level_load(const std::string& level_id) {
     g_new_best_score = false;
     g_pending_heal_frac = 0.0f;
     g_last_ticks = SDL_GetTicks();
-    g_rng.seed(g_last_ticks ^ u32(arena->number * 0x9e3779b9u));
+    g_rng.seed(g_last_ticks ^ u32(arena->number * kArenaSeedSalt));
     g_bound_world = 0;
     g_zone_addrs.clear();
     g_counted_deaths.clear();
@@ -616,16 +654,17 @@ void game_frame(u32 world, u32 player) {
     // Query live native enemy counts and EA's Survival Tweaks caps.
     const int alive_enemies = fn_world_keep_alive ? int(cpu::call(fn_world_keep_alive, {world})) : 0;
     const bool brute_alive =
-        fn_world_obj_alive ? (int(cpu::call(fn_world_obj_alive, {world, kGameObjectTypeBrute})) > 0) : false;
+        fn_world_obj_alive ? (int(cpu::call(fn_world_obj_alive, {world, static_cast<u32>(GameObjectType::Brute)})) > 0)
+                           : false;
     int max_normal = survival_core::Scheduler::kDefaultMaxEnemies;
     int max_with_brute = survival_core::Scheduler::kDefaultMaxWithBrute;
     if (fn_tweaks_get) {
         const u32 tw = cpu::call(fn_tweaks_get);
-        if (tw >= 0x10000 && mem::range_mapped(tw + kTweaksMaxEnemiesOffset, 8)) {
+        if (tw >= kMinValidGuestPtr && mem::range_mapped(tw + kTweaksMaxEnemiesOffset, 8)) {
             const int mn = int(mem::r32(tw + kTweaksMaxEnemiesOffset));
             const int mb = int(mem::r32(tw + kTweaksMaxWithBruteOffset));
-            if (mn >= 2 && mn <= 16) max_normal = mn;
-            if (mb >= 1 && mb <= 12) max_with_brute = mb;
+            if (mn >= kMinTweaksMaxEnemies && mn <= kMaxTweaksMaxEnemies) max_normal = mn;
+            if (mb >= kMinTweaksMaxWithBrute && mb <= kMaxTweaksMaxWithBrute) max_with_brute = mb;
         }
     }
 
@@ -649,7 +688,7 @@ void game_frame(u32 world, u32 player) {
     struct CandidateZone {
         u32 addr = 0;
         float rmin = 0.0f;
-        float rmax = 99.0f;
+        float rmax = kDefaultMaxSpawnRange;
         std::string actor_name;
         std::string spawn_type;
     };
@@ -668,29 +707,31 @@ void game_frame(u32 world, u32 player) {
                 const std::size_t zi = w.zone_indices[(start_cur + k) % zcount];
                 if (zi >= g_zone_addrs.size()) continue;
                 const u32 addr = g_zone_addrs[zi];
-                if (addr < 0x10000 || !mem::range_mapped(addr + kSpawnZoneSurvivalFlagOffset, 1)) continue;
+                if (addr < kMinValidGuestPtr || !mem::range_mapped(addr + kSpawnZoneSurvivalFlagOffset, 1)) continue;
                 const auto& zs = plan.zones[zi];
-                cands.push_back({addr, zs.range_min, zs.range_max > 0.0f ? zs.range_max : 99.0f, zs.actor_name,
-                                 zs.spawn_type});
+                cands.push_back({addr, zs.range_min, zs.range_max > 0.0f ? zs.range_max : kDefaultMaxSpawnRange,
+                                 zs.actor_name, zs.spawn_type});
             }
         }
 
         // Match original iPad ScriptSurvival::DoSpawn(): pick a random idle zone within
-        // [FromPlayerRangeMin, FromPlayerRangeMax] (falling back to a random idle zone >= 2.5m away).
+        // [FromPlayerRangeMin, FromPlayerRangeMax] (falling back to a random idle zone >= kFallbackMinSpawnDistance).
         std::vector<std::pair<const CandidateZone*, float>> in_range;
         std::vector<std::pair<const CandidateZone*, float>> far_fallback;
         std::vector<std::pair<const CandidateZone*, float>> any_fallback;
         for (const auto& c : cands) {
             const u32 state = mem::r32(c.addr + kSpawnZoneStateOffset);
             const u32 cur_enemy = mem::r32(c.addr + kSpawnZoneCurrentEnemyOffset);
-            if ((state != 0 && state != 4) || cur_enemy != 0) continue;  // currently busy spawning
+            const bool is_idle = (state == static_cast<u32>(SpawnZoneState::Idle) ||
+                                  state == static_cast<u32>(SpawnZoneState::Finished));
+            if (!is_idle || cur_enemy != 0) continue;  // currently busy spawning
 
             const objs::Vec3 zpos = objs::pos(c.addr);
             const float dx = zpos.x - ppos.x, dy = zpos.y - ppos.y, dz = zpos.z - ppos.z;
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (dist >= c.rmin && dist <= c.rmax) {
                 in_range.push_back({&c, dist});
-            } else if (dist >= 2.5f) {
+            } else if (dist >= kFallbackMinSpawnDistance) {
                 far_fallback.push_back({&c, dist});
             } else {
                 any_fallback.push_back({&c, dist});
@@ -706,7 +747,7 @@ void game_frame(u32 world, u32 player) {
         }
         if (chosen) {
             // Re-assert idle + reusable flags before spawning so the zone always resets cleanly.
-            mem::w32(chosen->addr + kSpawnZoneStateOffset, 0);
+            mem::w32(chosen->addr + kSpawnZoneStateOffset, static_cast<u32>(SpawnZoneState::Idle));
             mem::w8(chosen->addr + kSpawnZoneReusableOffset, 1);
             mem::w8(chosen->addr + kSpawnZoneSurvivalFlagOffset, 1);
             cpu::call(fn_spawnzone_spawn, {chosen->addr});
