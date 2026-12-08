@@ -5,13 +5,13 @@
 //   and renders the Survival HUD and F4 Arena Picker overlay.
 #pragma once
 
-#include <SDL.h>
-
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "memory.h"
+
+union SDL_Event;
 
 namespace survival {
 

@@ -1,5 +1,7 @@
 #include "survival_mode.h"
 
+#include <SDL.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>

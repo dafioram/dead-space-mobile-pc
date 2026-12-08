@@ -49,6 +49,7 @@ u32 resolve(const std::string& name,bool,bool){require(name=="__sF","unexpected 
 void set_errno(int e){guest_error=e;}
 }
 namespace logging {bool g_verbose = false; void write(char,const char*,...) {}}
+namespace survival {bool suppress_campaign_saves() { return false; }}
 
 int main(){
     namespace fs=std::filesystem;
