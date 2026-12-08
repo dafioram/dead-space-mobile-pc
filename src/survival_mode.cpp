@@ -173,6 +173,15 @@ void on_player_die(cpu::Ctx&) {
     }
 }
 
+void on_enemy_query_slot(cpu::Ctx& c) {
+    // In Survival Mode, allow all Slashers and Pregnants to enter ActionChasePlayer immediately
+    // from anywhere in the arena instead of idling out of LOS behind story mode's 2-slot cap.
+    // EnemyManager::requestSlot() stays untouched so simultaneous melee attacks remain capped.
+    if (g_active.load(std::memory_order_relaxed)) {
+        cpu::skip_function(c, 1);
+    }
+}
+
 void bind_spawn_zones_locked(u32 world) {
     g_bound_world = world;
     g_zones_bound = true;
@@ -334,6 +343,10 @@ void install() {
     if (u32 fn = elf::find("_ZN18GameObjectPlayable3dieENS_11DeathMethodE")) {
         if (!cpu::hook_entry(fn, "GameObjectPlayable::die", on_player_die))
             LOGW("[survival] could not hook GameObjectPlayable::die");
+    }
+    if (u32 fn = elf::find("_ZN12EnemyManager9querySlotENS_8SlotTypeE")) {
+        if (!cpu::hook_entry(fn, "EnemyManager::querySlot", on_enemy_query_slot))
+            LOGW("[survival] could not hook EnemyManager::querySlot");
     }
 }
 
