@@ -86,6 +86,10 @@ u32 fn_player_get_health_max = 0;
 u32 fn_player_set_health = 0;
 u32 fn_app_inst = 0;
 u32 fn_load_level_cheated = 0;
+u32 g_brute_intro_begin = 0;
+u32 g_brute_intro_end = 0;
+u32 g_brute_intro_animend_begin = 0;
+u32 g_brute_intro_animend_end = 0;
 
 std::shared_ptr<const std::vector<u8>> g_patched_level_index;
 std::unordered_map<std::string, std::shared_ptr<const std::vector<u8>>> g_map_cache;
@@ -179,6 +183,33 @@ void on_enemy_query_slot(cpu::Ctx& c) {
     // EnemyManager::requestSlot() stays untouched so simultaneous melee attacks remain capped.
     if (g_active.load(std::memory_order_relaxed)) {
         cpu::skip_function(c, 1);
+    }
+}
+
+void on_gamemode_map_get_mode(cpu::Ctx& c) {
+    // ActionIntroSequenceBrute::start/onAnimWindow* already contain EA's native Survival check
+    // (world->m_gameMode->getMode() == 3) to skip camera hijacking, FOV overrides, and player
+    // freezing while the Waterworks Brute jumps down and roars. Return 3 only for those callers
+    // so Android's stripped LayerGameWorld Survival paths are not triggered.
+    if (g_active.load(std::memory_order_relaxed)) {
+        const u32 lr = c.lr();
+        if (lr >= g_brute_intro_begin && lr < g_brute_intro_end) {
+            c.ret(3);
+            return;
+        }
+    }
+    c.ret(0);
+}
+
+void on_brute_intro_cleanup(cpu::Ctx& c) {
+    // ActionIntroSequenceBrute::onAnimEnd unconditionally resets the camera to mode 2 and clears
+    // all player freeze flags. In Survival Mode we never locked the camera or froze the player,
+    // so skip those calls to avoid yanking the camera out of aiming or breaking active grapples.
+    if (g_active.load(std::memory_order_relaxed)) {
+        const u32 lr = c.lr();
+        if (lr >= g_brute_intro_animend_begin && lr < g_brute_intro_animend_end) {
+            cpu::skip_function(c, 0);
+        }
     }
 }
 
@@ -347,6 +378,40 @@ void install() {
     if (u32 fn = elf::find("_ZN12EnemyManager9querySlotENS_8SlotTypeE")) {
         if (!cpu::hook_entry(fn, "EnemyManager::querySlot", on_enemy_query_slot))
             LOGW("[survival] could not hook EnemyManager::querySlot");
+    }
+
+    // Locate ActionIntroSequenceBrute code ranges for non-blocking Survival Brute intros.
+    u32 intro_lo = ~0u, intro_hi = 0;
+    for (const auto& sym : elf::g_game.symbols) {
+        if (sym.size == 0) continue;
+        if (sym.name == "_ZN2ai24ActionIntroSequenceBrute5startEv" ||
+            sym.name == "_ZN2ai24ActionIntroSequenceBrute17onAnimWindowStartERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP12AnimPlayer3D" ||
+            sym.name == "_ZN2ai24ActionIntroSequenceBrute15onAnimWindowEndERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP12AnimPlayer3D" ||
+            sym.name == "_ZN2ai24ActionIntroSequenceBrute18onAnimWindowUpdateERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP12AnimPlayer3Df") {
+            intro_lo = std::min(intro_lo, sym.addr);
+            intro_hi = std::max(intro_hi, sym.addr + sym.size);
+        } else if (sym.name == "_ZN2ai24ActionIntroSequenceBrute9onAnimEndEP12AnimPlayer3Daa") {
+            g_brute_intro_animend_begin = sym.addr;
+            g_brute_intro_animend_end = sym.addr + sym.size;
+        }
+    }
+    if (intro_lo < intro_hi) {
+        g_brute_intro_begin = intro_lo;
+        g_brute_intro_end = intro_hi;
+        if (u32 fn = elf::find("_ZNK11GameModeMap7getModeEv")) {
+            if (!cpu::replace_function(fn, "GameModeMap::getMode", on_gamemode_map_get_mode))
+                LOGW("[survival] could not replace GameModeMap::getMode");
+        }
+    }
+    if (g_brute_intro_animend_begin < g_brute_intro_animend_end) {
+        if (u32 fn = elf::find("_ZN16CameraController13setModeInterpENS_4ModeEi")) {
+            if (!cpu::hook_entry(fn, "CameraController::setModeInterp", on_brute_intro_cleanup))
+                LOGW("[survival] could not hook CameraController::setModeInterp");
+        }
+        if (u32 fn = elf::find("_ZN18GameObjectPlayable13setFreezeFlagEia")) {
+            if (!cpu::hook_entry(fn, "GameObjectPlayable::setFreezeFlag", on_brute_intro_cleanup))
+                LOGW("[survival] could not hook GameObjectPlayable::setFreezeFlag");
+        }
     }
 }
 
