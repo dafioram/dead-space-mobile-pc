@@ -120,12 +120,16 @@ constexpr u32 kPlayerCurrentWeaponOffset = 0x2e8u;
 constexpr u32 kPlayerStasisOffset = 0x308u;
 constexpr u32 kPlayerKinesisFlagOffset = 0x52du;
 constexpr u32 kPlayerInventoryOffset = 0x530u;
+constexpr u32 kInventoryCreditsOffset = 0x18u;
 constexpr u32 kWeaponOwnedOffset = 0x174u;
 constexpr u32 kWeaponVtblSetClipSlot = 0x1bcu;
 constexpr u32 kWeaponVtblGetClipSizeSlot = 0x1c4u;
 constexpr u32 kWeaponIndexPlasmaCutter = 0u;
 constexpr u32 kMaxWeaponIndex = 4u;
 constexpr u32 kItemStructSize = 0x10u;
+constexpr u32 kMaxInventoryCredits = 999999999u;
+constexpr int kMaxPendingSurvivalCredits = 999999999;
+constexpr int kStoryCreditToastMs = 4000;
 constexpr u32 kTweaksMaxEnemiesOffset = 0x1068u;
 constexpr u32 kTweaksMaxWithBruteOffset = 0x106cu;
 constexpr u32 kMainMenuStateOffset = 0x4cu;
@@ -184,9 +188,19 @@ bool g_gear_granted = false;
 bool g_used_profile_loadout = false;
 bool g_gameplay_started = false;
 bool g_best_updated = false;
+bool g_credits_banked = false;
+int g_survival_credit_slot = kNoProfileSelected;
+int g_last_banked_credits = 0;
+int g_last_banked_slot_total = 0;
 bool g_new_best_time = false;
 bool g_new_best_score = false;
 bool g_new_best_kills = false;
+bool g_story_credits_applied = false;
+int g_story_credits_applied_slot = kNoProfileSelected;
+int g_story_credits_applied_amount = 0;
+int g_story_credit_toast_amount = 0;
+int g_story_credit_toast_ms = 0;
+u32 g_story_toast_last_ticks = 0;
 float g_pending_heal_frac = 0.0f;
 u32 g_last_ticks = 0;
 u32 g_bound_world = 0;
@@ -300,6 +314,59 @@ void save_personal_bests_locked() {
     if (score > get_best_score(g_active_arena_num, timed)) {
         settings::set_int(best_key("best_score", g_active_arena_num, timed), score);
         g_new_best_score = true;
+    }
+}
+
+std::string pending_credits_key(int slot) {
+    return "survival_pending_credits_slot_" + std::to_string(slot);
+}
+
+int get_pending_survival_credits(int slot) {
+    if (slot < 0 || slot >= kProfileSlotCount) return 0;
+    return std::max(0, settings::get_int(pending_credits_key(slot), 0));
+}
+
+void clear_pending_survival_credits(int slot) {
+    if (slot < 0 || slot >= kProfileSlotCount) return;
+    if (get_pending_survival_credits(slot) != 0) {
+        settings::set_int(pending_credits_key(slot), 0);
+    }
+}
+
+int add_pending_survival_credits(int slot, int delta) {
+    if (slot < 0 || slot >= kProfileSlotCount || delta <= 0) return get_pending_survival_credits(slot);
+    const int cur = get_pending_survival_credits(slot);
+    const int next =
+        int(std::min<std::int64_t>(kMaxPendingSurvivalCredits, std::int64_t(cur) + std::int64_t(delta)));
+    settings::set_int(pending_credits_key(slot), next);
+    return next;
+}
+
+void bank_survival_credits_locked() {
+    if (g_credits_banked) return;
+    g_credits_banked = true;
+    const int earned = g_sched.credits_earned();
+    if (earned <= 0) return;
+    if (g_survival_credit_slot < 0 || g_survival_credit_slot >= kProfileSlotCount) {
+        LOGI("[survival] earned %d credits (no active save slot selected; not banked)", earned);
+        return;
+    }
+    const int total = add_pending_survival_credits(g_survival_credit_slot, earned);
+    g_last_banked_credits = earned;
+    g_last_banked_slot_total = total;
+    LOGI("[survival] banked +%d Survival credits to slot %d (pending total=%d)", earned, g_survival_credit_slot,
+         total);
+}
+
+void reset_story_credit_state(bool clear_toast = false) {
+    g_story_credits_applied = false;
+    g_story_credits_applied_slot = kNoProfileSelected;
+    g_story_credits_applied_amount = 0;
+    if (clear_toast) {
+        std::lock_guard lk(g_mu);
+        g_story_credit_toast_amount = 0;
+        g_story_credit_toast_ms = 0;
+        g_story_toast_last_ticks = 0;
     }
 }
 
@@ -584,6 +651,87 @@ void on_save_write_blocked(cpu::Ctx& c) {
     }
 }
 
+void on_player_to_serialized(cpu::Ctx&) {
+    // Match EA's iPad GameObjectPlayable::ToSerialized(): clear the slot's pending Survival
+    // credit bank only once Story Mode actually serializes the hero's inventory to a save.
+    if (is_non_story_session()) return;
+    if (g_story_credits_applied_amount <= 0) return;
+    const int slot = g_story_credits_applied_slot;
+    const int cleared = g_story_credits_applied_amount;
+    g_story_credits_applied_amount = 0;
+    if (slot >= 0 && slot < kProfileSlotCount) {
+        clear_pending_survival_credits(slot);
+        LOGI("[survival] cleared %d banked Survival credits for slot %d after Story save", cleared, slot);
+    }
+}
+
+void on_settings_clear_profile(cpu::Ctx& c) {
+    const int slot = int(c.reg(1));
+    if (slot >= 0 && slot < kProfileSlotCount) {
+        const int pending = get_pending_survival_credits(slot);
+        clear_pending_survival_credits(slot);
+        if (pending > 0) {
+            LOGI("[survival] cleared %d pending Survival credits for deleted profile slot %d", pending, slot);
+        }
+    }
+}
+
+void maybe_apply_story_survival_credits(u32 player) {
+    if (g_story_credits_applied || player < kMinValidGuestPtr) return;
+    int slot = kNoProfileSelected;
+    if (fn_settings_inst && fn_settings_get_profile_index) {
+        const u32 settings_obj = cpu::call(fn_settings_inst, {});
+        if (settings_obj >= kMinValidGuestPtr) {
+            slot = int(cpu::call(fn_settings_get_profile_index, {settings_obj}));
+        }
+    }
+    if (slot < 0 || slot >= kProfileSlotCount) slot = g_selected_profile_slot;
+    if (slot < 0 || slot >= kProfileSlotCount) {
+        g_story_credits_applied = true;
+        return;
+    }
+    g_selected_profile_slot = slot;
+    g_story_credits_applied = true;
+
+    const int pending = get_pending_survival_credits(slot);
+    if (pending <= 0) return;
+
+    if (!mem::range_mapped(player + kPlayerInventoryOffset, 4)) return;
+    const u32 inv = mem::r32(player + kPlayerInventoryOffset);
+    if (inv < kMinValidGuestPtr || !mem::range_mapped(inv + kInventoryCreditsOffset, 4)) return;
+
+    const u32 before = mem::r32(inv + kInventoryCreditsOffset);
+    const u32 after = u32(std::min<u64>(kMaxInventoryCredits, u64(before) + u64(pending)));
+    mem::w32(inv + kInventoryCreditsOffset, after);
+    g_story_credits_applied_slot = slot;
+    g_story_credits_applied_amount = pending;
+    {
+        std::lock_guard lk(g_mu);
+        g_story_credit_toast_amount = pending;
+        g_story_credit_toast_ms = kStoryCreditToastMs;
+        g_story_toast_last_ticks = SDL_GetTicks();
+    }
+    LOGI("[survival] applied +%d banked Survival credits to Story slot %d (credits=%u->%u)", pending, slot, before,
+         after);
+}
+
+void tick_story_credit_toast() {
+    std::lock_guard lk(g_mu);
+    if (g_story_credit_toast_ms <= 0) return;
+    const u32 now = SDL_GetTicks();
+    if (!input::controls_active()) {
+        g_story_toast_last_ticks = now;
+        return;
+    }
+    int dt = 0;
+    if (g_story_toast_last_ticks != 0 && now >= g_story_toast_last_ticks) {
+        dt = std::min(int(now - g_story_toast_last_ticks), 250);
+    }
+    g_story_toast_last_ticks = now;
+    g_story_credit_toast_ms = std::max(0, g_story_credit_toast_ms - dt);
+    if (g_story_credit_toast_ms == 0) g_story_credit_toast_amount = 0;
+}
+
 void on_game_world_fade_out_finished(cpu::Ctx& c) {
     // Match EA's iPad LayerGameWorld::OnFadeOutFinished(): when completing a replayed chapter
     // via Chapter Select, return cleanly to the main menu instead of advancing the Story save
@@ -611,11 +759,13 @@ void on_main_menu_init_widgets(cpu::Ctx& c) {
 
     // When returning to the main menu from Survival or Chapter Replay, clear non-story flags
     // and restore SaveGame::m_isChapterReplay to 0 so Story Mode resumes normally.
+    reset_story_credit_state(true);
     if (!g_pending_survival.load(std::memory_order_relaxed) &&
         !g_pending_chapter_replay.load(std::memory_order_relaxed)) {
         if (g_active.exchange(false, std::memory_order_relaxed)) {
             std::lock_guard lk(g_mu);
             save_personal_bests_locked();
+            bank_survival_credits_locked();
             g_active_arena_num = 0;
         }
         if (g_chapter_replay_active.exchange(false, std::memory_order_relaxed)) {
@@ -744,6 +894,7 @@ void on_necromorph_death(cpu::Ctx& c) {
     const bool is_brute = survival_core::is_brute_enemy(kind);
     int kills_now = 0;
     int score_now = 0;
+    int credits_now = 0;
     {
         std::lock_guard lk(g_mu);
         const u64 now_ms = g_sched.elapsed_ms();
@@ -760,13 +911,14 @@ void on_necromorph_death(cpu::Ctx& c) {
         if (heal_frac > 0.0f) g_pending_heal_frac = std::min(1.0f, g_pending_heal_frac + heal_frac);
         kills_now = g_sched.kills();
         score_now = g_sched.score();
+        credits_now = g_sched.credits_earned();
     }
     if (kills_now <= 5) {
-        LOGI("[survival] kill #%d (type=0x%x brute=%d score=%d)", kills_now, static_cast<u32>(kind),
-             is_brute ? 1 : 0, score_now);
+        LOGI("[survival] kill #%d (type=0x%x brute=%d score=%d credits=%d)", kills_now, static_cast<u32>(kind),
+             is_brute ? 1 : 0, score_now, credits_now);
     } else {
-        LOGD("[survival] kill #%d (type=0x%x brute=%d score=%d)", kills_now, static_cast<u32>(kind),
-             is_brute ? 1 : 0, score_now);
+        LOGD("[survival] kill #%d (type=0x%x brute=%d score=%d credits=%d)", kills_now, static_cast<u32>(kind),
+             is_brute ? 1 : 0, score_now, credits_now);
     }
 }
 
@@ -776,8 +928,10 @@ void on_player_die(cpu::Ctx&) {
     if (!g_sched.is_dead()) {
         g_sched.mark_dead();
         save_personal_bests_locked();
-        LOGI("[survival] player died: arena=%d time=%s kills=%d score=%d", g_active_arena_num,
-             survival_core::format_time(g_sched.elapsed_ms()).c_str(), g_sched.kills(), g_sched.score());
+        bank_survival_credits_locked();
+        LOGI("[survival] player died: arena=%d time=%s kills=%d score=%d credits=%d", g_active_arena_num,
+             survival_core::format_time(g_sched.elapsed_ms()).c_str(), g_sched.kills(), g_sched.score(),
+             g_sched.credits_earned());
     }
 }
 
@@ -919,7 +1073,7 @@ struct PickerLayout {
     float row0_y = 0.0f;
     float row_h = 0.0f;
     int rows = 0;
-    const char* header = "";
+    std::string header;
     const char* footer = "";
 };
 
@@ -1031,14 +1185,18 @@ PickerLayout compute_picker_layout(PickerKind kind, float sw, float sh) {
         l.px = std::max(1.35f, sh / 360.0f);
     } else if (kind == PickerKind::Timed) {
         l.header = "// SURVIVAL: 5 MINUTES TO KILL";
+        const int banked = get_pending_survival_credits(g_selected_profile_slot);
+        if (banked > 0) l.header += "   [BANKED: " + std::to_string(banked) + " CR]";
         l.footer = "ENTER / CLICK / 1-4: LAUNCH   TAB: ENDLESS   ESC: BACK";
         l.px = std::max(1.5f, sh / 300.0f);
     } else {
         l.header = "// SURVIVAL: ENDLESS";
+        const int banked = get_pending_survival_credits(g_selected_profile_slot);
+        if (banked > 0) l.header += "   [BANKED: " + std::to_string(banked) + " CR]";
         l.footer = "ENTER / CLICK / 1-4: LAUNCH   TAB: 5 MIN   ESC: BACK";
         l.px = std::max(1.5f, sh / 300.0f);
     }
-    float max_w = hle::overlay_text(-10000, -10000, l.px * 1.15f, l.header, 0);
+    float max_w = hle::overlay_text(-10000, -10000, l.px * 1.15f, l.header.c_str(), 0);
     max_w = std::max(max_w, hle::overlay_text(-10000, -10000, l.px * 0.8f, l.footer, 0));
     for (int i = 0; i < l.rows; ++i) {
         const std::string row = format_picker_row(kind, i);
@@ -1325,6 +1483,14 @@ void install() {
         if (!cpu::hook_entry(fn, "LayerGameWorld::onFadeOutFinished", on_game_world_fade_out_finished))
             LOGW("[survival] could not hook LayerGameWorld::onFadeOutFinished");
     }
+    if (u32 fn = elf::find("_ZN18GameObjectPlayable12toSerializedERN2im13serialization6ObjectE")) {
+        if (!cpu::hook_entry(fn, "GameObjectPlayable::toSerialized", on_player_to_serialized))
+            LOGW("[survival] could not hook GameObjectPlayable::toSerialized");
+    }
+    if (u32 fn = elf::find("_ZN8Settings12clearProfileEi")) {
+        if (!cpu::hook_entry(fn, "Settings::clearProfile", on_settings_clear_profile))
+            LOGW("[survival] could not hook Settings::clearProfile");
+    }
 }
 
 bool available() { return g_arena_count > 0; }
@@ -1413,12 +1579,14 @@ void on_level_load(const std::string& level_id) {
     g_play_menu_needs_init = false;
     g_on_play_menu.store(false, std::memory_order_relaxed);
     g_pending_play_menu_back.store(false, std::memory_order_relaxed);
+    reset_story_credit_state(false);
 
     const auto* arena = survival_core::find_arena_by_id(level_id);
     if (!arena || !arena_available(arena->number)) {
         if (g_active.exchange(false, std::memory_order_relaxed)) {
             std::lock_guard lk(g_mu);
             save_personal_bests_locked();
+            bank_survival_credits_locked();
             g_active_arena_num = 0;
             g_zones_bound = false;
             g_gear_granted = false;
@@ -1474,7 +1642,21 @@ void on_level_load(const std::string& level_id) {
         return;
     }
 
+    int credit_slot = g_selected_profile_slot;
+    if ((credit_slot < 0 || credit_slot >= kProfileSlotCount) && g_startup_arena == 0 && fn_settings_inst &&
+        fn_settings_get_profile_index) {
+        const u32 settings_obj = cpu::call(fn_settings_inst, {});
+        if (settings_obj >= kMinValidGuestPtr) {
+            const int idx = int(cpu::call(fn_settings_get_profile_index, {settings_obj}));
+            if (idx >= 0 && idx < kProfileSlotCount) credit_slot = idx;
+        }
+    }
+
     std::lock_guard lk(g_mu);
+    if (g_active.load(std::memory_order_relaxed)) {
+        save_personal_bests_locked();
+        bank_survival_credits_locked();
+    }
     const survival_core::Mode mode = g_next_launch_mode;
     g_active_arena_num = arena->number;
     g_sched.reset(plan, mode);
@@ -1482,6 +1664,10 @@ void on_level_load(const std::string& level_id) {
     g_gear_granted = false;
     g_gameplay_started = false;
     g_best_updated = false;
+    g_credits_banked = false;
+    g_survival_credit_slot = credit_slot;
+    g_last_banked_credits = 0;
+    g_last_banked_slot_total = 0;
     g_new_best_time = false;
     g_new_best_score = false;
     g_new_best_kills = false;
@@ -1549,7 +1735,14 @@ void game_frame(u32 world, u32 player) {
         return;
     }
 
-    if (!g_active.load(std::memory_order_relaxed) || !world || !player) return;
+    if (!g_active.load(std::memory_order_relaxed)) {
+        if (!is_non_story_session() && world && player) {
+            maybe_apply_story_survival_credits(player);
+            tick_story_credit_toast();
+        }
+        return;
+    }
+    if (!world || !player) return;
 
     const u32 now = SDL_GetTicks();
     int dt_ms = 0;
@@ -1619,21 +1812,24 @@ void game_frame(u32 world, u32 player) {
 
     std::vector<std::size_t> due_waves;
     bool just_finished = false;
-    int fin_arena = 0, fin_kills = 0, fin_score = 0;
+    int fin_arena = 0, fin_kills = 0, fin_score = 0, fin_credits = 0;
     {
         std::lock_guard lk(g_mu);
         const bool was_finished = g_sched.is_finished();
         g_sched.tick(dt_ms, alive_enemies, brute_alive, max_normal, max_with_brute, due_waves);
         if (!was_finished && g_sched.is_finished()) {
             save_personal_bests_locked();
+            bank_survival_credits_locked();
             just_finished = true;
             fin_arena = g_active_arena_num;
             fin_kills = g_sched.kills();
             fin_score = g_sched.score();
+            fin_credits = g_sched.credits_earned();
         }
     }
     if (just_finished) {
-        LOGI("[survival] 5 Minutes to Kill complete: arena=%d kills=%d score=%d", fin_arena, fin_kills, fin_score);
+        LOGI("[survival] 5 Minutes to Kill complete: arena=%d kills=%d score=%d credits=%d", fin_arena, fin_kills,
+             fin_score, fin_credits);
         return;
     }
     if (due_waves.empty() || !fn_spawnzone_spawn) return;
@@ -1866,12 +2062,33 @@ bool click(float gx, float gy) {
 }
 
 void draw(int screen_w, int screen_h) {
-    if (!available()) return;
     const float sw = float(screen_w), sh = float(screen_h);
+
+    // 0. Brief Story Mode toast when banked Survival credits are added to the hero's inventory.
+    if (!g_active.load(std::memory_order_relaxed) && input::controls_active()) {
+        int toast_cr = 0;
+        {
+            std::lock_guard lk(g_mu);
+            if (g_story_credit_toast_ms > 0) toast_cr = g_story_credit_toast_amount;
+        }
+        if (toast_cr > 0) {
+            const float px = std::max(1.6f, sh / 290.0f);
+            char msg[96];
+            std::snprintf(msg, sizeof msg, "SURVIVAL CREDITS RECEIVED: +%d CR", toast_cr);
+            const float tw = hle::overlay_text(-10000, -10000, px, msg, 0);
+            const float tx = (sw - tw) * 0.5f;
+            const float ty = 12.0f * px;
+            hle::overlay_rect(tx - 5 * px, ty - 3 * px, tw + 10 * px, 13 * px, 0x061018d8u);
+            hle::overlay_text(tx, ty, px, msg, 0xffd860ffu);
+        }
+    }
+
+    if (!available()) return;
 
     // 1. Active Survival HUD bar + Wave Banner + Game Over / Timed Victory Summary.
     if (g_active.load(std::memory_order_relaxed)) {
         int arena_num = 0, kills = 0, score = 0, combo = 0, wave = 0, total_waves = 0, bonus_ms = 0;
+        int credits = 0, credit_bonus = 0, banked_cr = 0, banked_total = 0;
         u64 elapsed_ms = 0, clock_ms = 0;
         bool started = false, dead = false, finished = false, timed = false;
         bool nb_time = false, nb_score = false, nb_kills = false;
@@ -1888,6 +2105,10 @@ void draw(int screen_w, int screen_h) {
             elapsed_ms = g_sched.elapsed_ms();
             clock_ms = g_sched.display_clock_ms();
             bonus_ms = g_sched.last_time_bonus_ms();
+            credits = g_sched.credits_earned();
+            credit_bonus = g_sched.last_credits_bonus();
+            banked_cr = g_last_banked_credits;
+            banked_total = g_last_banked_slot_total;
             dead = g_sched.is_dead();
             finished = g_sched.is_finished();
             timed = g_sched.is_timed();
@@ -1911,22 +2132,34 @@ void draw(int screen_w, int screen_h) {
             if (timed && !run_over && bonus_ms > 0) {
                 clock_str += " (" + survival_core::format_time_bonus(bonus_ms) + ")";
             }
-            char hud[216];
-            const char* prefix = timed ? "5 MIN  |  " : "";
-            if (combo > 1) {
-                std::snprintf(hud, sizeof hud, "%s%s  |  %s  |  %s  |  KILLS %d (x%d)  |  SCORE %d", prefix, title,
-                              clock_str.c_str(), tier_str, kills, combo, score);
+            char credit_str[40];
+            if (!run_over && credit_bonus > 0) {
+                std::snprintf(credit_str, sizeof credit_str, "CR %d (+%d)", credits, credit_bonus);
             } else {
-                std::snprintf(hud, sizeof hud, "%s%s  |  %s  |  %s  |  KILLS %d  |  SCORE %d", prefix, title,
-                              clock_str.c_str(), tier_str, kills, score);
+                std::snprintf(credit_str, sizeof credit_str, "CR %d", credits);
+            }
+            char hud[256];
+            const char* prefix = timed ? "5 MIN | " : "";
+            if (combo > 1) {
+                std::snprintf(hud, sizeof hud, "%s%s | %s | %s | KILLS %d (x%d) | SCORE %d | %s", prefix,
+                              title, clock_str.c_str(), tier_str, kills, combo, score, credit_str);
+            } else {
+                std::snprintf(hud, sizeof hud, "%s%s | %s | %s | KILLS %d | SCORE %d | %s", prefix, title,
+                              clock_str.c_str(), tier_str, kills, score, credit_str);
             }
             const u32 hud_color =
                 (timed && !run_over && clock_ms <= kTimedLowClockWarningMs) ? 0xff9040ffu : 0x70e8ffffu;
-            const float tw = hle::overlay_text(-10000, -10000, px, hud, 0);
+            float hud_px = px;
+            float tw = hle::overlay_text(-10000, -10000, hud_px, hud, 0);
+            const float max_hud_w = sw - 14.0f * px;
+            if (tw > max_hud_w && tw > 1.0f) {
+                hud_px = std::max(1.0f, hud_px * (max_hud_w / tw));
+                tw = hle::overlay_text(-10000, -10000, hud_px, hud, 0);
+            }
             const float hx = (sw - tw) * 0.5f;
             const float hy = 10.0f * px;
-            hle::overlay_rect(hx - 4 * px, hy - 3 * px, tw + 8 * px, 13 * px, 0x061018c8u);
-            hle::overlay_text(hx, hy, px, hud, hud_color);
+            hle::overlay_rect(hx - 4 * hud_px, hy - 3 * hud_px, tw + 8 * hud_px, 13 * hud_px, 0x061018c8u);
+            hle::overlay_text(hx, hy, hud_px, hud, hud_color);
 
             if (!banner.empty() && !run_over) {
                 const float bpx = px * 1.25f;
@@ -1942,7 +2175,7 @@ void draw(int screen_w, int screen_h) {
                 const char* hdr = finished ? "TIME'S UP - SURVIVED!" : "SURVIVAL OVER";
                 const u32 hdr_color = finished ? 0x60ff90ffu : 0xff5040ffu;
                 const char* hint = "[R] RETRY ARENA   [F4] PICK ARENA";
-                char line1[96], line2[96];
+                char line1[96], line2[96], line3[112];
                 if (timed) {
                     std::snprintf(line1, sizeof line1, "TIME: %s   KILLS: %d%s",
                                   survival_core::format_time(elapsed_ms).c_str(), kills,
@@ -1954,18 +2187,35 @@ void draw(int screen_w, int screen_h) {
                 }
                 std::snprintf(line2, sizeof line2, "SCORE: %d%s   %s", score, nb_score ? " (NEW BEST!)" : "",
                               tier_str);
+                line3[0] = '\0';
+                if (credits > 0) {
+                    if (banked_cr > 0 && banked_total > banked_cr) {
+                        std::snprintf(line3, sizeof line3, "CREDITS: +%d (%d BANKED FOR STORY)", banked_cr,
+                                      banked_total);
+                    } else if (banked_cr > 0) {
+                        std::snprintf(line3, sizeof line3, "CREDITS: +%d BANKED FOR STORY", banked_cr);
+                    } else {
+                        std::snprintf(line3, sizeof line3, "CREDITS EARNED: +%d", credits);
+                    }
+                }
+                const bool has_credits_line = line3[0] != '\0';
                 const float hw = hle::overlay_text(-10000, -10000, gpx * 1.4f, hdr, 0);
                 const float w1 = hle::overlay_text(-10000, -10000, gpx, line1, 0);
                 const float w2 = hle::overlay_text(-10000, -10000, gpx, line2, 0);
+                const float w3 = has_credits_line ? hle::overlay_text(-10000, -10000, gpx, line3, 0) : 0.0f;
                 const float wh = hle::overlay_text(-10000, -10000, gpx * 0.9f, hint, 0);
-                const float gw = std::min(sw - 12.0f * gpx, std::max({hw, w1, w2, wh}) + 22.0f * gpx);
-                const float gh = 78.0f * gpx;
+                const float gw = std::min(sw - 12.0f * gpx, std::max({hw, w1, w2, w3, wh}) + 22.0f * gpx);
+                const float gh = (has_credits_line ? 92.0f : 78.0f) * gpx;
                 const float gx = (sw - gw) * 0.5f, gy = sh * 0.24f;
                 hle::overlay_rect(gx, gy, gw, gh, 0x080c12e0u);
                 hle::overlay_text(gx + (gw - hw) * 0.5f, gy + 8 * gpx, gpx * 1.4f, hdr, hdr_color);
                 hle::overlay_text(gx + 10 * gpx, gy + 28 * gpx, gpx, line1, 0xe8f4ffffu);
                 hle::overlay_text(gx + 10 * gpx, gy + 42 * gpx, gpx, line2, 0xe8f4ffffu);
-                hle::overlay_text(gx + (gw - wh) * 0.5f, gy + 60 * gpx, gpx * 0.9f, hint, 0x70e8ffffu);
+                if (has_credits_line) {
+                    hle::overlay_text(gx + 10 * gpx, gy + 56 * gpx, gpx, line3, 0xffd860ffu);
+                }
+                hle::overlay_text(gx + (gw - wh) * 0.5f, gy + (has_credits_line ? 74.0f : 60.0f) * gpx, gpx * 0.9f,
+                                  hint, 0x70e8ffffu);
             }
         }
     }
@@ -1975,7 +2225,7 @@ void draw(int screen_w, int screen_h) {
     if (kind == PickerKind::None) return;
     const PickerLayout l = compute_picker_layout(kind, sw, sh);
     hle::overlay_rect(l.bx, l.by, l.box_w, l.box_h, 0x060e16e8u);
-    hle::overlay_text(l.bx + 9 * l.px, l.by + 7 * l.px, l.px * 1.15f, l.header, 0x70e8ffffu);
+    hle::overlay_text(l.bx + 9 * l.px, l.by + 7 * l.px, l.px * 1.15f, l.header.c_str(), 0x70e8ffffu);
 
     for (int i = 0; i < l.rows; ++i) {
         const float ry = l.row0_y + i * l.row_h;
