@@ -43,8 +43,8 @@ void on_level_load(const std::string& level_id);
 void set_startup_arena(int number_1_to_4);
 int startup_arena();
 
-// Launches Survival arena 1..4 immediately (safe from console or F4 picker).
-bool launch_arena(int number_1_to_4);
+// Launches Survival arena 1..4 immediately (safe from console or picker).
+bool launch_arena(int number_1_to_4, bool timed = false);
 
 // Called on the game thread every gameplay frame (from input::frame / NativeOnDrawFrame).
 void game_frame(u32 world, u32 player);

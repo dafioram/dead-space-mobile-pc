@@ -380,6 +380,75 @@ void test_busy_single_zone_wave10_does_not_starve_earlier_waves() {
     require(due.size() >= 2, "waves keep spawning past Wave 10");
 }
 
+void test_timed_mode_countdown_and_completion() {
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::Swarm) == 500, "Swarm +0.5s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::Slasher) == 1000, "Slasher +1s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::UberSlasher) == 2000, "UberSlasher +2s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::Lurker) == 2000, "Lurker +2s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::UberLurker) == 4000, "UberLurker +4s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::Pregnant) == 5000, "Pregnant +5s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::UberPregnant) == 10000, "UberPregnant +10s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::Brute) == 90000, "Brute +90s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::UberBrute) == 120000, "UberBrute +120s");
+    require(survival_core::format_time_bonus(500) == "+0.5s", "format +0.5s");
+    require(survival_core::format_time_bonus(5000) == "+5s", "format +5s");
+
+    survival_core::ScenePlan plan;
+    plan.zones.push_back({"z1", "S01", "", "slasher", 0.0f, 50.0f, 1});
+    plan.waves.push_back({"w1", "S01", "slashers", 0, 1000, 0, 1000, {0}});
+
+    survival_core::Scheduler sched;
+    sched.reset(plan, survival_core::Mode::Timed);
+    require(sched.is_timed(), "scheduler in timed mode");
+    require(!sched.is_finished() && !sched.is_run_over(), "timed run starts active");
+    require(sched.remaining_ms() == survival_core::Scheduler::kTimedDurationMs, "starts at 5:00");
+    require(sched.display_clock_ms() == 300000u, "display clock shows countdown");
+
+    std::vector<size_t> due;
+    sched.tick(250, 0, false, 6, 3, due);
+    require(!due.empty(), "spawns normally before 5:00 ends");
+    require(sched.remaining_ms() == 299750u, "countdown decreases by dt");
+
+    // Killing a Slasher buys +1s (1000ms) and flashes the bonus on the HUD.
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    require(sched.kills() == 1 && sched.score() == 100, "kills scored while timed run active");
+    require(sched.remaining_ms() == 300750u, "Slasher kill extends remaining time by +1s");
+    require(sched.last_time_bonus_ms() == 1000, "time bonus flash shows +1s");
+
+    // Killing a Pregnant buys +5s (5000ms).
+    sched.record_kill(survival_core::EnemyKind::Pregnant);
+    require(sched.remaining_ms() == 305750u, "Pregnant kill extends remaining time by +5s");
+    require(sched.last_time_bonus_ms() == 5000, "time bonus flash updates to +5s");
+
+    // After 2000ms of ticks, bonus flash expires while remaining_ms drops by 2000ms.
+    for (int i = 0; i < 8; ++i) sched.tick(250, 0, false, 6, 3, due);
+    require(sched.last_time_bonus_ms() == 0, "time bonus flash clears after duration");
+    require(sched.remaining_ms() == 303750u, "remaining time decrements cleanly after bonus");
+
+    // Advance the remaining 303.75s (1215 x 250ms ticks) -> finishes cleanly at 00:00 while elapsed_ms == 306s!
+    for (int i = 0; i < 1215; ++i) {
+        sched.tick(250, 0, false, 6, 3, due);
+    }
+    require(sched.is_finished() && sched.is_run_over() && !sched.is_dead(), "timed run completes cleanly at 00:00");
+    require(sched.remaining_ms() == 0u, "countdown clamps to 00:00");
+    require(sched.elapsed_ms() == 306000u, "total survived elapsed_ms reflects 5:00 + 6s earned");
+    require(due.empty(), "spawning stops once timer expires");
+
+    // Kills after completion do not alter score/kills/time.
+    sched.record_kill(survival_core::EnemyKind::Brute);
+    require(sched.kills() == 2 && sched.score() == 300 && sched.remaining_ms() == 0u, "post-finish kills ignored");
+}
+
+void test_chapter_catalog_and_unlocks() {
+    require(survival_core::kChapters.size() == 12, "12 story chapters");
+    require(survival_core::unlocked_chapter_count("", false) == 1, "empty profile unlocks chapter 1");
+    require(survival_core::unlocked_chapter_count("01_gov_01", false) == 1, "ch1");
+    require(survival_core::unlocked_chapter_count("01_gov_04", false) == 3, "mines tram maps to ch3");
+    require(survival_core::unlocked_chapter_count("03_water_01", false) == 6, "waterworks ch6");
+    require(survival_core::unlocked_chapter_count("05_tube_03", false) == 10, "titan tram maps to ch10");
+    require(survival_core::unlocked_chapter_count("01_gov_01", true) == 12, "completed game unlocks all 12");
+}
+
 }  // namespace
 
 int main() {
@@ -388,6 +457,8 @@ int main() {
     test_parse_survival_scene();
     test_scheduler_waves_caps_and_scoring();
     test_busy_single_zone_wave10_does_not_starve_earlier_waves();
+    test_timed_mode_countdown_and_completion();
+    test_chapter_catalog_and_unlocks();
     std::cout << "survival_mode_tests passed\n";
     return 0;
 }
