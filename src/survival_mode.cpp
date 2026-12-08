@@ -595,24 +595,36 @@ void game_frame(u32 world, u32 player) {
         }
 
         const CandidateZone* chosen = nullptr;
+        float chosen_dist = 1e30f;
         const CandidateZone* fallback = nullptr;
+        float fallback_dist = 1e30f;
         for (const auto& c : cands) {
             const u32 state = mem::r32(c.addr + kSpawnZoneStateOffset);
             const u32 cur_enemy = mem::r32(c.addr + kSpawnZoneCurrentEnemyOffset);
-            if (state != 0 || cur_enemy != 0) continue;  // currently busy spawning
+            if ((state != 0 && state != 4) || cur_enemy != 0) continue;  // currently busy spawning
 
-            if (!fallback) fallback = &c;
             const objs::Vec3 zpos = objs::pos(c.addr);
             const float dx = zpos.x - ppos.x, dy = zpos.y - ppos.y, dz = zpos.z - ppos.z;
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            // Prefer the nearest idle zone inside [rmin, rmax] so enemies engage immediately
+            // instead of spawning across the arena and waiting idle out of line-of-sight.
             if (dist >= c.rmin && dist <= c.rmax) {
-                chosen = &c;
-                break;
+                if (dist < chosen_dist) {
+                    chosen = &c;
+                    chosen_dist = dist;
+                }
+            } else if (dist >= 2.5f || !fallback) {
+                if (!fallback || (fallback_dist < 2.5f && dist >= 2.5f) ||
+                    ((dist >= 2.5f) == (fallback_dist >= 2.5f) && dist < fallback_dist)) {
+                    fallback = &c;
+                    fallback_dist = dist;
+                }
             }
         }
         if (!chosen) chosen = fallback;
         if (chosen) {
-            // Re-assert reusable flags before spawning so the zone always resets back to idle.
+            // Re-assert idle + reusable flags before spawning so the zone always resets cleanly.
+            mem::w32(chosen->addr + kSpawnZoneStateOffset, 0);
             mem::w8(chosen->addr + kSpawnZoneReusableOffset, 1);
             mem::w8(chosen->addr + kSpawnZoneSurvivalFlagOffset, 1);
             cpu::call(fn_spawnzone_spawn, {chosen->addr});
@@ -624,12 +636,15 @@ void game_frame(u32 world, u32 player) {
             }
             const int alive_after = fn_world_keep_alive ? int(cpu::call(fn_world_keep_alive, {world})) : -1;
             if (total_spawns <= 5) {
-                LOGI("[survival] spawn #%d wave=%zu zone=%s type=%s alive=%d->%d", total_spawns, wi + 1,
-                     chosen->actor_name.c_str(), chosen->spawn_type.c_str(), alive_enemies, alive_after);
+                LOGI("[survival] spawn #%d wave=%zu zone=%s type=%s dist=%.1fm alive=%d->%d", total_spawns, wi + 1,
+                     chosen->actor_name.c_str(), chosen->spawn_type.c_str(),
+                     chosen == fallback ? fallback_dist : chosen_dist, alive_enemies, alive_after);
             } else {
-                LOGD("[survival] spawn #%d wave=%zu zone=%s type=%s alive=%d->%d", total_spawns, wi + 1,
-                     chosen->actor_name.c_str(), chosen->spawn_type.c_str(), alive_enemies, alive_after);
+                LOGD("[survival] spawn #%d wave=%zu zone=%s type=%s dist=%.1fm alive=%d->%d", total_spawns, wi + 1,
+                     chosen->actor_name.c_str(), chosen->spawn_type.c_str(),
+                     chosen == fallback ? fallback_dist : chosen_dist, alive_enemies, alive_after);
             }
+            break;  // one spawn per global stagger window; busy waves fall through to later entries in due_waves
         }
     }
 }

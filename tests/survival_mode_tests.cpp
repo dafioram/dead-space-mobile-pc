@@ -295,10 +295,10 @@ void test_scheduler_waves_caps_and_scoring() {
         sched.tick(200, 1, false, 6, 3, due);
         require(due.empty(), "wave 1 cooling down");
     }
-    // Cross 5000ms (t=5000): wave 2 unlocks and takes priority over wave 1!
+    // Cross 5000ms (t=5000): wave 2 unlocks and takes priority first, while wave 1 is also listed as fallback.
     sched.tick(200, 1, false, 6, 3, due);
     require(sched.current_wave() == 2, "wave 2 unlocked at 5000ms");
-    require(due.size() == 1 && due[0] == 1, "newer wave 2 prioritized");
+    require(due.size() == 2 && due[0] == 1 && due[1] == 0, "newer wave 2 prioritized first with wave 1 fallback");
     sched.on_wave_spawned(1);
 
     // Brute cap test: with brute_alive=true and alive=3, cap is 3 -> no spawn even after stagger expires.
@@ -335,6 +335,51 @@ void test_scheduler_waves_caps_and_scoring() {
     require(sched.record_kill(false) == 0.0f && sched.kills() == 4, "kills ignored after death");
 }
 
+void test_busy_single_zone_wave10_does_not_starve_earlier_waves() {
+    // Regression test: if the highest unlocked wave (e.g. Wave 10 Uber Brute with 1 spawn zone)
+    // is ready on its timer while its sole zone is still occupied by a living enemy, tick() must
+    // still expose earlier ready waves AND rotate fairly across all unlocked tiers forever.
+    survival_core::ScenePlan plan;
+    plan.zones.push_back({"z_w1", "S01", "", "slasher", 0.0f, 50.0f, 1});
+    plan.zones.push_back({"z_w9", "S09", "", "uberpreggers", 0.0f, 50.0f, 1});
+    plan.zones.push_back({"z_w10", "S10", "", "uberbrute", 0.0f, 50.0f, 1});
+
+    survival_core::WaveSpec w1{"w1", "S01", "slashers", 0, 1000, 0, 1000, {0}};
+    survival_core::WaveSpec w9{"w9", "S09", "uberpreggers", 1000, 1000, 0, 1000, {1}};
+    survival_core::WaveSpec w10{"w10", "S10", "uberbrute", 2000, 1000, 0, 1000, {2}};
+    plan.waves = {w1, w9, w10};
+
+    survival_core::Scheduler sched;
+    sched.reset(plan);
+    std::vector<size_t> due;
+
+    // Advance past Wave 10 unlock (t = 2200ms).
+    for (int i = 0; i < 11; ++i) sched.tick(200, 0, false, 6, 3, due);
+    require(sched.current_wave() == 3, "final wave unlocked");
+    require(due.size() == 3 && due[0] == 2, "newly unlocked final wave tried first, earlier waves included");
+
+    // Simulate Wave 10 spawning its lone Uber Brute -> its single zone is now busy for the next 20 seconds.
+    sched.on_wave_spawned(2);
+
+    // Wait 1200ms so Wave 10's cooldown ALSO hits 0 while its zone is still busy.
+    for (int i = 0; i < 6; ++i) sched.tick(200, 1, true, 6, 3, due);
+    require(due.size() == 3, "all three unlocked waves exposed when ready");
+    // Caller skips busy Wave 10 (index 2) and spawns the first idle wave instead.
+    bool spawned_non_w10 = false;
+    for (size_t wi : due) {
+        if (wi != 2) {
+            sched.on_wave_spawned(wi);
+            spawned_non_w10 = true;
+            break;
+        }
+    }
+    require(spawned_non_w10, "busy Wave 10 must not starve earlier waves");
+
+    // After cooldown expires again, rotation must continue serving waves endlessly.
+    for (int i = 0; i < 6; ++i) sched.tick(200, 1, true, 6, 3, due);
+    require(due.size() >= 2, "waves keep spawning past Wave 10");
+}
+
 }  // namespace
 
 int main() {
@@ -342,6 +387,7 @@ int main() {
     test_patch_level_index();
     test_parse_survival_scene();
     test_scheduler_waves_caps_and_scoring();
+    test_busy_single_zone_wave10_does_not_starve_earlier_waves();
     std::cout << "survival_mode_tests passed\n";
     return 0;
 }

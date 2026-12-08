@@ -282,6 +282,7 @@ public:
             wave_states_[i].cur_delay_ms = std::max(250, plan_.waves[i].initial_spawn_delay_ms);
             wave_states_[i].cooldown_ms = 0;
             wave_states_[i].unlocked = false;
+            wave_states_[i].spawned_once = false;
             wave_states_[i].next_zone_cursor = 0;
         }
         elapsed_ms_ = 0;
@@ -291,6 +292,7 @@ public:
         combo_ = 0;
         combo_timer_ms_ = 0;
         current_wave_ = 0;
+        wave_cursor_ = 0;
         dead_ = false;
         banner_text_.clear();
         banner_ms_ = 0;
@@ -338,15 +340,24 @@ public:
                                     : (max_normal > 0 ? max_normal : kDefaultMaxEnemies);
         if (alive_enemies >= cap || stagger_ms_ > 0) return;
 
-        // Prioritize the most recently unlocked due wave first so escalations (e.g. Brutes/Ubers)
-        // are felt immediately while older waves continue filling remaining slots.
-        for (std::size_t rev = plan_.waves.size(); rev > 0; --rev) {
+        // Return ALL unlocked ready waves in priority order so a busy single-zone wave
+        // (such as Wave 5 Brutes or Wave 10 Uber Brute) can never starve other waves:
+        // 1. Newly unlocked waves that haven't spawned yet (newest first) make an immediate entrance.
+        // 2. Remaining ready waves rotate fairly via wave_cursor_ so all active tiers stay mixed.
+        const std::size_t n = plan_.waves.size();
+        for (std::size_t rev = n; rev > 0; --rev) {
             const std::size_t i = rev - 1;
             const auto& w = plan_.waves[i];
             const auto& ws = wave_states_[i];
-            if (!ws.unlocked || ws.cooldown_ms > 0 || w.zone_indices.empty()) continue;
+            if (!ws.unlocked || ws.spawned_once || ws.cooldown_ms > 0 || w.zone_indices.empty()) continue;
             due_waves_out.push_back(i);
-            break;  // spawn one per stagger window for smooth pacing
+        }
+        for (std::size_t step = 0; step < n; ++step) {
+            const std::size_t i = (wave_cursor_ + step) % n;
+            const auto& w = plan_.waves[i];
+            const auto& ws = wave_states_[i];
+            if (!ws.unlocked || !ws.spawned_once || ws.cooldown_ms > 0 || w.zone_indices.empty()) continue;
+            due_waves_out.push_back(i);
         }
     }
 
@@ -355,10 +366,14 @@ public:
         if (wave_idx >= wave_states_.size()) return;
         const auto& w = plan_.waves[wave_idx];
         auto& ws = wave_states_[wave_idx];
+        ws.spawned_once = true;
         ws.cooldown_ms = ws.cur_delay_ms;
         ws.cur_delay_ms = std::max(w.min_spawn_time_ms, ws.cur_delay_ms - w.spawn_time_decay_ms);
         if (!w.zone_indices.empty()) {
             ws.next_zone_cursor = (ws.next_zone_cursor + 1u) % w.zone_indices.size();
+        }
+        if (!plan_.waves.empty()) {
+            wave_cursor_ = (wave_idx + 1u) % plan_.waves.size();
         }
         stagger_ms_ = kGlobalSpawnStaggerMs;
         ++total_spawns_;
@@ -398,6 +413,7 @@ public:
 private:
     struct WaveState {
         bool unlocked = false;
+        bool spawned_once = false;
         int cur_delay_ms = 5000;
         int cooldown_ms = 0;
         std::size_t next_zone_cursor = 0;
@@ -423,6 +439,7 @@ private:
     int combo_ = 0;
     int combo_timer_ms_ = 0;
     int current_wave_ = 0;
+    std::size_t wave_cursor_ = 0;
     bool dead_ = false;
     int total_spawns_ = 0;
     std::string banner_text_;
