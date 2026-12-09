@@ -34,6 +34,7 @@
 #include "native_audio.h"
 #include "sound_base_patch.h"
 #include "survival_mode.h"
+#include "survival_mode_core.h"
 #include "unlock_hard.h"
 
 namespace patches {
@@ -452,6 +453,9 @@ bool patch_layouts(sbin::Database& db) {
         rig_credits::layout_added();
         LOGI("menu patch: read-only RIG credits counter added beside power nodes");
     }
+    if (!survival::available() && survival_core::patch_android_play_layout(db)) {
+        LOGI("menu patch: Android-only UI_PLAY configured for Story and Chapter Select");
+    }
     return added > 0;
 }
 
@@ -494,7 +498,9 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
                 u8* e = &d[size_t(k) * stride];
                 const std::string id = db.string(get<u16>(e + o_id));
                 std::string formatted;
-                if (input::format_prompt(id, base_bindings, input::SwipePromptContext::struggle, formatted)) {
+                if (id == "CHAP_DESC") {
+                    put<u16>(e + o_text, db.add_string("Play any unlocked chapter. No progress is saved."));
+                } else if (input::format_prompt(id, base_bindings, input::SwipePromptContext::struggle, formatted)) {
                     put<u16>(e + o_text, db.add_string(formatted));
                     base_changed++;
                 }

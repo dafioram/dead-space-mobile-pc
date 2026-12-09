@@ -383,6 +383,117 @@ inline bool patch_level_index_for_survival(const std::vector<std::uint8_t>& ipad
     return !out.empty();
 }
 
+// Layout geometry for Android-only UI_PLAY (2-option Story / Chapter Select using native UI_BUTTON_STRETCH bars).
+inline constexpr float kAndroidPlayBarLeftX = -176.0f;
+inline constexpr float kAndroidPlayBarRightX = 182.0f;
+inline constexpr float kAndroidPlayStoryTopY = -58.0f;
+inline constexpr float kAndroidPlayStoryBottomY = -13.0f;
+inline constexpr float kAndroidPlayChapterTopY = -2.0f;
+inline constexpr float kAndroidPlayChapterBottomY = 43.0f;
+inline constexpr float kAndroidPlayBarAnchor = 0.5f;
+
+// Rewrites UI_PLAY in Android's layouts.xml.sb into a 2-option Story / Chapter Select menu using
+// Android's existing UI_BUTTON_STRETCH artwork, removing the iPad-only Endless/Timed tiles without
+// touching UI_PLAY2 or any other layout.
+inline bool patch_android_play_layout(sbin::Database& db) {
+    const int s_layout = db.find_struct("Layout");
+    const int s_entity = db.find_struct("Entity");
+    const int s_vertex = db.find_struct("Vertex");
+    if (s_layout < 0 || s_entity < 0 || s_vertex < 0) return false;
+
+    const int o_id = db.field_offset(s_layout, "layoutId");
+    const int o_ents = db.field_offset(s_layout, "entities");
+    const int o_name = db.field_offset(s_entity, "entityName");
+    const int o_lay = db.field_offset(s_entity, "layout");
+    const int o_verts = db.field_offset(s_entity, "vertices");
+    const int o_x = db.field_offset(s_vertex, "x");
+    const int o_y = db.field_offset(s_vertex, "y");
+    const int o_ax = db.field_offset(s_vertex, "anchorx");
+    const int o_ay = db.field_offset(s_vertex, "anchory");
+    if (o_id < 0 || o_ents < 0 || o_name < 0 || o_lay < 0 || o_verts < 0 || o_x < 0 || o_y < 0 || o_ax < 0 || o_ay < 0)
+        return false;
+
+    const int esize = db.struct_size(s_entity);
+    const std::uint16_t ui_play_str = db.find_string("UI_PLAY");
+    if (ui_play_str == 0 || esize <= 0) return false;
+
+    std::size_t play_idx = db.object_count();
+    for (std::size_t i = 0; i < db.object_count(); ++i) {
+        if (db.kind(i) == 0 && int(db.struct_of(i)) == s_layout &&
+            detail::read_le<std::uint16_t>(db.body(i) + o_id) == ui_play_str) {
+            play_idx = i;
+            break;
+        }
+    }
+    if (play_idx >= db.object_count()) return false;
+
+    const std::int32_t ents_ref = detail::read_le<std::int32_t>(db.body(play_idx) + o_ents);
+    if (ents_ref < 0 || std::size_t(ents_ref) >= db.object_count()) return false;
+    const std::size_t ents_arr = std::size_t(ents_ref);
+    if (db.kind(ents_arr) != 2 || db.array_elem_type(ents_arr) != 16 || int(db.array_struct(ents_arr)) != s_entity)
+        return false;
+
+    const std::uint16_t stretch_lay_str = db.add_string("UI_BUTTON_STRETCH");
+    const std::uint32_t n = db.array_count(ents_arr);
+    const std::vector<std::uint8_t> orig(db.body(ents_arr), db.body(ents_arr) + std::size_t(n) * std::size_t(esize));
+    std::vector<std::uint8_t> kept;
+    kept.reserve(orig.size());
+
+    auto make_rect_verts = [&](std::int32_t tmpl_ref, float x0, float y0, float x1, float y1) -> std::int32_t {
+        if (tmpl_ref < 0 || std::size_t(tmpl_ref) >= db.object_count()) return tmpl_ref;
+        const std::size_t arr = std::size_t(tmpl_ref);
+        const std::uint32_t vn = db.array_count(arr);
+        const std::uint32_t vstride = db.array_stride(arr);
+        if (vn < 2u || vstride == 0u) return tmpl_ref;
+        std::vector<std::uint8_t> vd(db.body(arr), db.body(arr) + std::size_t(vn) * std::size_t(vstride));
+        detail::write_le<float>(vd.data() + o_x, x0);
+        detail::write_le<float>(vd.data() + o_y, y0);
+        detail::write_le<float>(vd.data() + o_ax, kAndroidPlayBarAnchor);
+        detail::write_le<float>(vd.data() + o_ay, kAndroidPlayBarAnchor);
+        detail::write_le<float>(vd.data() + vstride + o_x, x1);
+        detail::write_le<float>(vd.data() + vstride + o_y, y1);
+        detail::write_le<float>(vd.data() + vstride + o_ax, kAndroidPlayBarAnchor);
+        detail::write_le<float>(vd.data() + vstride + o_ay, kAndroidPlayBarAnchor);
+        return std::int32_t(db.add_array(db.array_elem_type(arr), db.array_struct(arr), vn, vd));
+    };
+
+    bool patched_story = false;
+    bool patched_chapter = false;
+    std::uint32_t kept_count = 0;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        std::vector<std::uint8_t> ent(orig.begin() + std::size_t(i) * std::size_t(esize),
+                                      orig.begin() + std::size_t(i + 1u) * std::size_t(esize));
+        const std::string ename = db.string(detail::read_le<std::uint16_t>(ent.data() + o_name));
+        if (ename == "BTN_ENDLESS" || ename == "BTN_TIMED") {
+            continue;
+        }
+        if (ename == "BTN_STORY") {
+            detail::write_le<std::uint16_t>(ent.data() + o_lay, stretch_lay_str);
+            const std::int32_t vref = detail::read_le<std::int32_t>(ent.data() + o_verts);
+            detail::write_le<std::int32_t>(
+                ent.data() + o_verts,
+                make_rect_verts(vref, kAndroidPlayBarLeftX, kAndroidPlayStoryTopY, kAndroidPlayBarRightX,
+                                kAndroidPlayStoryBottomY));
+            patched_story = true;
+        } else if (ename == "BTN_CHAPTER") {
+            detail::write_le<std::uint16_t>(ent.data() + o_lay, stretch_lay_str);
+            const std::int32_t vref = detail::read_le<std::int32_t>(ent.data() + o_verts);
+            detail::write_le<std::int32_t>(
+                ent.data() + o_verts,
+                make_rect_verts(vref, kAndroidPlayBarLeftX, kAndroidPlayChapterTopY, kAndroidPlayBarRightX,
+                                kAndroidPlayChapterBottomY));
+            patched_chapter = true;
+        }
+        kept.insert(kept.end(), ent.begin(), ent.end());
+        ++kept_count;
+    }
+    if (!patched_story || !patched_chapter) return false;
+
+    db.add_array(16, std::uint16_t(s_entity), kept_count, kept);
+    db.replace_with_last(ents_arr);
+    return true;
+}
+
 class Scheduler {
 public:
     static constexpr int kDefaultMaxEnemies = 6;
