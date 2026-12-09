@@ -498,7 +498,9 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
                 u8* e = &d[size_t(k) * stride];
                 const std::string id = db.string(get<u16>(e + o_id));
                 std::string formatted;
-                if (input::format_prompt(id, base_bindings, input::SwipePromptContext::struggle, formatted)) {
+                if (id == "CHAP_DESC") {
+                    put<u16>(e + o_text, db.add_string("Play any unlocked chapter. No progress is saved."));
+                } else if (input::format_prompt(id, base_bindings, input::SwipePromptContext::struggle, formatted)) {
                     put<u16>(e + o_text, db.add_string(formatted));
                     base_changed++;
                 }
