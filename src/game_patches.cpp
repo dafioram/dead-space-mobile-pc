@@ -34,6 +34,7 @@
 #include "native_audio.h"
 #include "sound_base_patch.h"
 #include "survival_mode.h"
+#include "survival_mode_core.h"
 #include "unlock_hard.h"
 
 namespace patches {
@@ -451,6 +452,9 @@ bool patch_layouts(sbin::Database& db) {
     if (g_rig_credits_ready && rig_credits::patch_layout(db)) {
         rig_credits::layout_added();
         LOGI("menu patch: read-only RIG credits counter added beside power nodes");
+    }
+    if (!survival::available() && survival_core::patch_android_play_layout(db)) {
+        LOGI("menu patch: Android-only UI_PLAY configured for Story and Chapter Select");
     }
     return added > 0;
 }

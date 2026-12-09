@@ -524,6 +524,125 @@ void test_survival_credits_accrual_and_reset() {
     require(sched.credits_earned() == 50, "Timed mode earns combo credits too");
 }
 
+void test_patch_android_play_layout() {
+    sbin::Database db = build_empty_db({
+        {"Layout", {{"layoutId", 13, 0}, {"entities", 17, 4}}},
+        {"Entity", {{"entityName", 13, 0}, {"layout", 13, 2}, {"vertices", 17, 4}}},
+        {"Vertex", {{"x", 10, 0}, {"y", 10, 4}, {"anchorx", 10, 8}, {"anchory", 10, 12}}},
+    });
+    const uint16_t s_layout = uint16_t(db.find_struct("Layout"));
+    const uint16_t s_entity = uint16_t(db.find_struct("Entity"));
+    const uint16_t s_vertex = uint16_t(db.find_struct("Vertex"));
+    const int esize = db.struct_size(s_entity);
+    const int vsize = db.struct_size(s_vertex);
+
+    auto make_verts = [&](float x0, float y0, float x1, float y1) -> int32_t {
+        Bytes vb(size_t(vsize) * 2, 0);
+        put(vb, 0, x0);
+        put(vb, 4, y0);
+        put(vb, 8, 0.5f);
+        put(vb, 12, 0.5f);
+        put(vb, size_t(vsize) + 0, x1);
+        put(vb, size_t(vsize) + 4, y1);
+        put(vb, size_t(vsize) + 8, 0.5f);
+        put(vb, size_t(vsize) + 12, 0.5f);
+        return int32_t(db.add_array(16, s_vertex, 2, vb));
+    };
+    auto add_layout = [&](const char* lid, const std::vector<std::pair<const char*, const char*>>& ents) {
+        Bytes eb;
+        for (const auto& [ename, elay] : ents) {
+            Bytes e(size_t(esize), 0);
+            put(e, 0, db.add_string(ename));
+            put(e, 2, db.add_string(elay));
+            put(e, 4, make_verts(-10.0f, -10.0f, 10.0f, 10.0f));
+            eb.insert(eb.end(), e.begin(), e.end());
+        }
+        const int32_t earr = int32_t(db.add_array(16, s_entity, uint32_t(ents.size()), eb));
+        Bytes l(size_t(db.struct_size(s_layout)), 0);
+        put(l, 0, db.add_string(lid));
+        put(l, 4, earr);
+        db.add_struct_object(s_layout, l);
+    };
+
+    add_layout("UI_PLAY", {
+        {"HEADER_MAIN", "UI_HEADER_MAIN"},
+        {"BTN_STORY", "UI_BUTTON_BOTTOM_LARGE_STORY"},
+        {"BTN_CHAPTER", "UI_BUTTON_BOTTOM_LARGE_STORY_CHAPTER"},
+        {"BTN_ENDLESS", "UI_BUTTON_BOTTOM_LARGE_SURVIVAL_ENDLESS"},
+        {"BTN_TIMED", "UI_BUTTON_BOTTOM_LARGE_SURVIVAL_TIMED"},
+        {"INFO_DESCRIPTIONS", "UI_PLAY_INFORMATION"},
+        {"BTN_OK", "UI_BUTTON_BOTTOM_SMALL"},
+        {"BTN_BACK", "UI_BUTTON_BOTTOM_SMALL"},
+    });
+    add_layout("UI_PLAY2", {
+        {"BTN_STORY", "UI_BUTTON_BOTTOM_LARGE_STORY"},
+        {"BTN_ENDLESS", "UI_BUTTON_BOTTOM_LARGE_SURVIVAL_ENDLESS"},
+    });
+
+    require(survival_core::patch_android_play_layout(db), "patch_android_play_layout succeeds");
+
+    sbin::Database verify;
+    require(verify.parse(db.serialize()), "patched layouts.xml.sb serializes and parses cleanly");
+    const int vs_lay = verify.find_struct("Layout");
+    const int vs_ent = verify.find_struct("Entity");
+    const int vs_vtx = verify.find_struct("Vertex");
+    const int o_lid = verify.field_offset(vs_lay, "layoutId");
+    const int o_ents = verify.field_offset(vs_lay, "entities");
+    const int o_ename = verify.field_offset(vs_ent, "entityName");
+    const int o_elay = verify.field_offset(vs_ent, "layout");
+    const int o_everts = verify.field_offset(vs_ent, "vertices");
+    const int o_vx = verify.field_offset(vs_vtx, "x");
+    const int o_vy = verify.field_offset(vs_vtx, "y");
+
+    bool checked_play = false;
+    bool checked_play2 = false;
+    for (size_t i = 0; i < verify.object_count(); ++i) {
+        if (verify.kind(i) != 0 || int(verify.struct_of(i)) != vs_lay) continue;
+        const std::string lid = verify.string(get<uint16_t>(verify.body(i) + o_lid));
+        const size_t earr = size_t(get<int32_t>(verify.body(i) + o_ents));
+        const uint32_t ecnt = verify.array_count(earr);
+        const uint32_t estride = verify.array_stride(earr);
+        const uint8_t* eb = verify.body(earr);
+
+        if (lid == "UI_PLAY") {
+            checked_play = true;
+            require(ecnt == 6, "UI_PLAY drops BTN_ENDLESS and BTN_TIMED, keeping 6 entities");
+            bool saw_story = false, saw_chapter = false, saw_info = false;
+            for (uint32_t k = 0; k < ecnt; ++k) {
+                const uint8_t* e = eb + size_t(k) * estride;
+                const std::string en = verify.string(get<uint16_t>(e + o_ename));
+                const std::string el = verify.string(get<uint16_t>(e + o_elay));
+                require(en != "BTN_ENDLESS" && en != "BTN_TIMED", "Survival tiles removed from Android UI_PLAY");
+                if (en == "BTN_STORY") {
+                    saw_story = true;
+                    require(el == "UI_BUTTON_STRETCH", "BTN_STORY uses Android UI_BUTTON_STRETCH");
+                    const size_t varr = size_t(get<int32_t>(e + o_everts));
+                    const uint8_t* vb = verify.body(varr);
+                    const uint32_t vst = verify.array_stride(varr);
+                    require(std::fabs(get<float>(vb + o_vx) - survival_core::kAndroidPlayBarLeftX) < 0.01f &&
+                            std::fabs(get<float>(vb + o_vy) - survival_core::kAndroidPlayStoryTopY) < 0.01f &&
+                            std::fabs(get<float>(vb + vst + o_vx) - survival_core::kAndroidPlayBarRightX) < 0.01f &&
+                            std::fabs(get<float>(vb + vst + o_vy) - survival_core::kAndroidPlayStoryBottomY) < 0.01f,
+                            "BTN_STORY bar bounds updated");
+                } else if (en == "BTN_CHAPTER") {
+                    saw_chapter = true;
+                    require(el == "UI_BUTTON_STRETCH", "BTN_CHAPTER uses Android UI_BUTTON_STRETCH");
+                } else if (en == "INFO_DESCRIPTIONS") {
+                    saw_info = true;
+                }
+            }
+            require(saw_story && saw_chapter && saw_info, "Story, Chapter, and Info entities preserved");
+        } else if (lid == "UI_PLAY2") {
+            checked_play2 = true;
+            require(ecnt == 2, "UI_PLAY2 left untouched");
+            const uint8_t* e0 = eb;
+            require(verify.string(get<uint16_t>(e0 + o_elay)) == "UI_BUTTON_BOTTOM_LARGE_STORY",
+                    "UI_PLAY2 sublayouts untouched");
+        }
+    }
+    require(checked_play && checked_play2, "verified both UI_PLAY and untouched UI_PLAY2");
+}
+
 }  // namespace
 
 int main() {
@@ -535,6 +654,7 @@ int main() {
     test_timed_mode_countdown_and_completion();
     test_chapter_catalog_and_unlocks();
     test_survival_credits_accrual_and_reset();
+    test_patch_android_play_layout();
     std::cout << "survival_mode_tests passed\n";
     return 0;
 }

@@ -142,6 +142,7 @@ constexpr u32 kSubLayoutLayoutOffset = 0x6cu;
 constexpr u32 kStringIdEventNameOffset = 0x08u;
 constexpr u32 kGameAllocatorAllocSlot = 0x0cu;
 constexpr u32 kLargeButtonSize = 0x164u;
+constexpr u32 kStretchButtonSize = 0x104u;
 constexpr u32 kSmallButtonSize = 0x164u;
 constexpr u32 kAllocatorDefaultAlign = 4u;
 constexpr u32 kGuestWstringStructSize = 0x18u;
@@ -246,10 +247,15 @@ u32 fn_load_level_cheated = 0;
 u32 fn_get_game_alloc = 0;
 u32 fn_entity_get_id = 0;
 u32 fn_large_btn_ctor = 0;
+u32 fn_stretch_btn_ctor = 0;
+u32 fn_stretch_btn_set_text = 0;
 u32 fn_small_btn_ctor = 0;
 u32 fn_small_btn_set_icon = 0;
 u32 fn_sp_widget_from_large = 0;
+u32 fn_sp_widget_from_stretch = 0;
 u32 fn_sp_widget_from_small = 0;
+u32 fn_text_mgr_inst = 0;
+u32 fn_text_mgr_get_cstr = 0;
 u32 fn_btn_set_selected = 0;
 u32 fn_layout_set_entity_visible = 0;
 u32 fn_menu_state_transition = 0;
@@ -397,6 +403,38 @@ u32 alloc_guest_wide_cstr(const char* ascii) {
     return addr;
 }
 
+u32 alloc_guest_ascii_cstr(const char* ascii) {
+    static std::unordered_map<std::string, u32> cache;
+    const std::string key(ascii);
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    const u32 bytes = u32(key.size() + 1);
+    const u32 addr = mem::data_alloc(bytes, 1);
+    for (std::size_t i = 0; i < key.size(); ++i) mem::w8(addr + u32(i), u8(key[i]));
+    mem::w8(addr + u32(key.size()), 0);
+    cache.emplace(key, addr);
+    return addr;
+}
+
+void set_stretch_button_localized_text(u32 btn, const char* string_id, const char* fallback) {
+    if (!fn_stretch_btn_set_text || btn < kMinValidGuestPtr) return;
+    if (fn_text_mgr_inst && fn_text_mgr_get_cstr) {
+        const u32 tm = cpu::call(fn_text_mgr_inst, {});
+        if (tm >= kMinValidGuestPtr) {
+            static u32 ws_buf = 0;
+            if (!ws_buf) ws_buf = mem::data_alloc(kGuestWstringStructSize, 4);
+            for (u32 off = 0; off < kGuestWstringStructSize; off += 4) mem::w32(ws_buf + off, 0);
+            cpu::call(fn_text_mgr_get_cstr, {ws_buf, tm, alloc_guest_ascii_cstr(string_id)});
+            const bool has_text = !read_guest_wstring(ws_buf).empty();
+            if (has_text) {
+                cpu::call(fn_stretch_btn_set_text, {btn, ws_buf});
+            }
+            if (fn_wstring_dealloc) cpu::call(fn_wstring_dealloc, {ws_buf});
+            if (has_text) return;
+        }
+    }
+    cpu::call(fn_stretch_btn_set_text, {btn, guest::wstring(fallback)});
+}
+
 u32 alloc_game_mem(u32 bytes) {
     if (!fn_get_game_alloc) return 0;
     const u32 alloc = cpu::call(fn_get_game_alloc, {});
@@ -515,7 +553,6 @@ void confirm_play_mode_choice(u32 menu, PlayModeChoice choice) {
 }
 
 void on_get_layout_widget(cpu::Ctx& c) {
-    if (g_arena_count == 0) return;
     const u32 sret_out = c.reg(0);
     const u32 layout_sp = c.reg(1);
     const u32 entity_sp = c.reg(2);
@@ -536,17 +573,33 @@ void on_get_layout_widget(cpu::Ctx& c) {
     int mode_idx = -1;
     if (name == "BTN_STORY") mode_idx = static_cast<int>(PlayModeChoice::Story);
     else if (name == "BTN_CHAPTER") mode_idx = static_cast<int>(PlayModeChoice::Chapter);
-    else if (name == "BTN_ENDLESS") mode_idx = static_cast<int>(PlayModeChoice::Endless);
-    else if (name == "BTN_TIMED") mode_idx = static_cast<int>(PlayModeChoice::Timed);
+    else if (name == "BTN_ENDLESS" && g_arena_count > 0) mode_idx = static_cast<int>(PlayModeChoice::Endless);
+    else if (name == "BTN_TIMED" && g_arena_count > 0) mode_idx = static_cast<int>(PlayModeChoice::Timed);
 
-    if (mode_idx >= 0 && fn_large_btn_ctor && fn_sp_widget_from_large) {
-        const u32 obj = alloc_game_mem(kLargeButtonSize);
-        if (!obj) return;
-        cpu::call(fn_large_btn_ctor, {obj, name_ws, 0, entity_sp});
-        g_play_mode_btns[std::size_t(mode_idx)] = obj;
-        cpu::call(fn_sp_widget_from_large, {sret_out, obj});
-        cpu::skip_function(c, sret_out);
-        return;
+    if (mode_idx >= 0) {
+        if (g_arena_count > 0 && fn_large_btn_ctor && fn_sp_widget_from_large) {
+            const u32 obj = alloc_game_mem(kLargeButtonSize);
+            if (!obj) return;
+            cpu::call(fn_large_btn_ctor, {obj, name_ws, 0, entity_sp});
+            g_play_mode_btns[std::size_t(mode_idx)] = obj;
+            cpu::call(fn_sp_widget_from_large, {sret_out, obj});
+            cpu::skip_function(c, sret_out);
+            return;
+        }
+        if (g_arena_count == 0 && fn_stretch_btn_ctor && fn_sp_widget_from_stretch) {
+            const u32 obj = alloc_game_mem(kStretchButtonSize);
+            if (!obj) return;
+            cpu::call(fn_stretch_btn_ctor, {obj, name_ws, 0, entity_sp});
+            if (mode_idx == static_cast<int>(PlayModeChoice::Story)) {
+                set_stretch_button_localized_text(obj, "BTN_STORY", "Story");
+            } else if (mode_idx == static_cast<int>(PlayModeChoice::Chapter)) {
+                set_stretch_button_localized_text(obj, "CHAP_SEL", "Chapter Select");
+            }
+            g_play_mode_btns[std::size_t(mode_idx)] = obj;
+            cpu::call(fn_sp_widget_from_stretch, {sret_out, obj});
+            cpu::skip_function(c, sret_out);
+            return;
+        }
     }
     if ((name == "BTN_OK" || name == "BTN_BACK") && fn_small_btn_ctor && fn_small_btn_set_icon &&
         fn_sp_widget_from_small) {
@@ -793,7 +846,6 @@ void on_main_menu_update_layout(cpu::Ctx& c) {
 }
 
 void on_main_menu_state_transition(cpu::Ctx& c) {
-    if (g_arena_count == 0) return;
     const u32 menu = c.reg(0);
     const u32 target = c.reg(1);
     g_main_menu = menu;
@@ -819,7 +871,6 @@ void on_main_menu_state_transition(cpu::Ctx& c) {
 }
 
 void on_main_menu_string_event(cpu::Ctx& c) {
-    if (g_arena_count == 0) return;
     const u32 menu = c.reg(0);
     const u32 ev = c.reg(1);
     g_main_menu = menu;
@@ -867,8 +918,8 @@ void on_main_menu_string_event(cpu::Ctx& c) {
     int clicked = -1;
     if (id == "BTN_STORY") clicked = static_cast<int>(PlayModeChoice::Story);
     else if (id == "BTN_CHAPTER") clicked = static_cast<int>(PlayModeChoice::Chapter);
-    else if (id == "BTN_ENDLESS") clicked = static_cast<int>(PlayModeChoice::Endless);
-    else if (id == "BTN_TIMED") clicked = static_cast<int>(PlayModeChoice::Timed);
+    else if (id == "BTN_ENDLESS" && g_arena_count > 0) clicked = static_cast<int>(PlayModeChoice::Endless);
+    else if (id == "BTN_TIMED" && g_arena_count > 0) clicked = static_cast<int>(PlayModeChoice::Timed);
 
     if (clicked >= 0) {
         const auto choice = static_cast<PlayModeChoice>(clicked);
@@ -1353,13 +1404,21 @@ void install() {
     fn_entity_get_id = elf::find("_ZN2im6layout6Entity5getIdEv");
     fn_large_btn_ctor = elf::find(
         "_ZN11LargeButtonC1ERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEPNS0_6vectorINS0_10shared_ptrINS2_6layout6EntityENS0_9allocatorENS0_17smart_ptr_deleterISA_EEEESB_EERSE_");
+    fn_stretch_btn_ctor = elf::find(
+        "_ZN13StretchButtonC1ERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEPNS0_6vectorINS0_10shared_ptrINS2_6layout6EntityENS0_9allocatorENS0_17smart_ptr_deleterISA_EEEESB_EERSE_");
+    fn_stretch_btn_set_text =
+        elf::find("_ZN13StretchButton7setTextERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEE");
     fn_small_btn_ctor = elf::find(
         "_ZN11SmallButtonC1ERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEPNS0_6vectorINS0_10shared_ptrINS2_6layout6EntityENS0_9allocatorENS0_17smart_ptr_deleterISA_EEEESB_EERSE_");
     fn_small_btn_set_icon = elf::find("_ZN11SmallButton7setIconENS_8IconTypeE");
     fn_sp_widget_from_large = elf::find(
         "_ZN5eastl10shared_ptrI12LayoutWidgetNS_9allocatorENS_17smart_ptr_deleterIS1_EEEC1I11LargeButtonEEPT_");
+    fn_sp_widget_from_stretch = elf::find(
+        "_ZN5eastl10shared_ptrI12LayoutWidgetNS_9allocatorENS_17smart_ptr_deleterIS1_EEEC1I13StretchButtonEEPT_");
     fn_sp_widget_from_small = elf::find(
         "_ZN5eastl10shared_ptrI12LayoutWidgetNS_9allocatorENS_17smart_ptr_deleterIS1_EEEC1I11SmallButtonEEPT_");
+    fn_text_mgr_inst = elf::find("_ZN2im11TextManager11getInstanceEv");
+    fn_text_mgr_get_cstr = elf::find("_ZN2im11TextManager9getStringEPKc");
     fn_btn_set_selected = elf::find("_ZN12LayoutButton11setSelectedEa");
     fn_layout_set_entity_visible = elf::find("_ZN2im6layout6Layout16setEntityVisibleEPKwa");
     fn_menu_state_transition = elf::find("_ZN13LayerMainMenu15stateTransitionENS_5StateE");
@@ -1930,12 +1989,10 @@ void game_frame(u32 world, u32 player) {
 }
 
 bool event(const SDL_Event& e) {
-    if (!available()) return false;
-
     const PickerKind cur_kind = static_cast<PickerKind>(g_picker_kind.load(std::memory_order_relaxed));
 
-    // F4 toggles the Survival Arena Picker overlay from anywhere (main menu or in-game).
-    if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym == SDLK_F4) {
+    // F4 toggles the Survival Arena Picker overlay from anywhere when iPad Survival assets are staged.
+    if (available() && e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym == SDLK_F4) {
         if (cur_kind != PickerKind::None) {
             g_picker_kind.store(static_cast<int>(PickerKind::None), std::memory_order_relaxed);
         } else {
@@ -1953,7 +2010,7 @@ bool event(const SDL_Event& e) {
     }
 
     // Handle instant Retry hotkey (R) when dead or after finishing 5 Minutes to Kill.
-    if (g_active.load(std::memory_order_relaxed) && cur_kind == PickerKind::None) {
+    if (available() && g_active.load(std::memory_order_relaxed) && cur_kind == PickerKind::None) {
         bool run_over = false;
         {
             std::lock_guard lk(g_mu);
@@ -2083,10 +2140,8 @@ void draw(int screen_w, int screen_h) {
         }
     }
 
-    if (!available()) return;
-
     // 1. Active Survival HUD bar + Wave Banner + Game Over / Timed Victory Summary.
-    if (g_active.load(std::memory_order_relaxed)) {
+    if (available() && g_active.load(std::memory_order_relaxed)) {
         int arena_num = 0, kills = 0, score = 0, combo = 0, wave = 0, total_waves = 0, bonus_ms = 0;
         int credits = 0, credit_bonus = 0, banked_cr = 0, banked_total = 0;
         u64 elapsed_ms = 0, clock_ms = 0;
