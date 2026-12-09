@@ -17,6 +17,123 @@
 
 namespace survival_core {
 
+enum class Mode {
+    Endless = 0,
+    Timed = 1,  // 5 Minutes to Kill
+};
+
+// Native GameObject::Type IDs for Necromorphs (verified from GameWorld::createObject & iPad GetObjectSurvivalTimePlus).
+enum class EnemyKind : std::uint32_t {
+    Unknown = 0u,
+    Boss = 0x18u,
+    Brute = 0x19u,
+    UberBrute = 0x1au,
+    Exploder = 0x1bu,
+    UberExploder = 0x1cu,
+    Lurker = 0x1du,
+    UberLurker = 0x1eu,
+    Pregnant = 0x1fu,
+    UberPregnant = 0x20u,
+    Swarm = 0x21u,
+    Slasher = 0x22u,
+    SlasherAlt = 0x23u,
+    UberSlasher = 0x24u,
+};
+
+inline constexpr bool is_brute_enemy(EnemyKind kind) {
+    return kind == EnemyKind::Brute || kind == EnemyKind::UberBrute;
+}
+
+// Per-kill time bonus in milliseconds for 5 Minutes to Kill (EA iPad Tweaks / GameObject::GetObjectSurvivalTimePlus).
+inline constexpr int kTimedKillBonusSwarmMs = 500;
+inline constexpr int kTimedKillBonusStandardMs = 1000;
+inline constexpr int kTimedKillBonusEnhancedMs = 2000;
+inline constexpr int kTimedKillBonusUberLurkerMs = 4000;
+inline constexpr int kTimedKillBonusPregnantMs = 5000;
+inline constexpr int kTimedKillBonusUberPregnantMs = 10000;
+inline constexpr int kTimedKillBonusBruteMs = 90000;
+inline constexpr int kTimedKillBonusUberBruteMs = 120000;
+
+inline constexpr int kill_time_bonus_ms(EnemyKind kind) {
+    switch (kind) {
+    case EnemyKind::Boss:
+    case EnemyKind::Brute:
+        return kTimedKillBonusBruteMs;
+    case EnemyKind::UberBrute:
+        return kTimedKillBonusUberBruteMs;
+    case EnemyKind::Exploder:
+    case EnemyKind::Slasher:
+    case EnemyKind::SlasherAlt:
+        return kTimedKillBonusStandardMs;
+    case EnemyKind::UberExploder:
+    case EnemyKind::Lurker:
+    case EnemyKind::UberSlasher:
+        return kTimedKillBonusEnhancedMs;
+    case EnemyKind::UberLurker:
+        return kTimedKillBonusUberLurkerMs;
+    case EnemyKind::Pregnant:
+        return kTimedKillBonusPregnantMs;
+    case EnemyKind::UberPregnant:
+        return kTimedKillBonusUberPregnantMs;
+    case EnemyKind::Swarm:
+        return kTimedKillBonusSwarmMs;
+    case EnemyKind::Unknown:
+    default:
+        return kTimedKillBonusStandardMs;
+    }
+}
+
+inline std::string format_time_bonus(int bonus_ms) {
+    if (bonus_ms <= 0) return {};
+    char buf[24];
+    if (bonus_ms % 1000 == 0) {
+        std::snprintf(buf, sizeof buf, "+%ds", bonus_ms / 1000);
+    } else {
+        std::snprintf(buf, sizeof buf, "+%.1fs", double(bonus_ms) / 1000.0);
+    }
+    return buf;
+}
+
+struct ChapterInfo {
+    int number;            // 1..12
+    const char* level_id;  // "01_gov_01".."06_titan_reactor_01"
+    const char* title;     // Chapter display name
+};
+
+inline constexpr std::array<ChapterInfo, 12> kChapters = {{
+    {1, "01_gov_01", "Honorable Intentions"},
+    {2, "01_gov_02", "Exit Wounds"},
+    {3, "01_gov_03", "Willing Accomplice"},
+    {4, "02_mines_01", "Identity Crisis"},
+    {5, "02_mines_02", "Leaving Traces"},
+    {6, "03_water_01", "Lumbering Beast"},
+    {7, "03_water_02", "Bounds and Leaps"},
+    {8, "04_food_01", "Encroachment"},
+    {9, "04_food_02", "Trading Up"},
+    {10, "05_tube_01", "Reversal"},
+    {11, "06_titan_01", "Acute Psychosis"},
+    {12, "06_titan_reactor_01", "Yesterday's Problem"},
+}};
+
+// Returns how many chapters (0..12) are unlocked for a save profile.
+// Matches EA's iPad ChapterSelectPanel: an empty (inactive) save slot locks all 12 chapters;
+// a completed profile unlocks all 12; otherwise chapters up to current_level_id are unlocked.
+inline int unlocked_chapter_count(std::string_view current_level_id, bool game_completed,
+                                  bool profile_active = true) {
+    if (!profile_active) return 0;
+    if (game_completed) return int(kChapters.size());
+    for (const auto& ch : kChapters) {
+        if (current_level_id == ch.level_id) return ch.number;
+    }
+    // Map intermediate tram levels to the chapter that precedes them.
+    if (current_level_id == "01_gov_04") return 3;
+    if (current_level_id == "02_mines_03") return 5;
+    if (current_level_id == "03_water_03") return 7;
+    if (current_level_id == "04_food_03") return 9;
+    if (current_level_id == "05_tube_03") return 10;
+    return 1;
+}
+
 struct ArenaInfo {
     int number;            // 1..4
     const char* level_id;  // "survival_01".."survival_04"
@@ -274,9 +391,44 @@ public:
     static constexpr int kComboWindowMs = 6000;
     static constexpr int kMaxCombo = 5;
     static constexpr int kBannerDurationMs = 3500;
+    static constexpr int kTimeBonusFlashMs = 1800;
+    static constexpr int kCreditsFlashMs = 2400;
+    static constexpr std::uint64_t kTimedDurationMs = 5u * 60u * 1000u;
 
-    void reset(const ScenePlan& plan) {
+    // Combo-streak credit milestones matching EA's iPad Survival Tweaks credit tiers (50/100/500/1000/5000),
+    // plus a Brute takedown bonus. Each streak tier pays once per unbroken combo streak.
+    static constexpr int kCreditStreakTier1Kills = 2;
+    static constexpr int kCreditStreakTier2Kills = 4;
+    static constexpr int kCreditStreakTier3Kills = 7;
+    static constexpr int kCreditStreakTier4Kills = 10;
+    static constexpr int kCreditStreakTier5Kills = 13;
+    static constexpr int kCreditTier1Reward = 50;
+    static constexpr int kCreditTier2Reward = 100;
+    static constexpr int kCreditTier3Reward = 500;
+    static constexpr int kCreditTier4Reward = 1000;
+    static constexpr int kCreditTier5Reward = 5000;
+    static constexpr int kCreditBruteBonus = 500;
+
+    static constexpr int streak_credit_reward(int streak_kills) {
+        switch (streak_kills) {
+        case kCreditStreakTier1Kills:
+            return kCreditTier1Reward;
+        case kCreditStreakTier2Kills:
+            return kCreditTier2Reward;
+        case kCreditStreakTier3Kills:
+            return kCreditTier3Reward;
+        case kCreditStreakTier4Kills:
+            return kCreditTier4Reward;
+        case kCreditStreakTier5Kills:
+            return kCreditTier5Reward;
+        default:
+            return 0;
+        }
+    }
+
+    void reset(const ScenePlan& plan, Mode mode = Mode::Endless) {
         plan_ = plan;
+        mode_ = mode;
         wave_states_.assign(plan_.waves.size(), WaveState{});
         for (std::size_t i = 0; i < plan_.waves.size(); ++i) {
             wave_states_[i].cur_delay_ms = std::max(250, plan_.waves[i].initial_spawn_delay_ms);
@@ -286,16 +438,24 @@ public:
             wave_states_[i].next_zone_cursor = 0;
         }
         elapsed_ms_ = 0;
+        remaining_ms_ = (mode_ == Mode::Timed) ? kTimedDurationMs : 0u;
         stagger_ms_ = 0;
         kills_ = 0;
         score_ = 0;
+        streak_kills_ = 0;
         combo_ = 0;
         combo_timer_ms_ = 0;
+        credits_earned_ = 0;
+        last_credits_bonus_ = 0;
+        credits_flash_ms_ = 0;
         current_wave_ = 0;
         wave_cursor_ = 0;
         dead_ = false;
+        finished_ = false;
         banner_text_.clear();
         banner_ms_ = 0;
+        last_time_bonus_ms_ = 0;
+        time_bonus_flash_ms_ = 0;
         total_spawns_ = 0;
     }
 
@@ -303,17 +463,40 @@ public:
     void tick(int dt_ms, int alive_enemies, bool brute_alive, int max_normal, int max_with_brute,
               std::vector<std::size_t>& due_waves_out) {
         due_waves_out.clear();
-        if (dead_ || dt_ms <= 0 || plan_.waves.empty()) return;
+        if (dead_ || finished_ || dt_ms <= 0 || plan_.waves.empty()) return;
         const int dt = std::min(dt_ms, 250);
         elapsed_ms_ += std::uint64_t(dt);
+        if (mode_ == Mode::Timed) {
+            if (remaining_ms_ <= std::uint64_t(dt)) {
+                remaining_ms_ = 0u;
+                finished_ = true;
+                banner_text_.clear();
+                banner_ms_ = 0;
+                time_bonus_flash_ms_ = 0;
+                credits_flash_ms_ = 0;
+                return;
+            }
+            remaining_ms_ -= std::uint64_t(dt);
+        }
 
         if (combo_timer_ms_ > 0) {
             combo_timer_ms_ = std::max(0, combo_timer_ms_ - dt);
-            if (combo_timer_ms_ == 0) combo_ = 0;
+            if (combo_timer_ms_ == 0) {
+                combo_ = 0;
+                streak_kills_ = 0;
+            }
         }
         if (banner_ms_ > 0) {
             banner_ms_ = std::max(0, banner_ms_ - dt);
             if (banner_ms_ == 0) banner_text_.clear();
+        }
+        if (time_bonus_flash_ms_ > 0) {
+            time_bonus_flash_ms_ = std::max(0, time_bonus_flash_ms_ - dt);
+            if (time_bonus_flash_ms_ == 0) last_time_bonus_ms_ = 0;
+        }
+        if (credits_flash_ms_ > 0) {
+            credits_flash_ms_ = std::max(0, credits_flash_ms_ - dt);
+            if (credits_flash_ms_ == 0) last_credits_bonus_ = 0;
         }
         if (stagger_ms_ > 0) {
             stagger_ms_ = std::max(0, stagger_ms_ - dt);
@@ -383,30 +566,63 @@ public:
         return wave_idx < wave_states_.size() ? wave_states_[wave_idx].next_zone_cursor : 0u;
     }
 
-    // Records a Necromorph kill. Returns a small health-fraction bonus (0.0f..0.08f) for combo streaks.
-    float record_kill(bool is_brute = false) {
-        if (dead_) return 0.0f;
+    // Records a Necromorph kill. In Timed mode, kills also extend the countdown clock per EA's iPad table.
+    // Awards bonus Story-transferable Credits at combo-streak milestones and on Brute kills.
+    // Returns a small health-fraction bonus (0.0f..0.12f) for combo streaks and Brute kills.
+    float record_kill(EnemyKind kind) {
+        if (dead_ || finished_) return 0.0f;
+        const bool is_brute = is_brute_enemy(kind);
         ++kills_;
-        combo_ = std::min(kMaxCombo, combo_ + 1);
+        ++streak_kills_;
+        combo_ = std::min(kMaxCombo, streak_kills_);
         combo_timer_ms_ = kComboWindowMs;
         const int base = is_brute ? 500 : 100;
         score_ += base * combo_;
+        int credit_bonus = streak_credit_reward(streak_kills_);
+        if (is_brute) credit_bonus += kCreditBruteBonus;
+        if (credit_bonus > 0) {
+            credits_earned_ += credit_bonus;
+            last_credits_bonus_ = credit_bonus;
+            credits_flash_ms_ = kCreditsFlashMs;
+        }
+        if (mode_ == Mode::Timed) {
+            const int bonus_ms = kill_time_bonus_ms(kind);
+            if (bonus_ms > 0) {
+                remaining_ms_ += std::uint64_t(bonus_ms);
+                last_time_bonus_ms_ = bonus_ms;
+                time_bonus_flash_ms_ = kTimeBonusFlashMs;
+            }
+        }
         if (is_brute) return 0.12f;
         if (combo_ >= 4) return 0.06f;
         if (combo_ >= 2) return 0.03f;
         return 0.0f;
     }
 
+    float record_kill(bool is_brute = false) {
+        return record_kill(is_brute ? EnemyKind::Brute : EnemyKind::Slasher);
+    }
+
     void mark_dead() { dead_ = true; }
 
     const ScenePlan& plan() const { return plan_; }
+    Mode mode() const { return mode_; }
+    bool is_timed() const { return mode_ == Mode::Timed; }
     std::uint64_t elapsed_ms() const { return elapsed_ms_; }
+    std::uint64_t remaining_ms() const { return remaining_ms_; }
+    std::uint64_t display_clock_ms() const { return is_timed() ? remaining_ms_ : elapsed_ms_; }
+    int last_time_bonus_ms() const { return time_bonus_flash_ms_ > 0 ? last_time_bonus_ms_ : 0; }
     int kills() const { return kills_; }
     int score() const { return score_; }
+    int streak_kills() const { return streak_kills_; }
     int combo() const { return combo_; }
+    int credits_earned() const { return credits_earned_; }
+    int last_credits_bonus() const { return credits_flash_ms_ > 0 ? last_credits_bonus_ : 0; }
     int current_wave() const { return current_wave_; }
     int total_waves() const { return int(plan_.waves.size()); }
     bool is_dead() const { return dead_; }
+    bool is_finished() const { return finished_; }
+    bool is_run_over() const { return dead_ || finished_; }
     int total_spawns() const { return total_spawns_; }
     const std::string& banner_text() const { return banner_text_; }
 
@@ -437,19 +653,28 @@ private:
     }
 
     ScenePlan plan_{};
+    Mode mode_ = Mode::Endless;
     std::vector<WaveState> wave_states_;
     std::uint64_t elapsed_ms_ = 0;
+    std::uint64_t remaining_ms_ = 0;
     int stagger_ms_ = 0;
     int kills_ = 0;
     int score_ = 0;
+    int streak_kills_ = 0;
     int combo_ = 0;
     int combo_timer_ms_ = 0;
+    int credits_earned_ = 0;
+    int last_credits_bonus_ = 0;
+    int credits_flash_ms_ = 0;
     int current_wave_ = 0;
     std::size_t wave_cursor_ = 0;
     bool dead_ = false;
+    bool finished_ = false;
     int total_spawns_ = 0;
     std::string banner_text_;
     int banner_ms_ = 0;
+    int last_time_bonus_ms_ = 0;
+    int time_bonus_flash_ms_ = 0;
 };
 
 }  // namespace survival_core

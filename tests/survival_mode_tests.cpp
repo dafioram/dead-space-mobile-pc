@@ -380,6 +380,150 @@ void test_busy_single_zone_wave10_does_not_starve_earlier_waves() {
     require(due.size() >= 2, "waves keep spawning past Wave 10");
 }
 
+void test_timed_mode_countdown_and_completion() {
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::Swarm) == 500, "Swarm +0.5s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::Slasher) == 1000, "Slasher +1s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::UberSlasher) == 2000, "UberSlasher +2s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::Lurker) == 2000, "Lurker +2s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::UberLurker) == 4000, "UberLurker +4s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::Pregnant) == 5000, "Pregnant +5s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::UberPregnant) == 10000, "UberPregnant +10s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::Brute) == 90000, "Brute +90s");
+    require(survival_core::kill_time_bonus_ms(survival_core::EnemyKind::UberBrute) == 120000, "UberBrute +120s");
+    require(survival_core::format_time_bonus(500) == "+0.5s", "format +0.5s");
+    require(survival_core::format_time_bonus(5000) == "+5s", "format +5s");
+
+    survival_core::ScenePlan plan;
+    plan.zones.push_back({"z1", "S01", "", "slasher", 0.0f, 50.0f, 1});
+    plan.waves.push_back({"w1", "S01", "slashers", 0, 1000, 0, 1000, {0}});
+
+    survival_core::Scheduler sched;
+    sched.reset(plan, survival_core::Mode::Timed);
+    require(sched.is_timed(), "scheduler in timed mode");
+    require(!sched.is_finished() && !sched.is_run_over(), "timed run starts active");
+    require(sched.remaining_ms() == survival_core::Scheduler::kTimedDurationMs, "starts at 5:00");
+    require(sched.display_clock_ms() == 300000u, "display clock shows countdown");
+
+    std::vector<size_t> due;
+    sched.tick(250, 0, false, 6, 3, due);
+    require(!due.empty(), "spawns normally before 5:00 ends");
+    require(sched.remaining_ms() == 299750u, "countdown decreases by dt");
+
+    // Killing a Slasher buys +1s (1000ms) and flashes the bonus on the HUD.
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    require(sched.kills() == 1 && sched.score() == 100, "kills scored while timed run active");
+    require(sched.remaining_ms() == 300750u, "Slasher kill extends remaining time by +1s");
+    require(sched.last_time_bonus_ms() == 1000, "time bonus flash shows +1s");
+
+    // Killing a Pregnant buys +5s (5000ms).
+    sched.record_kill(survival_core::EnemyKind::Pregnant);
+    require(sched.remaining_ms() == 305750u, "Pregnant kill extends remaining time by +5s");
+    require(sched.last_time_bonus_ms() == 5000, "time bonus flash updates to +5s");
+
+    // After 2000ms of ticks, bonus flash expires while remaining_ms drops by 2000ms.
+    for (int i = 0; i < 8; ++i) sched.tick(250, 0, false, 6, 3, due);
+    require(sched.last_time_bonus_ms() == 0, "time bonus flash clears after duration");
+    require(sched.remaining_ms() == 303750u, "remaining time decrements cleanly after bonus");
+
+    // Advance the remaining 303.75s (1215 x 250ms ticks) -> finishes cleanly at 00:00 while elapsed_ms == 306s!
+    for (int i = 0; i < 1215; ++i) {
+        sched.tick(250, 0, false, 6, 3, due);
+    }
+    require(sched.is_finished() && sched.is_run_over() && !sched.is_dead(), "timed run completes cleanly at 00:00");
+    require(sched.remaining_ms() == 0u, "countdown clamps to 00:00");
+    require(sched.elapsed_ms() == 306000u, "total survived elapsed_ms reflects 5:00 + 6s earned");
+    require(due.empty(), "spawning stops once timer expires");
+
+    // Kills after completion do not alter score/kills/time.
+    sched.record_kill(survival_core::EnemyKind::Brute);
+    require(sched.kills() == 2 && sched.score() == 300 && sched.remaining_ms() == 0u, "post-finish kills ignored");
+}
+
+void test_chapter_catalog_and_unlocks() {
+    require(survival_core::kChapters.size() == 12, "12 story chapters");
+    require(survival_core::unlocked_chapter_count("", false, false) == 0,
+            "inactive/empty profile locks all 12 chapters");
+    require(survival_core::unlocked_chapter_count("06_titan_reactor_01", true, false) == 0,
+            "inactive profile stays locked even if stale fields passed");
+    require(survival_core::unlocked_chapter_count("", false, true) == 1, "active profile with empty level unlocks ch1");
+    require(survival_core::unlocked_chapter_count("01_gov_01", false, true) == 1, "ch1");
+    require(survival_core::unlocked_chapter_count("01_gov_04", false, true) == 3, "mines tram maps to ch3");
+    require(survival_core::unlocked_chapter_count("03_water_01", false, true) == 6, "waterworks ch6");
+    require(survival_core::unlocked_chapter_count("05_tube_03", false, true) == 10, "titan tram maps to ch10");
+    require(survival_core::unlocked_chapter_count("01_gov_01", true, true) == 12, "completed game unlocks all 12");
+}
+
+void test_survival_credits_accrual_and_reset() {
+    survival_core::ScenePlan plan;
+    plan.zones.push_back({"z1", "S01", "", "slasher", 0.0f, 50.0f, 1});
+    plan.waves.push_back({"w1", "S01", "slashers", 0, 1000, 0, 1000, {0}});
+
+    survival_core::Scheduler sched;
+    sched.reset(plan, survival_core::Mode::Endless);
+    std::vector<size_t> due;
+
+    require(sched.credits_earned() == 0 && sched.last_credits_bonus() == 0, "credits start at 0");
+
+    // 1st kill starts the streak without paying a milestone yet.
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    require(sched.streak_kills() == 1 && sched.credits_earned() == 0, "1st kill earns 0 credits");
+
+    // 2nd kill hits tier 1 (+50 CR).
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    require(sched.streak_kills() == 2 && sched.credits_earned() == 50 && sched.last_credits_bonus() == 50,
+            "2-kill streak awards tier 1 (+50 CR)");
+
+    // 3rd kill doesn't re-pay tier 1; 4th kill hits tier 2 (+100 CR -> 150 total).
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    require(sched.credits_earned() == 50, "3rd kill does not re-award tier 1");
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    require(sched.credits_earned() == 150 && sched.last_credits_bonus() == 100, "4-kill streak awards tier 2 (+100 CR)");
+
+    // Advance 2500ms -> flash clears while streak (6000ms window) stays alive.
+    for (int i = 0; i < 10; ++i) sched.tick(250, 0, false, 6, 3, due);
+    require(sched.last_credits_bonus() == 0 && sched.streak_kills() == 4, "credit flash expires before combo window");
+
+    // Kills 5, 6, 7 hit tier 3 (+500 CR -> 650 total).
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    require(sched.streak_kills() == 7 && sched.credits_earned() == 650 && sched.last_credits_bonus() == 500,
+            "7-kill streak awards tier 3 (+500 CR)");
+
+    // Kills 8, 9, 10 (with Brute on kill 10) hit tier 4 (+1000) + Brute bonus (+500) -> +1500 (2150 total).
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    sched.record_kill(survival_core::EnemyKind::Brute);
+    require(sched.streak_kills() == 10 && sched.credits_earned() == 2150 && sched.last_credits_bonus() == 1500,
+            "10-kill Brute stacks tier 4 (+1000) and Brute bonus (+500)");
+
+    // Kills 11, 12, 13 hit tier 5 (+5000 CR -> 7150 total).
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    require(sched.streak_kills() == 13 && sched.credits_earned() == 7150 && sched.last_credits_bonus() == 5000,
+            "13-kill streak awards tier 5 (+5000 CR)");
+
+    // Let combo expire (>6000ms), then start a new streak: tier 1 (+50 CR) can trigger again.
+    for (int i = 0; i < 25; ++i) sched.tick(250, 0, false, 6, 3, due);
+    require(sched.streak_kills() == 0 && sched.combo() == 0, "streak resets after combo window");
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    require(sched.credits_earned() == 7200, "fresh streak awards tier 1 again");
+
+    // Death prevents further credit accrual; reset() clears earned credits.
+    sched.mark_dead();
+    sched.record_kill(survival_core::EnemyKind::UberBrute);
+    require(sched.credits_earned() == 7200, "kills after death do not award credits");
+
+    sched.reset(plan, survival_core::Mode::Timed);
+    require(sched.credits_earned() == 0 && sched.streak_kills() == 0 && sched.last_credits_bonus() == 0,
+            "reset clears credit state");
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    require(sched.credits_earned() == 50, "Timed mode earns combo credits too");
+}
+
 }  // namespace
 
 int main() {
@@ -388,6 +532,9 @@ int main() {
     test_parse_survival_scene();
     test_scheduler_waves_caps_and_scoring();
     test_busy_single_zone_wave10_does_not_starve_earlier_waves();
+    test_timed_mode_countdown_and_completion();
+    test_chapter_catalog_and_unlocks();
+    test_survival_credits_accrual_and_reset();
     std::cout << "survival_mode_tests passed\n";
     return 0;
 }
