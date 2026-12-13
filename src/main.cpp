@@ -631,6 +631,20 @@ int main(int argc, char** argv) {
             if (menu_nav::event(e, input::controls_active())) continue;
             switch (e.type) {
             case SDL_QUIT: g_quit = true; break;
+#ifdef __APPLE__
+            case SDL_WINDOWEVENT:
+                if (e.window.event == SDL_WINDOWEVENT_SHOWN ||
+                    e.window.event == SDL_WINDOWEVENT_EXPOSED ||
+                    e.window.event == SDL_WINDOWEVENT_RESIZED ||
+                    e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+                    e.window.event == SDL_WINDOWEVENT_RESTORED) {
+                    // Re-sync macOS NSOpenGLContext with the updated Cocoa/Metal drawable.
+                    if (SDL_GL_MakeCurrent(win, gl) != 0)
+                        LOGW("SDL_GL_MakeCurrent after window event %u failed: %s",
+                             unsigned(e.window.event), SDL_GetError());
+                }
+                break;
+#endif
             case SDL_MOUSEBUTTONDOWN:
                 if (e.button.button == SDL_BUTTON_LEFT && to_game(e.button.x, e.button.y, gx, gy)) {
                     if (patches::options_click(gx, gy) || menu_nav::click(gx, gy)) break;
@@ -769,8 +783,18 @@ int main(int argc, char** argv) {
                 save_screenshot(dir + "/frame_" + std::to_string(frames) + ".bmp", g_config.screen_w, g_config.screen_h);
             }
         patches::frame();
-        hle::present_end(win_w, win_h);
-        SDL_GL_SwapWindow(win);
+#ifdef __APPLE__
+        if (frames == 1) {
+            // Ensure macOS NSOpenGLContext attaches to the backing layer after the first event pump.
+            if (SDL_GL_MakeCurrent(win, gl) != 0)
+                LOGW("initial frame SDL_GL_MakeCurrent failed: %s", SDL_GetError());
+        }
+#endif
+        SDL_GL_GetDrawableSize(win, &win_w, &win_h);
+        if (win_w > 0 && win_h > 0) {
+            hle::present_end(win_w, win_h);
+            SDL_GL_SwapWindow(win);
+        }
         if (frames % 600 == 0) LOGD("frame %llu", (unsigned long long)frames);
         if (exit_frame && frames >= exit_frame) g_quit = true;
 

@@ -581,6 +581,9 @@ void present_init(int w, int h, int samples) {
     glBindTexture(GL_TEXTURE_2D, g_present_tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    constexpr GLint k_CLAMP_TO_EDGE = 0x812F;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, k_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, k_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glBindTexture(GL_TEXTURE_2D, 0);
     // resolve target shares the single-sample color texture
@@ -721,22 +724,126 @@ void overlay_draw() {
 }
 
 void present_end(int ww, int wh) {
+    if (ww <= 0 || wh <= 0) return;
     int x, y, w, h;
     letterbox(ww, wh, x, y, w, h);
+    if (w <= 0 || h <= 0) return;
+
+#ifdef __APPLE__
+    // macOS OpenGL 2.1 over Metal can drop glBlitFramebuffer writes into the default Cocoa
+    // drawable (FBO 0) or present black if a non-zero FBO is bound during NSOpenGLContext
+    // flushBuffer. Present the resolved texture via a standard GL 2.1 quad into FBO 0 and
+    // leave FBO 0 bound across SDL_GL_SwapWindow().
+    constexpr bool kPresentViaTexturedQuad = true;
+#else
+    constexpr bool kPresentViaTexturedQuad = false;
+#endif
+    static bool logged_present = false;
+    static int logged_errors = 0;
+
     // The game keeps GL state across frames (it does not reset its viewport every frame), so
-    // everything touched here must be restored: viewport, scissor, clear colour, color mask.
-    glPushAttrib(GL_VIEWPORT_BIT | GL_SCISSOR_BIT | GL_COLOR_BUFFER_BIT | GL_ENABLE_BIT);
-    glDisable(GL_SCISSOR_TEST);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    resolve();
-    p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-    p_glBindFramebuffer(GL_READ_FRAMEBUFFER, frame_source());
-    glViewport(0, 0, ww, wh);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    p_glBlitFramebuffer(0, 0, g_rw, g_rh, x, y, x + w, y + h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    // capture and restore guest state while g_default_fbo is bound, then bind FBO 0 right
+    // before returning so SDL_GL_SwapWindow() always swaps the default window framebuffer.
     p_glBindFramebuffer(GL_FRAMEBUFFER, g_default_fbo);
-    glPopAttrib();
+    GLenum present_err = GL_NO_ERROR;
+    if constexpr (kPresentViaTexturedQuad) {
+        glPushAttrib(GL_ALL_ATTRIB_BITS);
+        glPushClientAttrib(GL_CLIENT_ALL_ATTRIB_BITS);
+        resolve();
+        p_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDrawBuffer(GL_BACK);
+        glViewport(0, 0, ww, wh);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_STENCIL_TEST);
+        glDisable(GL_ALPHA_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_LIGHTING);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_FOG);
+        glDisable(GL_COLOR_LOGIC_OP);
+        for (int i = 0; i < 6; ++i) glDisable(GL_CLIP_PLANE0 + i);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDepthMask(GL_FALSE);
+        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        if (p_glBindBuffer) {
+            p_glBindBuffer(GL_ARRAY_BUFFER, 0);
+            p_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        }
+        if (p_glActiveTexture) {
+            for (int u = 1; u < 4; ++u) {
+                p_glActiveTexture(GL_TEXTURE0 + u);
+                glDisable(GL_TEXTURE_2D);
+            }
+            p_glActiveTexture(GL_TEXTURE0);
+        }
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, g_present_tex);
+        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+        glMatrixMode(GL_TEXTURE);
+        glPushMatrix();
+        glLoadIdentity();
+        glMatrixMode(GL_PROJECTION);
+        glPushMatrix();
+        glLoadIdentity();
+        glOrtho(0, ww, 0, wh, -1, 1);
+        glMatrixMode(GL_MODELVIEW);
+        glPushMatrix();
+        glLoadIdentity();
+        glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        glBegin(GL_QUADS);
+        glTexCoord2f(0.0f, 0.0f); glVertex2i(x, y);
+        glTexCoord2f(1.0f, 0.0f); glVertex2i(x + w, y);
+        glTexCoord2f(1.0f, 1.0f); glVertex2i(x + w, y + h);
+        glTexCoord2f(0.0f, 1.0f); glVertex2i(x, y + h);
+        glEnd();
+        glMatrixMode(GL_MODELVIEW);
+        glPopMatrix();
+        glMatrixMode(GL_PROJECTION);
+        glPopMatrix();
+        glMatrixMode(GL_TEXTURE);
+        glPopMatrix();
+        if (p_glActiveTexture) p_glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, g_bound_tex[0]);
+        if (p_glActiveTexture) p_glActiveTexture(GL_TEXTURE0 + g_active_unit);
+        if (p_glBindBuffer) {
+            p_glBindBuffer(GL_ARRAY_BUFFER, g_array_buffer);
+            p_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_element_buffer);
+        }
+        if (!logged_present || logged_errors < 8) present_err = glGetError();
+        p_glBindFramebuffer(GL_FRAMEBUFFER, g_default_fbo);
+        glPopClientAttrib();
+        glPopAttrib();
+    } else {
+        glPushAttrib(GL_VIEWPORT_BIT | GL_SCISSOR_BIT | GL_COLOR_BUFFER_BIT | GL_ENABLE_BIT);
+        glDisable(GL_SCISSOR_TEST);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        resolve();
+        p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        p_glBindFramebuffer(GL_READ_FRAMEBUFFER, frame_source());
+        glViewport(0, 0, ww, wh);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        p_glBlitFramebuffer(0, 0, g_rw, g_rh, x, y, x + w, y + h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        if (!logged_present) present_err = glGetError();
+        p_glBindFramebuffer(GL_FRAMEBUFFER, g_default_fbo);
+        glPopAttrib();
+    }
+    // Leave FBO 0 bound for SDL_GL_SwapWindow(); present_begin() rebinds g_default_fbo next frame.
+    p_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    if (!logged_present) {
+        logged_present = true;
+        LOGI("present: path=%s game=%dx%d drawable=%dx%d rect=(%d,%d %dx%d) msaa=%d gl_err=0x%x",
+             kPresentViaTexturedQuad ? "quad" : "blit",
+             g_rw, g_rh, ww, wh, x, y, w, h, g_samples, unsigned(present_err));
+    } else if (kPresentViaTexturedQuad && present_err != GL_NO_ERROR && logged_errors < 8) {
+        ++logged_errors;
+        LOGW("present: GL error 0x%x (drawable=%dx%d rect=%d,%d %dx%d)",
+             unsigned(present_err), ww, wh, x, y, w, h);
+    }
 }
 
 bool present_map(int ww, int wh, float wx, float wy, float& gx, float& gy) {
