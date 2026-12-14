@@ -1,9 +1,8 @@
-# macOS Apple Silicon Playtest Guide (Experimental)
+# macOS Apple Silicon Guide
 
-> **Experimental, Legacy-only playtest build.**
-> This build is published for Apple Silicon community testing before full macOS support is finalized.
-> The maintainer does not have a Mac to test builds locally — feedback and `deadspace.log` reports are
-> very welcome.
+> **Legacy renderer only.**
+> This build runs natively on Apple Silicon Macs (play-tested start to finish in Legacy mode).
+> Feedback and `deadspace.log` reports are welcome on GitHub Issues.
 
 ## Requirements
 
@@ -14,7 +13,7 @@
 
 ## First-run setup (Gatekeeper & APK import)
 
-Because this playtest build is ad-hoc signed rather than Apple Developer notarized, macOS Gatekeeper will
+Because this build is ad-hoc signed rather than Apple Developer notarized, macOS Gatekeeper will
 block it until you clear the download quarantine attribute.
 
 1. Unzip the portable archive into a writable folder (for example `~/Games/deadspace`).
@@ -33,7 +32,7 @@ block it until you clear the download quarantine attribute.
    ```
    Optional flags: `./deadspace --windowed`, `./deadspace --width 1280 --height 720`, `./deadspace --msaa 0`, `./deadspace --no-save`. Run `./deadspace --help` for the full list.
 
-## Built-in playtest guardrails & limitations
+## Current macOS notes & limitations
 
 - **Legacy renderer only:** macOS caps OpenGL Compatibility contexts at OpenGL 2.1, so the **Native** renderer
   (bloom, ambient occlusion, dynamic lights, shadows) is intentionally locked off in this build (`F8`,
@@ -50,7 +49,7 @@ block it until you clear the download quarantine attribute.
 If you are helping playtest this build, the most valuable checks are:
 
 1. **Launch & APK import:** Does `./deadspace` start cleanly on a Mac without Homebrew? Does APK import complete without error?
-2. **Display & Retina scaling:** Does the window size, mouse click position in menus, `--fullscreen`, and `Cmd+Tab` focus switching behave properly on a Retina display?
+2. **Display & Retina scaling:** Does the window size, mouse click position in menus, `--windowed` / `F11` fullscreen toggling, and `Cmd+Tab` focus switching behave properly on a Retina display?
 3. **Mouse & keyboard:** Does mouse look capture smoothly in gameplay, release cleanly in menus / on `Esc` / while holding `Left Alt`, and match the [online player guide](https://dafioram.github.io/dead-space-mobile-pc/#controls)?
 4. **Controllers:** Do Xbox / DualSense / DualShock 4 controllers work over USB and Bluetooth (including PlayStation labels and light bar)?
 5. **Audio:** Do music, sound effects, and dialogue play cleanly without crackling or dropouts?
