@@ -150,6 +150,21 @@ void test_gloss_and_specular_lobe() {
           "kSpecScale levels are strictly increasing and bounded");
 }
 
+void test_bloom_bright_room_control() {
+    // Ordinary bright painted corridor walls (<= 0.80) extract zero bloom;
+    // emissive lamps, holograms, and weapon flashes (>= 0.95) retain strong bloom.
+    check(bloom_extract_weight(0.75f) == 0.0f, "0.75 wall extracts zero bloom");
+    check(bloom_extract_weight(0.80f) == 0.0f, "0.80 wall extracts zero bloom");
+    check(bloom_extract_weight(0.84f) < 0.15f, "0.84 wall extracts minimal bloom");
+    check(bloom_extract_weight(0.96f) > 0.85f, "emissive lamp/RIG at 0.96 retains strong bloom");
+    check(bloom_extract_weight(1.00f) == 1.0f, "peak emissive extracts full bloom");
+
+    // Dark rooms keep full bloom; bright white rooms attenuate bloom gently.
+    check(std::fabs(bloom_room_scale(0.0f) - 1.0f) < 1e-6f, "dark room keeps 100% bloom");
+    check(std::fabs(bloom_room_scale(1.0f) - kBloomBrightRoomScale) < 1e-6f, "bright room attenuates bloom");
+    check(bloom_room_scale(1.0f) < bloom_room_scale(0.0f), "bright room bloom is calmer than dark room");
+}
+
 }  // namespace
 
 int main() {
@@ -158,6 +173,7 @@ int main() {
     test_specular_compression_and_hue();
     test_smooth_headroom_and_no_washout();
     test_gloss_and_specular_lobe();
+    test_bloom_bright_room_control();
     if (g_failed) {
         std::fprintf(stderr, "native_lighting_tests: %d failure(s)\n", g_failed);
         return 1;

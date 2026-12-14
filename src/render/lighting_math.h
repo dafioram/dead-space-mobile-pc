@@ -24,6 +24,9 @@ constexpr float kHighlightCeiling = 0.92f;
 constexpr float kSpecExpMin = 42.0f;
 constexpr float kSpecExpMax = 68.0f;
 constexpr std::array<float, 4> kSpecScale = {0.0f, 0.30f, 0.60f, 0.95f};
+constexpr float kBloomThresholdLo = 0.80f;
+constexpr float kBloomThresholdHi = 1.00f;
+constexpr float kBloomBrightRoomScale = 0.65f;
 
 struct Vec3 {
     float r = 0.0f;
@@ -117,6 +120,18 @@ inline float authored_gloss(float spec_map_value) {
 // calmer response on matte surfaces.
 inline float specular_exponent(float gloss) {
     return mixf(kSpecExpMin, kSpecExpMax, clamp01(gloss));
+}
+
+// Bright-pass bloom weight matching kBrightFS: ignores ordinary light-coloured
+// painted walls while preserving full bloom on emissive fixtures, RIG bars, and flashes.
+inline float bloom_extract_weight(float max_channel) {
+    return smoothstep(kBloomThresholdLo, kBloomThresholdHi, max_channel);
+}
+
+// Room-brightness bloom attenuation matching kFinalFS: keeps dark corridors
+// atmospheric while preventing milky haze in already-bright rooms.
+inline float bloom_room_scale(float bright) {
+    return mixf(1.0f, kBloomBrightRoomScale, clamp01(bright));
 }
 
 // Full diffuse + specular composition stage matching kFinalFS.

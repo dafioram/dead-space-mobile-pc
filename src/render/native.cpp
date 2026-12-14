@@ -789,7 +789,7 @@ void main() {
     vec3 c = (texture(u_src, uv + u_px * vec2(-0.5, -0.5)).rgb + texture(u_src, uv + u_px * vec2(0.5, -0.5)).rgb +
               texture(u_src, uv + u_px * vec2(-0.5, 0.5)).rgb + texture(u_src, uv + u_px * vec2(0.5, 0.5)).rgb) * 0.25;
     float l = max(c.r, max(c.g, c.b));
-    frag = vec4(c * smoothstep(0.72, 1.0, l), 1.0);
+    frag = vec4(c * smoothstep(0.80, 1.0, l), 1.0);
 }
 )";
 const char* kDownFS = R"(#version 130
@@ -1229,8 +1229,10 @@ void main() {
     // open. (Otherwise the fog takes on the lit and shadowed shapes of whatever is behind it.)
     if (u_veilon != 0 && u_aodebug == 0) c = mix(c, c0, clamp(texture(u_veil, uv).r, 0.0, 1.0));
     if (u_bloom > 0.0 && u_aodebug == 0) {
-        // average of the three blur levels, screen-blended: areas that are already bright gain little
-        vec3 b = min((texture(u_b1, uv).rgb + texture(u_b2, uv).rgb + texture(u_b3, uv).rgb) * (u_bloom / 3.0), 1.0);
+        // average of the three blur levels, screen-blended: areas that are already bright gain little,
+        // and already-bright rooms attenuate bloom gently so white corridors do not haze over
+        float bloom_gain = u_bloom * mix(1.0, 0.65, bright);
+        vec3 b = min((texture(u_b1, uv).rgb + texture(u_b2, uv).rgb + texture(u_b3, uv).rgb) * (bloom_gain / 3.0), 1.0);
         c = c + b * (1.0 - clamp(c, 0.0, 1.0));
     }
     if (u_vignette > 0.0) {
