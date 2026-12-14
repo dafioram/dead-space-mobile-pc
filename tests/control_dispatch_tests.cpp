@@ -358,7 +358,7 @@ void test_dynamic_control_prompts() {
     require(input::format_prompt("TAP", kb_split, SwipePromptContext::struggle, out) && out == "Tap V",
             "KB tap prompt uses Melee (V)");
 
-    // Context-aware SWIPE on PlayStation controller: Stomp=R1, Slash=R2, Struggle=Cross.
+    // Context-aware SWIPE on PlayStation controller: Stomp=R1, Slash=R2, Struggle=R2.
     const std::map<std::string, std::string> ps_map = {
         {"move_forward", "Left Stick"}, {"move_back", "Left Stick"}, {"move_left", "Left Stick"},
         {"move_right", "Left Stick"}, {"run", "L3"}, {"run_toggle", "L3"}, {"aim", "L2"}, {"fire", "R2"},
@@ -372,13 +372,38 @@ void test_dynamic_control_prompts() {
             "PS stomp arrow uses R1");
     require(input::format_prompt("SWIPE", ps_split, SwipePromptContext::slash, out) && out == "Press R2",
             "PS slash arrow uses R2");
-    require(input::format_prompt("SWIPE", ps_split, SwipePromptContext::struggle, out) && out == "Press Cross",
-            "PS grapple struggle arrow uses Cross");
-    require(input::format_prompt("TAP", ps_split, SwipePromptContext::struggle, out) && out == "Tap Cross",
-            "PS tap prompt uses Cross");
+    require(input::format_prompt("SWIPE", ps_split, SwipePromptContext::struggle, out) && out == "Press R2",
+            "PS grapple struggle arrow uses R2");
+    require(input::format_prompt("TAP", ps_split, SwipePromptContext::struggle, out) && out == "Tap R2",
+            "PS tap prompt uses R2");
+    require(input::format_prompt("LOADING_TIP_06", ps_split, SwipePromptContext::struggle, out) &&
+                out.find("Tap R2 rapidly") != std::string::npos,
+            "PS swarm loading tip uses R2");
     require(input::format_prompt("TAP_TO_CONTINUE", ps_split, SwipePromptContext::struggle, out) &&
                 out == "Press Cross to continue",
             "PS continue prompt uses Cross");
+
+    // Context-aware grapple/swarm prompts on Xbox controller consistently use RT.
+    auto xbox_map = ps_map;
+    xbox_map["aim"] = "LT";
+    xbox_map["fire"] = "RT";
+    xbox_map["melee"] = "RT";
+    xbox_map["stomp"] = "RB";
+    xbox_map["alt_fire"] = "RB";
+    xbox_map["interact"] = "A";
+    xbox_map["kinesis"] = "B";
+    xbox_map["reload"] = "X";
+    xbox_map["stasis"] = "Y";
+    const auto xbox_split = make_bindings(false, true, "A", xbox_map);
+    require(input::format_prompt("SWIPE", xbox_split, SwipePromptContext::slash, out) && out == "Press RT",
+            "Xbox slash arrow uses RT");
+    require(input::format_prompt("SWIPE", xbox_split, SwipePromptContext::struggle, out) && out == "Press RT",
+            "Xbox grapple struggle arrow uses RT");
+    require(input::format_prompt("TAP", xbox_split, SwipePromptContext::struggle, out) && out == "Tap RT",
+            "Xbox swarm/lurker tap prompt uses RT");
+    require(input::format_prompt("LOADING_TIP_06", xbox_split, SwipePromptContext::struggle, out) &&
+                out.find("Tap RT rapidly") != std::string::npos,
+            "Xbox swarm loading tip uses RT");
 
     // Live custom user rebinds immediately reflect in SWIPE and tutorial prompts.
     auto kb_custom_map = kb_map;

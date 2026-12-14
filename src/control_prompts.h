@@ -113,17 +113,12 @@ inline bool format_prompt(std::string_view id, const PromptBindings& b, SwipePro
             out = "Press " + key("stomp");
             return true;
         }
-        if (swipe_ctx == SwipePromptContext::slash) {
-            out = "Press " + key("melee");
-            return true;
-        }
-        const std::string struggle = pad ? key("interact") : key("melee");
-        out = "Press " + struggle;
+        // Both slash (upward arrow) and Necromorph grapple struggle use Melee (RT/R2 on controller, V on keyboard).
+        out = "Press " + key("melee");
         return true;
     }
     if (id == "TAP") {
-        const std::string struggle = pad ? key("interact") : key("melee");
-        out = "Tap " + struggle;
+        out = "Tap " + key("melee");
         return true;
     }
     if (id == "SWIPE_HINT") {
@@ -242,7 +237,7 @@ inline bool format_prompt(std::string_view id, const PromptBindings& b, SwipePro
         return true;
     }
     if (id == "LOADING_TIP_06") {
-        out = "Tap " + key("interact") + " rapidly if a Swarm attaches to you to kill them.";
+        out = "Tap " + key("melee") + " rapidly if a Swarm attaches to you to kill them.";
         return true;
     }
     if (id == "LOADING_TIP_09") {
