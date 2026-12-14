@@ -17,6 +17,7 @@
 #include "cpu.h"
 #include "elf_loader.h"
 #include "guest_util.h"
+#include "high_fps_physics.h"
 #include "hle/gles.h"
 #include "hle/hle.h"
 #include "input.h"
@@ -1475,6 +1476,30 @@ void install() {
         cpu::hook_entry(f, "LayerLoadingWait::update", [](cpu::Ctx&) { g_loading_wait_ticks = SDL_GetTicks(); });
     if (u32 f = elf::find("_ZN20DementiaDoppleganger25onPlayerSetWorldTransformEv"))
         cpu::hook_entry(f, "DementiaDoppleganger::onPlayerSetWorldTransform", on_doppleganger_follow);
+    if (u32 f = elf::find("_ZN23btDiscreteDynamicsWorld14stepSimulationEfif")) {
+        auto on_bullet_step = [](cpu::Ctx& c) {
+            const u32 world = c.arg(0);
+            if (!world || !mem::range_mapped(world + high_fps_physics::kBulletLocalTimeOffset, 4)) return;
+            float time_step = 0.0f, fixed_time_step = 0.0f, local_time = 0.0f;
+            const u32 r1 = c.arg(1), r3 = c.arg(3);
+            const u32 lt_bits = mem::r32(world + high_fps_physics::kBulletLocalTimeOffset);
+            std::memcpy(&time_step, &r1, 4);
+            std::memcpy(&fixed_time_step, &r3, 4);
+            std::memcpy(&local_time, &lt_bits, 4);
+            const int max_sub_steps = int(s32(c.arg(2)));
+            const auto plan = high_fps_physics::plan_bullet_step(time_step, max_sub_steps, fixed_time_step, local_time);
+            if (!plan.adjusted) return;
+            if (plan.clear_local_time) mem::w32(world + high_fps_physics::kBulletLocalTimeOffset, 0u);
+            u32 ts_bits = 0, fx_bits = 0;
+            std::memcpy(&ts_bits, &plan.time_step, 4);
+            std::memcpy(&fx_bits, &plan.fixed_time_step, 4);
+            c.set_reg(1, ts_bits);
+            c.set_reg(2, u32(plan.max_sub_steps));
+            c.set_reg(3, fx_bits);
+        };
+        if (cpu::hook_entry(f, "btDiscreteDynamicsWorld::stepSimulation", on_bullet_step))
+            LOGI("physics: high-FPS Bullet lockstep active above 60 Hz");
+    }
     // PortalCulling::updateViewCulling, after its updateCurrentSector call (this exact build)
     if (elf::find("_ZN13PortalCulling17updateViewCullingERKN5eastl10shared_ptrI16CameraControllerNS0_9allocatorENS0_"
                   "17smart_ptr_deleterIS2_EEEE") == mem::ELF_BASE + 0x44f0c &&
