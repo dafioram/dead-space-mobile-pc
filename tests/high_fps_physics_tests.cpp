@@ -85,6 +85,63 @@ void test_bullet_step_transition_with_residual() {
             "small residual conserved in single substep");
 }
 
+void test_zero_g_jump_unobstructed_glides_without_early_snap() {
+    high_fps_physics::ZeroGJumpArrival tracker;
+    constexpr std::uint32_t kPlayer = 0xa5000000u;
+    constexpr std::uint32_t kTarget = kPlayer + high_fps_physics::kPlayerJumpLandTargetOffset;
+    constexpr float kSpeed = 6.0f;
+
+    // Unobstructed 72 fps approach (dt=14ms -> 0.084m/frame) must never snap early.
+    float dist = 1.50f;
+    for (int f = 0; f < 25 && dist > 0.0f; ++f) {
+        auto d = tracker.evaluate(kPlayer, 3u, kTarget, 14, kSpeed, dist);
+        require(!d.snap && d.dt_ms == 14, "unobstructed 72 fps landing glides without intervention");
+        dist -= 0.014f * kSpeed;
+    }
+}
+
+void test_zero_g_jump_stalled_hover_at_high_fps_recovers() {
+    constexpr std::uint32_t kPlayer = 0xa5000000u;
+    constexpr std::uint32_t kTarget = kPlayer + high_fps_physics::kPlayerJumpLandTargetOffset;
+    constexpr float kSpeed = 6.0f;
+
+    // Closed hatch pushes player back to ~0.18m every frame across 72/90/120/144/240 fps.
+    for (int fps : {72, 90, 120, 144, 240}) {
+        high_fps_physics::ZeroGJumpArrival tracker;
+        const int dt_ms = std::max(1, 1000 / fps);
+        bool snapped = false;
+        int elapsed_ms = 0;
+        for (int f = 0; f < 100; ++f) {
+            auto d = tracker.evaluate(kPlayer, 3u, kTarget, dt_ms, kSpeed, 0.18f);
+            elapsed_ms += dt_ms;
+            if (d.snap) {
+                snapped = true;
+                const float boosted_step = float(d.dt_ms) * 0.001f * kSpeed;
+                require(boosted_step > 0.18f, "boosted dt_ms guarantees aiMoveTowards native snap");
+                require(elapsed_ms >= high_fps_physics::kJumpStallThresholdMs,
+                        "snap waits for the stall threshold before intervening");
+                break;
+            }
+        }
+        require(snapped, "stalled zero-G landing hover must recover at high fps");
+    }
+
+    // Far from target (> kMaxJumpSnapRange) must NEVER snap across a room even if blocked.
+    high_fps_physics::ZeroGJumpArrival far_tracker;
+    for (int f = 0; f < 60; ++f) {
+        auto d = far_tracker.evaluate(kPlayer, 2u, kPlayer + high_fps_physics::kPlayerJumpFlightTargetOffset,
+                                      14, kSpeed, 2.5f);
+        require(!d.snap && d.dt_ms == 14, "mid-room distance never triggers landing snap");
+    }
+
+    // Leaving jump state or changing target resets the stall timer.
+    high_fps_physics::ZeroGJumpArrival reset_tracker;
+    for (int f = 0; f < 5; ++f) reset_tracker.evaluate(kPlayer, 3u, kTarget, 14, kSpeed, 0.18f);
+    reset_tracker.evaluate(kPlayer, 0u, kTarget, 14, kSpeed, 0.18f);
+    auto after_reset = reset_tracker.evaluate(kPlayer, 3u, kTarget, 14, kSpeed, 0.18f);
+    require(!after_reset.snap, "reset clears accumulated stall time");
+}
+
 }  // namespace
 
 int main() {
@@ -92,7 +149,9 @@ int main() {
         test_bullet_step_passthrough_at_or_below_60fps();
         test_bullet_step_lockstep_above_60fps();
         test_bullet_step_transition_with_residual();
-        std::cout << "High-FPS physics lockstep tests passed; no game executed\n";
+        test_zero_g_jump_unobstructed_glides_without_early_snap();
+        test_zero_g_jump_stalled_hover_at_high_fps_recovers();
+        std::cout << "High-FPS physics lockstep and zero-G jump arrival tests passed; no game executed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

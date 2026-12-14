@@ -59,4 +59,98 @@ inline BulletStepPlan plan_bullet_step(float time_step, int max_sub_steps, float
     return out;
 }
 
+// Guest offsets verified in libDeadSpace.so:
+//   - GameObject::m_flags: 0x48 (0x40000 = planar/ground-constrained, 0x20000 = stasis)
+//   - GameObject::m_body (btRigidBody*): 0x58, origin (btVector3): +0x34 (GameObject::getPos @ 0x82c70)
+//   - GameObjectPlayable::m_jumpState: 0x494 (2 = mid-flight -> +0x4b4, 3 = landing -> +0x504)
+inline constexpr std::uint32_t kPlayerFlagsOffset = 0x48u;
+inline constexpr std::uint32_t kPlayerBodyOffset = 0x58u;
+inline constexpr std::uint32_t kBodyOriginOffset = 0x34u;
+inline constexpr std::uint32_t kPlayerJumpStateOffset = 0x494u;
+inline constexpr std::uint32_t kPlayerJumpFlightTargetOffset = 0x4b4u;
+inline constexpr std::uint32_t kPlayerJumpLandTargetOffset = 0x504u;
+inline constexpr std::uint32_t kFlagGroundConstrained = 0x40000u;
+inline constexpr std::uint32_t kFlagStasis = 0x20000u;
+
+inline constexpr int kRefJumpDtMs = 34;               // ~30 fps reference arrival window
+inline constexpr float kMinJumpSnapRange = 0.45f;     // covers closed-hatch/lip pushback (e.g. 03_water_02)
+inline constexpr float kMaxJumpSnapRange = 0.75f;     // hard ceiling so a jump can never snap across a room
+inline constexpr int kJumpStallThresholdMs = 100;     // 100 ms of blocked hover near target
+inline constexpr float kJumpProgressEpsilon = 0.005f; // 5 mm of net progress resets stall timer
+
+struct ZeroGJumpDecision {
+    int dt_ms = 0;
+    bool snap = false;
+};
+
+// Detects when GameObjectPlayable::updateJumping (state 2 mid-flight or state 3 landing) stalls
+// hovering within close landing reach of its target because high-FPS small dt_ms shrinks
+// aiMoveTowards's per-frame snap threshold (step = dt * speed) below Bullet's collision pushback.
+// Unobstructed jumps glide smoothly at full frame rate; stalled hovers near the target receive a
+// single-call dt_ms boost so aiMoveTowards takes its own native arrival snap path.
+class ZeroGJumpArrival {
+public:
+    void reset() {
+        player_ = 0;
+        jump_state_ = 0;
+        target_addr_ = 0;
+        best_dist_ = 0.0f;
+        stalled_ms_ = 0;
+    }
+
+    ZeroGJumpDecision evaluate(std::uint32_t player, std::uint32_t jump_state, std::uint32_t target_addr,
+                               int dt_ms, float speed, float dist) {
+        if (!player || (jump_state != 2u && jump_state != 3u) || dt_ms <= 0 ||
+            !std::isfinite(speed) || speed <= 0.0f || !std::isfinite(dist) || dist < 0.0f) {
+            reset();
+            return {dt_ms, false};
+        }
+
+        const float step_now = float(dt_ms) * 0.001f * speed;
+        if (dist <= 0.001f || step_now > dist) {
+            // Native aiMoveTowards already reaches and snaps on this frame.
+            reset();
+            return {dt_ms, false};
+        }
+
+        if (player != player_ || jump_state != jump_state_ || target_addr != target_addr_) {
+            player_ = player;
+            jump_state_ = jump_state;
+            target_addr_ = target_addr;
+            best_dist_ = dist;
+            stalled_ms_ = 0;
+            return {dt_ms, false};
+        }
+
+        const float ref_step = speed * (float(kRefJumpDtMs) * 0.001f);
+        const float snap_reach = std::clamp(std::max(ref_step * 1.5f, kMinJumpSnapRange),
+                                            kMinJumpSnapRange, kMaxJumpSnapRange);
+        if (dist > snap_reach) {
+            if (dist < best_dist_) best_dist_ = dist;
+            stalled_ms_ = 0;
+            return {dt_ms, false};
+        }
+
+        if (dist + kJumpProgressEpsilon < best_dist_) {
+            best_dist_ = dist;
+            stalled_ms_ = 0;
+            return {dt_ms, false};
+        }
+
+        stalled_ms_ += dt_ms;
+        if (stalled_ms_ < kJumpStallThresholdMs) return {dt_ms, false};
+
+        const int needed_ms = std::max(dt_ms, int(std::ceil((dist / speed) * 1000.0f)) + 2);
+        reset();
+        return {needed_ms, true};
+    }
+
+private:
+    std::uint32_t player_ = 0;
+    std::uint32_t jump_state_ = 0;
+    std::uint32_t target_addr_ = 0;
+    float best_dist_ = 0.0f;
+    int stalled_ms_ = 0;
+};
+
 }  // namespace high_fps_physics

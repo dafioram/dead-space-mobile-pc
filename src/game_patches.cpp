@@ -1500,6 +1500,73 @@ void install() {
         if (cpu::hook_entry(f, "btDiscreteDynamicsWorld::stepSimulation", on_bullet_step))
             LOGI("physics: high-FPS Bullet lockstep active above 60 Hz");
     }
+    if (u32 f_jump = elf::find("_ZN18GameObjectPlayable13updateJumpingEi"),
+        f_move = elf::find("_ZN10GameObject13aiMoveTowardsEifRK9btVector3f");
+        f_jump && f_move) {
+        static u32 g_zero_g_jump_player = 0;
+        static u32 g_zero_g_jump_state = 0;
+        static high_fps_physics::ZeroGJumpArrival g_zero_g_jump_arrival;
+
+        auto on_update_jumping = [](cpu::Ctx& c) {
+            const u32 player = c.arg(0);
+            if (!player || !mem::range_mapped(player + high_fps_physics::kPlayerJumpStateOffset, 4)) {
+                g_zero_g_jump_player = 0;
+                g_zero_g_jump_state = 0;
+                g_zero_g_jump_arrival.reset();
+                return;
+            }
+            const u32 state = mem::r32(player + high_fps_physics::kPlayerJumpStateOffset);
+            g_zero_g_jump_player = player;
+            g_zero_g_jump_state = state;
+            if (state != 2u && state != 3u) g_zero_g_jump_arrival.reset();
+        };
+
+        auto on_ai_move_towards = [](cpu::Ctx& c) {
+            const u32 obj = c.arg(0);
+            if (!obj || obj != g_zero_g_jump_player) return;
+            const u32 state = g_zero_g_jump_state;
+            if (state != 2u && state != 3u) return;
+            const u32 target_ptr = c.arg(3);
+            const u32 expected_target =
+                obj + (state == 2u ? high_fps_physics::kPlayerJumpFlightTargetOffset
+                                   : high_fps_physics::kPlayerJumpLandTargetOffset);
+            if (target_ptr != expected_target) return;
+            if (!mem::range_mapped(obj + high_fps_physics::kPlayerFlagsOffset, 4) ||
+                !mem::range_mapped(obj + high_fps_physics::kPlayerBodyOffset, 4) ||
+                !mem::range_mapped(target_ptr, 12))
+                return;
+            // Only adjust direct-stepped zero-G jump calls (tolerance == 0, non-planar, non-stasis).
+            const u32 sp = c.reg(13);
+            if (!mem::range_mapped(sp, 4)) return;
+            float tol = 0.0f;
+            const u32 tol_bits = mem::r32(sp);
+            std::memcpy(&tol, &tol_bits, 4);
+            if (tol != 0.0f) return;
+            const u32 flags = mem::r32(obj + high_fps_physics::kPlayerFlagsOffset);
+            if ((flags & (high_fps_physics::kFlagGroundConstrained | high_fps_physics::kFlagStasis)) != 0) return;
+            const u32 body = mem::r32(obj + high_fps_physics::kPlayerBodyOffset);
+            if (!body || !mem::range_mapped(body + high_fps_physics::kBodyOriginOffset, 12)) return;
+
+            float pos[3]{}, tgt[3]{}, speed = 0.0f;
+            const u32 speed_bits = c.arg(2);
+            std::memcpy(&speed, &speed_bits, 4);
+            std::memcpy(pos, mem::host(body + high_fps_physics::kBodyOriginOffset), 12);
+            std::memcpy(tgt, mem::host(target_ptr), 12);
+            const float dx = tgt[0] - pos[0], dy = tgt[1] - pos[1], dz = tgt[2] - pos[2];
+            const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const int dt_ms = int(s32(c.arg(1)));
+            const auto decision = g_zero_g_jump_arrival.evaluate(obj, state, target_ptr, dt_ms, speed, dist);
+            if (!decision.snap) return;
+            c.set_reg(1, u32(decision.dt_ms));
+            LOGI("[zero-g] completed stalled jump %s arrival (dist=%.3fm, dt=%dms->%dms)",
+                 state == 2u ? "flight" : "landing", dist, dt_ms, decision.dt_ms);
+        };
+
+        if (cpu::hook_entry(f_jump, "GameObjectPlayable::updateJumping", on_update_jumping) &&
+            cpu::hook_entry(f_move, "GameObject::aiMoveTowards", on_ai_move_towards)) {
+            LOGI("zero-g: high-FPS jump landing arrival guard active");
+        }
+    }
     // PortalCulling::updateViewCulling, after its updateCurrentSector call (this exact build)
     if (elf::find("_ZN13PortalCulling17updateViewCullingERKN5eastl10shared_ptrI16CameraControllerNS0_9allocatorENS0_"
                   "17smart_ptr_deleterIS2_EEEE") == mem::ELF_BASE + 0x44f0c &&
