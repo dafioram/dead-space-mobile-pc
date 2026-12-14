@@ -70,32 +70,33 @@ void test_keyboard_dispatch() {
 }
 
 void test_controller_dispatch() {
-    // RT / R2 carries both fire (aiming) and stomp (not aiming), and throws while carrying.
-    const PadCombatFlags rt{true, true, false, false};
-    require(input::resolve_pad_combat(rt, {false, false, false}) == DispatchResult::stomp,
-            "RT with weapon lowered stomps");
+    // RT / R2 carries both fire (aiming) and melee (not aiming), and throws while carrying.
+    const PadCombatFlags rt{true, false, true, false};
+    require(input::resolve_pad_combat(rt, {false, false, false}) == DispatchResult::melee,
+            "RT with weapon lowered swings melee");
     require(input::resolve_pad_combat(rt, {false, true, false}) == DispatchResult::pending_fire,
             "RT while aim is raising queues pending fire");
     require(input::resolve_pad_combat(rt, {true, true, false}) == DispatchResult::fire,
             "RT while aiming fires");
 
-    // RB / R1 carries melee (not aiming) and alt_fire (aiming), and throws while carrying.
-    const PadCombatFlags rb{false, false, true, true};
-    require(input::resolve_pad_combat(rb, {false, false, false}) == DispatchResult::melee,
-            "RB with weapon lowered swings melee");
+    // RB / R1 carries stomp (not aiming) and alt_fire (aiming).
+    const PadCombatFlags rb{false, true, false, true};
+    require(input::resolve_pad_combat(rb, {false, false, false}) == DispatchResult::stomp,
+            "RB with weapon lowered stomps");
     require(input::resolve_pad_combat(rb, {false, true, false}) == DispatchResult::none,
-            "RB while weapon is still raising does not swing melee or switch mode prematurely");
+            "RB while weapon is still raising does not stomp or switch mode prematurely");
     require(input::resolve_pad_combat(rb, {true, true, false}) == DispatchResult::alt_fire,
             "RB while raised with aim held switches firing mode");
 
-    // Held-object priority on RT and RB across every aiming/raised combination.
+    // Held-object priority on RT across every aiming/raised combination; RB stomps when lowered and no-ops when aiming.
     for (bool raised : {false, true}) {
         for (bool aim_held : {false, true}) {
             const ActionState carrying{raised, aim_held, true};
             require(input::resolve_pad_combat(rt, carrying) == DispatchResult::throw_kinesis,
                     "RT throws while carrying regardless of aim");
-            require(input::resolve_pad_combat(rb, carrying) == DispatchResult::throw_kinesis,
-                    "RB throws while carrying regardless of aim");
+            const DispatchResult rb_expected = (raised || aim_held) ? DispatchResult::none : DispatchResult::stomp;
+            require(input::resolve_pad_combat(rb, carrying) == rb_expected,
+                    "RB while carrying does not invent a throw");
         }
     }
 
@@ -103,16 +104,21 @@ void test_controller_dispatch() {
     const PadCombatFlags stomp_only{false, true, false, false};
     require(input::resolve_pad_combat(stomp_only, {false, false, true}) == DispatchResult::stomp,
             "separate stomp button while carrying does not invent a throw");
+    const PadCombatFlags melee_only{false, false, true, false};
+    require(input::resolve_pad_combat(melee_only, {false, false, true}) == DispatchResult::throw_kinesis,
+            "separate melee button throws while carrying");
     const PadCombatFlags alt_only{false, false, false, true};
     require(input::resolve_pad_combat(alt_only, {true, true, true}) == DispatchResult::none,
             "separate mode-switch button does nothing while carrying");
 
-    // During a grab/struggle, Modern RT/R2 (fire+stomp) and RB/R1 (melee+alt) advance the struggle
-    // rather than routing to stomp (which does not break free).
+    // During a grab/struggle, Modern RT/R2 (fire+melee) and standalone melee advance the struggle;
+    // RB/R1 (stomp+alt) and standalone stomp do not masquerade as fire during a grab.
     require(input::resolve_pad_combat(rt, {false, false, false}, input::ControlPreset::modern, true) == DispatchResult::fire,
-            "Modern RT advances a grab instead of routing to stomp");
-    require(input::resolve_pad_combat(rb, {false, false, false}, input::ControlPreset::modern, true) == DispatchResult::fire,
-            "Modern RB advances a grab");
+            "Modern RT advances a grab");
+    require(input::resolve_pad_combat(melee_only, {false, false, false}, input::ControlPreset::modern, true) == DispatchResult::fire,
+            "standalone melee button advances a grab");
+    require(input::resolve_pad_combat(rb, {false, false, false}, input::ControlPreset::modern, true) == DispatchResult::stomp,
+            "Modern RB does not masquerade as fire during a grab");
     require(input::resolve_pad_combat(stomp_only, {false, false, false}, input::ControlPreset::modern, true) == DispatchResult::stomp,
             "standalone stomp-only button does not masquerade as fire during a grab");
 }
