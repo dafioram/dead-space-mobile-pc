@@ -1,0 +1,134 @@
+#include "render/lighting_math.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+
+using namespace render::lighting_math;
+
+int g_failed = 0;
+
+void check(bool cond, const char* msg) {
+    if (!cond) {
+        std::fprintf(stderr, "FAIL: %s\n", msg);
+        g_failed++;
+    }
+}
+
+void test_distance_falloff() {
+    const float r = 3.2f;
+    check(std::fabs(distance_attenuation(0.0f, r) - 1.0f) < 1e-6f, "falloff at d=0 is 1");
+    check(distance_attenuation(r * r, r) == 0.0f, "falloff at d=r is 0");
+    check(distance_attenuation((r + 1.0f) * (r + 1.0f), r) == 0.0f, "falloff beyond r is 0");
+    check(distance_attenuation(1.0f, 0.0f) == 0.0f, "falloff with zero radius is 0");
+
+    // Strictly monotonic and tighter mid-range pool than legacy (1 - u)^2.
+    float prev = 1.0f;
+    for (int i = 1; i <= 10; i++) {
+        float frac = float(i) / 10.0f;
+        float att = distance_attenuation((frac * r) * (frac * r), r);
+        check(att < prev, "falloff decreases monotonically");
+        prev = att;
+    }
+    float mid = distance_attenuation((0.5f * r) * (0.5f * r), r);
+    float legacy_mid_sq = (1.0f - 0.25f) * (1.0f - 0.25f);
+    check(mid * mid < legacy_mid_sq - 0.10f, "mid-range falloff pool is tighter than legacy (1-u)^2");
+}
+
+void test_dark_and_bright_compression() {
+    const Vec3 white{1.0f, 1.0f, 1.0f};
+    // Dark rooms now compress overlapping lamps instead of scaling linearly forever.
+    Vec3 one_dark = compress_diffuse({0.5f, 0.5f, 0.5f}, white, 0.0f);
+    Vec3 ten_dark = compress_diffuse({5.0f, 5.0f, 5.0f}, white, 0.0f);
+    check(one_dark.r > 0.35f && one_dark.r < 0.45f, "single lamp in dark room retains punch");
+    check(ten_dark.r < 2.0f, "ten overlapping lamps in dark room are bounded");
+    check(ten_dark.r > one_dark.r, "more light still reads brighter than one lamp");
+
+    // Bright rooms compress more strongly so white corridors do not double-light.
+    Vec3 ten_bright = compress_diffuse({5.0f, 5.0f, 5.0f}, white, 1.0f);
+    check(ten_bright.r < 0.72f, "bright room multi-lamp diffuse stays tightly bounded");
+    check(ten_bright.r < ten_dark.r * 0.5f, "bright room compresses more aggressively than dark room");
+}
+
+void test_specular_compression_and_hue() {
+    const Vec3 white{1.0f, 1.0f, 1.0f};
+    // Subtle glint stays visible while extreme overlap never clips flat.
+    Vec3 subtle = compress_specular({0.25f, 0.25f, 0.25f}, white, 0.4f, 0.6f, 1.0f, 0.0f);
+    Vec3 heavy = compress_specular({8.0f, 8.0f, 8.0f}, white, 0.9f, 0.95f, 1.5f, 0.0f);
+    check(subtle.r > 0.05f, "subtle specular glint remains visible");
+    check(heavy.r < 0.70f, "extreme overlapping specular is bounded below 0.70");
+
+    // Specular scales with u_lgain on Low/Medium and caps cleanly on High.
+    Vec3 sp_low = compress_specular({1.0f, 1.0f, 1.0f}, white, 0.5f, 0.6f, 0.6f, 0.0f);
+    Vec3 sp_med = compress_specular({1.0f, 1.0f, 1.0f}, white, 0.5f, 0.6f, 1.0f, 0.0f);
+    Vec3 sp_high = compress_specular({1.0f, 1.0f, 1.0f}, white, 0.5f, 0.6f, 1.5f, 0.0f);
+    Vec3 sp_cap = compress_specular({1.0f, 1.0f, 1.0f}, white, 0.5f, 0.6f, 2.5f, 0.0f);
+    check(sp_low.r < sp_med.r, "Low dynamic lights softens specular");
+    check(sp_high.r > sp_med.r, "High dynamic lights boosts specular gently");
+    check(std::fabs(sp_high.r - sp_cap.r) < 1e-6f, "specular u_lgain factor caps cleanly");
+
+    // Coloured specular (e.g. red lockdown / orange plasma) keeps exact channel ratios.
+    Vec3 orange{1.0f, 0.4f, 0.1f};
+    Vec3 sp_col = compress_specular(orange * 6.0f, white, 0.8f, 0.8f, 1.0f, 0.0f);
+    check(std::fabs(sp_col.g / sp_col.r - 0.4f) < 1e-5f, "specular compression preserves green/red hue");
+    check(std::fabs(sp_col.b / sp_col.r - 0.1f) < 1e-5f, "specular compression preserves blue/red hue");
+}
+
+void test_smooth_headroom_and_no_washout() {
+    const Vec3 white{1.0f, 1.0f, 1.0f};
+    // Bright corridor wall (01_gov_02 style): c0=0.65, barely dimmed c_base=0.64, heavy multi-lamp overlap.
+    Vec3 c0{0.65f, 0.65f, 0.65f};
+    Vec3 c_base{0.64f, 0.64f, 0.64f};
+    Vec3 out = compose_dynamic_lighting(c_base, c0, {3.0f, 3.0f, 3.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f},
+                                        white, 0.35f, 0.7f, 1.0f, 0.6f, 1.0f, 1.0f);
+    check(out.r < 0.72f, "bright white corridor wall stays near baked brightness instead of washing out");
+
+    // Already-bright lamp face (c0 >= 0.92) gains zero extra light.
+    Vec3 lamp{0.96f, 0.96f, 0.96f};
+    Vec3 lamp_out = compose_dynamic_lighting(lamp, lamp, {4.0f, 4.0f, 4.0f}, {1.0f, 1.0f, 1.0f}, {4.0f, 4.0f, 4.0f},
+                                             white, 0.9f, 0.7f, 1.0f, 0.95f, 0.0f, 1.0f);
+    check(std::fabs(lamp_out.r - lamp.r) < 1e-6f, "already-bright lamp face is untouched");
+
+    // Strictly monotonic without flat-top clipping even under extreme specular/diffuse load.
+    Vec3 mid_c0{0.45f, 0.45f, 0.45f};
+    Vec3 mid_base{0.315f, 0.315f, 0.315f};
+    Vec3 v1 = compose_dynamic_lighting(mid_base, mid_c0, {1.0f, 1.0f, 1.0f}, {}, {1.0f, 1.0f, 1.0f},
+                                       white, 0.4f, 0.7f, 1.0f, 0.6f, 0.0f, 1.0f);
+    Vec3 v2 = compose_dynamic_lighting(mid_base, mid_c0, {2.0f, 2.0f, 2.0f}, {}, {2.5f, 2.5f, 2.5f},
+                                       white, 0.4f, 0.7f, 1.0f, 0.6f, 0.0f, 1.0f);
+    Vec3 v3 = compose_dynamic_lighting(mid_base, mid_c0, {6.0f, 6.0f, 6.0f}, {}, {8.0f, 8.0f, 8.0f},
+                                       white, 0.4f, 0.7f, 1.0f, 0.6f, 0.0f, 1.0f);
+    check(v1.r < v2.r && v2.r < v3.r, "headroom rolloff stays strictly monotonic instead of flat-topping");
+    check(v3.r < kHighlightCeiling, "rolloff approaches ceiling asymptotically without clipping");
+
+    // Dark corridor weapon flash still clearly lights up a dark floor while preserving orange hue.
+    Vec3 floor_c0{0.20f, 0.20f, 0.20f};
+    Vec3 floor_base{0.14f, 0.14f, 0.14f};
+    Vec3 flash = compose_dynamic_lighting(floor_base, floor_c0, {2.5f, 1.0f, 0.25f}, {}, {1.2f, 0.48f, 0.12f},
+                                          white, 0.25f, 0.7f, 1.0f, 0.6f, 0.0f, 1.0f);
+    check(flash.r > floor_base.r + 0.10f, "weapon flash visibly illuminates dark floor");
+    check(flash.r > flash.g && flash.g > flash.b, "weapon flash preserves warm orange hue");
+
+    // Dark hallucination tint (tl = 0.25) respects tinted ceiling.
+    Vec3 dark_tint{0.25f, 0.10f, 0.10f};
+    Vec3 tinted = compose_dynamic_lighting({0.05f, 0.02f, 0.02f}, {0.08f, 0.03f, 0.03f}, {5.0f, 5.0f, 5.0f}, {},
+                                           {5.0f, 5.0f, 5.0f}, dark_tint, 0.8f, 0.7f, 1.0f, 0.95f, 0.0f, 0.25f);
+    check(tinted.r <= kHighlightCeiling * 0.25f + 1e-5f, "dark world tint respects scaled highlight ceiling");
+}
+
+}  // namespace
+
+int main() {
+    test_distance_falloff();
+    test_dark_and_bright_compression();
+    test_specular_compression_and_hue();
+    test_smooth_headroom_and_no_washout();
+    if (g_failed) {
+        std::fprintf(stderr, "native_lighting_tests: %d failure(s)\n", g_failed);
+        return 1;
+    }
+    std::printf("native_lighting_tests: all passed\n");
+    return 0;
+}

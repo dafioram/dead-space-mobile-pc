@@ -1058,7 +1058,8 @@ void main() {
                 vec3 l = u_lpos[i].xyz - p;
                 float d2 = dot(l, l), r = u_lpos[i].w;
                 if (d2 >= r * r) continue;  // out of reach (most lights, for most pixels)
-                float att = clamp(1.0 - d2 / (r * r), 0.0, 1.0);
+                float u = d2 / (r * r);
+                float att = clamp(1.0 - u, 0.0, 1.0) * inversesqrt(1.0 + 1.5 * u);
                 if (u_ldir[i].w > 0.0) {  // spotlight cone with a soft edge
                     float cd = dot(-l * inversesqrt(d2 + 1e-6), u_ldir[i].xyz);
                     att *= sqrt(smoothstep(u_ldir[i].w, mix(u_ldir[i].w, 1.0, 0.45), cd));
@@ -1185,16 +1186,29 @@ void main() {
             // of washing it out; the headroom is one number for all channels, for the same reason.
             // (spotlights keep their colour but dim with a dark tint: a blacked-out room stays black)
             // (All of this in step with how bright the room already is: a dark corridor is lit as before.)
-            // Many lamps reach the same spot (a room can have a hundred): their sum is compressed, so that
-            // a place lit by ten lamps is not ten times as bright as one lit by a single lamp. And the light
-            // works on the surface's own colour: a black surface stays black (only a trace is added to it),
-            // otherwise every dark area of a well-lit room is lifted to grey.
+            // Many lamps reach the same spot (a room can have a hundred): both diffuse and specular sums
+            // are soft-compressed in every room (not only bright ones), so overlapping fixtures and close
+            // lamps roll off smoothly instead of clipping to flat white patches. All shoulders scale RGB
+            // uniformly to preserve coloured light hues (alarms, stasis, weapon flashes).
             vec3 lit = sum * u_tint.rgb;
-            lit /= 1.0 + 0.6 * bright * max(lit.r, max(lit.g, lit.b));
-            vec3 add = (lit * (c0 * mix(1.2 + 2.2 * (1.0 - u_env), 0.4, bright) + mix(0.03, 0.004, bright)) + spot * tl * (luma * 1.6 + mix(0.07, 0.02, bright) * tl)) * u_lgain + spec * u_tint.rgb * gloss * u_spec;
-            vec3 room = vec3(clamp(1.0 - max(c0.r, max(c0.g, c0.b)) / tl, 0.0, 1.0));
-            c += min(add, vec3(0.45 * tl)) * room * room;  // (and no single pixel gains more than this)
-            c = min(c, max(c0, vec3(0.92 * tl)));  // and never past what the game itself shows as bright
+            float lit_max = max(lit.r, max(lit.g, lit.b));
+            lit /= 1.0 + mix(0.45, 1.40, bright) * lit_max;
+            vec3 diff_add = (lit * (c0 * mix(1.2 + 2.2 * (1.0 - u_env), 0.18, bright) + mix(0.03, 0.004, bright)) +
+                             spot * tl * (luma * 1.6 + mix(0.07, 0.02, bright) * tl)) * u_lgain;
+            vec3 sp = spec * u_tint.rgb * (gloss * u_spec * clamp(u_lgain, 0.0, 1.15));
+            float sp_max = max(sp.r, max(sp.g, sp.b));
+            sp /= 1.0 + mix(1.35, 2.20, bright) * sp_max;
+            vec3 add = diff_add + sp;
+            float add_cap = mix(0.50, 0.24, bright) * tl;
+            float add_max = max(add.r, max(add.g, add.b));
+            if (add_max > 1e-5) add *= add_cap / (add_cap + add_max);
+            float max_c0 = max(c0.r, max(c0.g, c0.b));
+            float room = clamp(1.0 - max_c0 / tl, 0.0, 1.0);
+            vec3 gain = add * (room * room);
+            float max_c = max(c.r, max(c.g, c.b));
+            float avail = max(max(max_c0, 0.92 * tl) - max_c, 0.0);
+            float g_max = max(gain.r, max(gain.g, gain.b));
+            if (avail > 1e-4 && g_max > 1e-4) c += gain * (avail / (avail + g_max));
         }
     }
     if (u_aos > 0.0) {
