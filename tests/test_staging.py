@@ -198,7 +198,7 @@ class StagingTests(unittest.TestCase):
         self.assertTrue((self.output / "licenses/sdl2/LICENSE.txt").is_file())
         self.assertFalse((self.output / "licenses/xbyak.txt").exists())
         info = (self.output / "BUILD_INFO.txt").read_text(encoding="utf-8")
-        self.assertIn("EXPERIMENTAL PLAYTEST", info)
+        self.assertIn("macOS Apple Silicon (arm64)", info)
         self.assertIn("Legacy renderer only", info)
 
     def test_macos_wrong_macho_rejected(self):

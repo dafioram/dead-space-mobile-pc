@@ -34,7 +34,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: release
-        name: Validate published release and main-ancestry tag
+        name: Validate published release and release-branch tag
         env:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
           GH_TOKEN: ${{ github.token }}
@@ -217,8 +217,91 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-macos:
+    name: Build portable (macos-arm64 / macOS 15)
+    needs: resolve
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+      PLATFORM: macos-arm64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve.outputs.tools_commit }}
+          path: automation
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          path: source
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - name: Private-data policy before building
+        working-directory: source
+        run: python3 ../automation/tools/check_assets.py --tracked
+      - name: Install macOS build dependencies
+        run: brew install cmake ninja sdl2 boost
+      - name: Validate Apple Silicon environment and checked-out release
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "arm64"
+          sw_vers
+          getconf PAGESIZE
+          test "$(python3 ../automation/tools/release_package.py resolve --source-root . --tag "$RELEASE_TAG")" = "$RELEASE_COMMIT"
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+      - name: macOS build, tests, dylib bundling and allowlisted staging
+        working-directory: source
+        run: |
+          set -euo pipefail
+          BREW_PREFIX="$(brew --prefix)"
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_PREFIX_PATH="$BREW_PREFIX" \
+            -DDEADSPACE_BUILD_APP=ON \
+            -DBUILD_TESTING=ON
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
+          strip -x build/deadspace
+          file build/deadspace
+          python3 ../automation/tools/bundle_macos_dylibs.py --binary build/deadspace --lib-dir build/macos-libs --license-dir build/macos-licenses
+          otool -L build/deadspace
+          python3 ../automation/tools/stage_build.py --platform "$PLATFORM" --build-dir build --macos-lib-dir build/macos-libs --macos-license-dir build/macos-licenses --output staging --source-root . --release-tag "$RELEASE_TAG"
+          ./staging/deadspace --help
+          DYLD_LOG="$(DYLD_PRINT_LIBRARIES=1 ./staging/deadspace --help 2>&1)"
+          grep -E 'libSDL|homebrew|usr/local' <<< "$DYLD_LOG" || true
+          if grep -qE '/opt/homebrew/|/usr/local/' <<< "$DYLD_LOG"; then
+            echo "ERROR: staged deadspace loaded an unbundled Homebrew/local dylib" >&2
+            exit 1
+          fi
+          if [ -f staging/lib/libSDL3.dylib ]; then
+            grep -Fq "staging/lib/libSDL3.dylib" <<< "$DYLD_LOG" || {
+              echo "ERROR: bundled libSDL3.dylib was not loaded from staging/lib" >&2
+              exit 1
+            }
+          fi
+      - name: Package portable archive and checksum
+        working-directory: source
+        run: python3 ../automation/tools/release_package.py pack --tag "$RELEASE_TAG" --commit "$RELEASE_COMMIT" --platform "$PLATFORM" --staging staging --output release-assets
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: portable-macos-arm64
+          path: source/release-assets/
+          if-no-files-found: error
+          retention-days: 14
+
   publish:
-    needs: [resolve, build-linux, build-windows]
+    needs: [resolve, build-linux, build-windows, build-macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -242,7 +325,7 @@ jobs:
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)" = "$RELEASE_COMMIT"
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .draft)" = false
-          for platform in windows-x86_64 linux-x86_64 linux-aarch64; do
+          for platform in windows-x86_64 linux-x86_64 linux-aarch64 macos-arm64; do
             archive="incoming/portable-$platform/deadspace-$RELEASE_TAG-$platform-portable.zip"
             python tools/release_package.py verify --tag "$RELEASE_TAG" --commit "$RELEASE_COMMIT" --platform "$platform" --archive "$archive"
           done
@@ -252,4 +335,6 @@ jobs:
             "incoming/portable-linux-x86_64/deadspace-$RELEASE_TAG-linux-x86_64-portable.zip" \
             "incoming/portable-linux-x86_64/deadspace-$RELEASE_TAG-linux-x86_64-portable.zip.sha256" \
             "incoming/portable-linux-aarch64/deadspace-$RELEASE_TAG-linux-aarch64-portable.zip" \
-            "incoming/portable-linux-aarch64/deadspace-$RELEASE_TAG-linux-aarch64-portable.zip.sha256"
+            "incoming/portable-linux-aarch64/deadspace-$RELEASE_TAG-linux-aarch64-portable.zip.sha256" \
+            "incoming/portable-macos-arm64/deadspace-$RELEASE_TAG-macos-arm64-portable.zip" \
+            "incoming/portable-macos-arm64/deadspace-$RELEASE_TAG-macos-arm64-portable.zip.sha256"

@@ -3,27 +3,32 @@
 ## Automatic portable assets
 
 After `.github/workflows/release.yml` is merged into `main`, publishing a release
-runs Windows and Linux (x86-64 and ARM64) builds, tests and allowlisted staging,
-then attaches:
+runs Windows, Linux (x86-64 and ARM64), and macOS (Apple Silicon `arm64`) builds,
+tests and allowlisted staging, then attaches:
 
 - `deadspace-TAG-windows-x86_64-portable.zip` and `.zip.sha256`
 - `deadspace-TAG-linux-x86_64-portable.zip` and `.zip.sha256`
 - `deadspace-TAG-linux-aarch64-portable.zip` and `.zip.sha256`
+- `deadspace-TAG-macos-arm64-portable.zip` and `.zip.sha256`
 
 All archives contain the program, documentation (including `CREDITS.md`),
 dependency notices, exact tag/commit information and per-file checksums. They
 contain no APKs, game libraries, assets, saves, recordings or private fixtures.
 Windows is a standalone executable; Linux builds run in Debian 12 containers
 (`glibc 2.36+`) and require the host SDL2/OpenGL/zlib/runtime libraries
-documented in the build instructions. The Linux ZIPs preserve the executable
-file mode and are not AppImages.
+documented in the build instructions; macOS builds run on `macos-15` (Apple
+Silicon) and bundle non-system dylibs under `lib/` (ad-hoc signed). The Linux
+and macOS ZIPs preserve the executable file mode.
 
-Create the tag from the intended merged `main` commit. Never release a playtest-only
-integration commit or move an existing release tag to pick up later fixes. The
-workflow requires main ancestry and an existing published release, pins the source
-commit, and rechecks that the tag did not move before uploading. Build jobs have
-read-only permissions; only the final verified-asset upload job can write releases.
-It never overwrites existing assets or changes release notes/prerelease status.
+Create the tag from the intended merged `main` commit or the matching
+maintenance release branch (`origin/v<major>.<minor>`, e.g. `origin/v1.3` for
+`v1.3.1`). Never release a playtest-only integration commit or move an existing
+release tag to pick up later fixes. The workflow requires `origin/main` or
+matching `origin/v<major>.<minor>` ancestry and an existing published release,
+pins the source commit, and rechecks that the tag did not move before uploading.
+Build jobs have read-only permissions; only the final verified-asset upload job
+can write releases. It never overwrites existing assets or changes release
+notes/prerelease status.
 
 For a release published before this workflow existed, run **Portable release
 assets → Run workflow** from `main`, entering its existing tag (e.g. `v1.1-rc1`).
