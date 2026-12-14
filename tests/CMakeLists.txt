@@ -214,6 +214,11 @@ target_include_directories(survival_mode_tests PRIVATE ../src)
 add_test(NAME survival_mode COMMAND survival_mode_tests)
 set_tests_properties(survival_mode PROPERTIES TIMEOUT 60)
 
+add_executable(high_fps_physics_tests high_fps_physics_tests.cpp)
+target_include_directories(high_fps_physics_tests PRIVATE ../src)
+add_test(NAME high_fps_physics COMMAND high_fps_physics_tests)
+set_tests_properties(high_fps_physics PROPERTIES TIMEOUT 60)
+
 if (DEADSPACE_BUILD_APP)
     add_executable(jit_execution_tests jit_execution_tests.cpp ../src/cpu.cpp ../src/memory.cpp ../src/log.cpp)
     target_include_directories(jit_execution_tests PRIVATE ../src)

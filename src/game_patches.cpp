@@ -17,6 +17,7 @@
 #include "cpu.h"
 #include "elf_loader.h"
 #include "guest_util.h"
+#include "high_fps_physics.h"
 #include "hle/gles.h"
 #include "hle/hle.h"
 #include "input.h"
@@ -1475,6 +1476,129 @@ void install() {
         cpu::hook_entry(f, "LayerLoadingWait::update", [](cpu::Ctx&) { g_loading_wait_ticks = SDL_GetTicks(); });
     if (u32 f = elf::find("_ZN20DementiaDoppleganger25onPlayerSetWorldTransformEv"))
         cpu::hook_entry(f, "DementiaDoppleganger::onPlayerSetWorldTransform", on_doppleganger_follow);
+    if (u32 f = elf::find("_ZN23btDiscreteDynamicsWorld14stepSimulationEfif")) {
+        auto on_bullet_step = [](cpu::Ctx& c) {
+            const u32 world = c.arg(0);
+            if (!world || !mem::range_mapped(world + high_fps_physics::kBulletLocalTimeOffset, 4)) return;
+            float time_step = 0.0f, fixed_time_step = 0.0f, local_time = 0.0f;
+            const u32 r1 = c.arg(1), r3 = c.arg(3);
+            const u32 lt_bits = mem::r32(world + high_fps_physics::kBulletLocalTimeOffset);
+            std::memcpy(&time_step, &r1, 4);
+            std::memcpy(&fixed_time_step, &r3, 4);
+            std::memcpy(&local_time, &lt_bits, 4);
+            const int max_sub_steps = int(s32(c.arg(2)));
+            const auto plan = high_fps_physics::plan_bullet_step(time_step, max_sub_steps, fixed_time_step, local_time);
+            if (!plan.adjusted) return;
+            if (plan.clear_local_time) mem::w32(world + high_fps_physics::kBulletLocalTimeOffset, 0u);
+            u32 ts_bits = 0, fx_bits = 0;
+            std::memcpy(&ts_bits, &plan.time_step, 4);
+            std::memcpy(&fx_bits, &plan.fixed_time_step, 4);
+            c.set_reg(1, ts_bits);
+            c.set_reg(2, u32(plan.max_sub_steps));
+            c.set_reg(3, fx_bits);
+        };
+        if (cpu::hook_entry(f, "btDiscreteDynamicsWorld::stepSimulation", on_bullet_step))
+            LOGI("physics: high-FPS Bullet lockstep active above 60 Hz");
+    }
+    if (u32 f_jump = elf::find("_ZN18GameObjectPlayable13updateJumpingEi"),
+        f_move = elf::find("_ZN10GameObject13aiMoveTowardsEifRK9btVector3f");
+        f_jump && f_move) {
+        static u32 g_zero_g_jump_player = 0;
+        static u32 g_zero_g_jump_state = high_fps_physics::kJumpStateIdle;
+        static high_fps_physics::ZeroGJumpArrival g_zero_g_jump_arrival;
+
+        auto on_update_jumping = [](cpu::Ctx& c) {
+            const u32 player = c.arg(0);
+            if (!player || !mem::range_mapped(player + high_fps_physics::kPlayerJumpStateOffset, 4)) {
+                g_zero_g_jump_player = 0;
+                g_zero_g_jump_state = high_fps_physics::kJumpStateIdle;
+                g_zero_g_jump_arrival.reset();
+                return;
+            }
+            const u32 state = mem::r32(player + high_fps_physics::kPlayerJumpStateOffset);
+            g_zero_g_jump_player = player;
+            g_zero_g_jump_state = state;
+            if (!high_fps_physics::is_tracked_jump_state(state)) g_zero_g_jump_arrival.reset();
+        };
+
+        auto on_ai_move_towards = [](cpu::Ctx& c) {
+            const u32 obj = c.arg(0);
+            if (!obj || obj != g_zero_g_jump_player) return;
+            const u32 state = g_zero_g_jump_state;
+            if (!high_fps_physics::is_tracked_jump_state(state)) return;
+            const u32 target_ptr = c.arg(3);
+            const u32 expected_target =
+                obj + (state == high_fps_physics::kJumpStateFlight ? high_fps_physics::kPlayerJumpFlightTargetOffset
+                                                                   : high_fps_physics::kPlayerJumpLandTargetOffset);
+            if (target_ptr != expected_target) return;
+            if (!mem::range_mapped(obj + high_fps_physics::kPlayerFlagsOffset, 4) ||
+                !mem::range_mapped(obj + high_fps_physics::kPlayerBodyOffset, 4) ||
+                !mem::range_mapped(target_ptr, 12))
+                return;
+            // Only adjust direct-stepped zero-G jump calls (tolerance == 0, non-planar, non-stasis).
+            const u32 sp = c.reg(13);
+            if (!mem::range_mapped(sp, 4)) return;
+            float tol = 0.0f;
+            const u32 tol_bits = mem::r32(sp);
+            std::memcpy(&tol, &tol_bits, 4);
+            if (tol != 0.0f) return;
+            const u32 flags = mem::r32(obj + high_fps_physics::kPlayerFlagsOffset);
+            if ((flags & (high_fps_physics::kFlagGroundConstrained | high_fps_physics::kFlagStasis)) != 0) return;
+            const u32 body = mem::r32(obj + high_fps_physics::kPlayerBodyOffset);
+            if (!body || !mem::range_mapped(body + high_fps_physics::kBodyOriginOffset, 12)) return;
+
+            float pos[3]{}, tgt[3]{}, speed = 0.0f;
+            const u32 speed_bits = c.arg(2);
+            std::memcpy(&speed, &speed_bits, 4);
+            std::memcpy(pos, mem::host(body + high_fps_physics::kBodyOriginOffset), 12);
+            std::memcpy(tgt, mem::host(target_ptr), 12);
+            const float dx = tgt[0] - pos[0], dy = tgt[1] - pos[1], dz = tgt[2] - pos[2];
+            const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const int dt_ms = int(s32(c.arg(1)));
+            bool ready_to_complete = true;
+            if (state == high_fps_physics::kJumpStateLanding) {
+                bool anim_done = true;
+                if (mem::range_mapped(obj + high_fps_physics::kPlayerVisualOffset, 4)) {
+                    const u32 visual = mem::r32(obj + high_fps_physics::kPlayerVisualOffset);
+                    if (visual && mem::range_mapped(visual + high_fps_physics::kVisualAnimPlayerOffset, 4)) {
+                        const u32 anim = mem::r32(visual + high_fps_physics::kVisualAnimPlayerOffset);
+                        if (anim && mem::range_mapped(anim + high_fps_physics::kAnimPlayerFlagsOffset, 4))
+                            anim_done = (mem::r32(anim + high_fps_physics::kAnimPlayerFlagsOffset) &
+                                         high_fps_physics::kAnimFlagPlaying) == 0u;
+                    }
+                }
+                bool oriented = true;
+                if (mem::range_mapped(body + high_fps_physics::kBodyUpXOffset, 4) &&
+                    mem::range_mapped(body + high_fps_physics::kBodyUpYOffset, 4) &&
+                    mem::range_mapped(body + high_fps_physics::kBodyUpZOffset, 4) &&
+                    mem::range_mapped(obj + high_fps_physics::kPlayerJumpNormalOffset, 12)) {
+                    float up[3]{}, nrm[3]{};
+                    std::memcpy(&up[0], mem::host(body + high_fps_physics::kBodyUpXOffset), 4);
+                    std::memcpy(&up[1], mem::host(body + high_fps_physics::kBodyUpYOffset), 4);
+                    std::memcpy(&up[2], mem::host(body + high_fps_physics::kBodyUpZOffset), 4);
+                    std::memcpy(nrm, mem::host(obj + high_fps_physics::kPlayerJumpNormalOffset), 12);
+                    const float up_len = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+                    const float n_len = std::sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
+                    if (up_len > high_fps_physics::kMinUnitVectorLen && n_len > high_fps_physics::kMinUnitVectorLen) {
+                        const float dot = (up[0] * nrm[0] + up[1] * nrm[1] + up[2] * nrm[2]) / (up_len * n_len);
+                        oriented = dot >= high_fps_physics::kJumpOrientReadyDot;
+                    }
+                }
+                ready_to_complete = anim_done && oriented;
+            }
+            const auto decision =
+                g_zero_g_jump_arrival.evaluate(obj, state, target_ptr, dt_ms, speed, dist, ready_to_complete);
+            if (!decision.snap) return;
+            c.set_reg(1, u32(decision.dt_ms));
+            LOGI("[zero-g] completed stalled jump %s arrival (dist=%.3fm, dt=%dms->%dms)",
+                 state == high_fps_physics::kJumpStateFlight ? "flight" : "landing", dist, dt_ms, decision.dt_ms);
+        };
+
+        if (cpu::hook_entry(f_jump, "GameObjectPlayable::updateJumping", on_update_jumping) &&
+            cpu::hook_entry(f_move, "GameObject::aiMoveTowards", on_ai_move_towards)) {
+            LOGI("zero-g: high-FPS jump landing arrival guard active");
+        }
+    }
     // PortalCulling::updateViewCulling, after its updateCurrentSector call (this exact build)
     if (elf::find("_ZN13PortalCulling17updateViewCullingERKN5eastl10shared_ptrI16CameraControllerNS0_9allocatorENS0_"
                   "17smart_ptr_deleterIS2_EEEE") == mem::ELF_BASE + 0x44f0c &&
