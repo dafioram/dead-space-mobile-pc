@@ -331,6 +331,14 @@ void test_run_toggle_policy() {
     require(!input::resolve_run_requested(false, false, true, false), "neither hold nor toggle walks");
 }
 
+void test_invert_y_policy() {
+    require(input::apply_invert_y(12.5f, false) == 12.5f && input::apply_invert_y(-7.0f, false) == -7.0f,
+            "disabled Invert Y leaves vertical look unchanged");
+    require(input::apply_invert_y(12.5f, true) == -12.5f && input::apply_invert_y(-7.0f, true) == 7.0f,
+            "enabled Invert Y negates vertical look");
+    require(input::apply_invert_y(0.0f, true) == 0.0f, "zero vertical delta stays zero");
+}
+
 }  // namespace
 
 int main() {
@@ -342,6 +350,7 @@ int main() {
         test_presets_and_classic_compatibility();
         test_playstation_support_and_capabilities();
         test_run_toggle_policy();
+        test_invert_y_policy();
         std::cout << "Control dispatch, preset, PlayStation, run toggle and weapon cycling tests passed; no game executed\n";
         return 0;
     } catch (const std::exception& error) {
