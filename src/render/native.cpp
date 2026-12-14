@@ -1,6 +1,7 @@
 #include "render/native.h"
 #include "host_file.h"
 #include "render/gl_caps.h"
+#include "render/lighting_math.h"
 #include "render/vertex_prep.h"
 
 #include <SDL.h>
@@ -1053,6 +1054,20 @@ void main() {
             vec3 fandbg = vec3(0.0, 0.0, 1.0);  // how deep in a fan blade's shadow this pixel is (things above the floor)
             float p2 = dot(p, p);
             vec3 v = p2 > 1e-12 ? (-p * inversesqrt(p2)) : vec3(0.0, 0.0, 1.0);
+            // Fallback when no authored specular map is bound: light neutral surfaces (metal,
+            // armour plates) keep a restrained sheen while painted walls, cloth, and flesh stay matte.
+            float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+            float sat = (mx - mn) / max(mx, 0.05);
+            float gloss = (0.06 + 0.42 * smoothstep(0.08, 0.85, mx)) * (1.0 - 0.65 * sat);
+            if (u_specmap_on != 0) {
+                vec4 sv = texture(u_veil, uv);
+                if (sv.b > 0.05) {
+                    // Authored iPad 2 specular map (g / b recovers pre-fog intensity):
+                    float sm = clamp(sv.g / sv.b, 0.0, 1.0);
+                    gloss = sm * (0.25 + 0.75 * sm) * 0.92;
+                }
+            }
+            float spec_exp = mix(42.0, 68.0, clamp(gloss, 0.0, 1.0));
             int nl = clamp(u_nl, 0, 128);
             for (int i = 0; i < nl; i++) {
                 vec3 l = u_lpos[i].xyz - p;
@@ -1134,23 +1149,14 @@ void main() {
                 }
                 if (u_ldir[i].w > 0.0) spot += u_lcol[i].rgb * (att * att * ndl);
                 else sum += u_lcol[i].rgb * (att * att * ndl);
-                if (u_spec > 0.0) {  // Blinn-Phong
+                if (u_spec > 0.0 && gloss > 0.005) {  // Blinn-Phong
                     vec3 ld = l * inversesqrt(d2 + 1e-6);
-                    vec3 hv = ld + v;
-                    float hv2 = dot(hv, hv);
-                    float nh = hv2 > 1e-12 ? max(dot(n, hv * inversesqrt(hv2)), 0.0) : 0.0;
-                    spec += u_lcol[i].rgb * (att * att * pow(nh, 40.0) * step(0.0, dot(n, ld)));
-                }
-            }
-            // Fallback when no authored specular map is bound: brighter, less saturated surfaces
-            // (metal, armour plates) shine more than dark or strongly coloured ones (cloth, flesh).
-            float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
-            float gloss = (0.12 + mx) * (1.0 - 0.7 * (mx - mn) / max(mx, 0.05));
-            if (u_specmap_on != 0) {
-                vec4 sv = texture(u_veil, uv);
-                if (sv.b > 0.05) {
-                    // Authored iPad 2 specular map (g / b recovers pre-fog intensity):
-                    gloss = clamp(sv.g / sv.b, 0.0, 1.0) * 1.15;
+                    if (dot(n, ld) > 0.0) {
+                        vec3 hv = ld + v;
+                        float hv2 = dot(hv, hv);
+                        float nh = hv2 > 1e-12 ? max(dot(n, hv * inversesqrt(hv2)), 0.0) : 0.0;
+                        if (nh > 0.0) spec += u_lcol[i].rgb * (att * att * pow(nh, spec_exp));
+                    }
                 }
             }
             // Spotlights (alarm beacons) keep their own colour: the scene under an alarm is tinted red, and a
@@ -1689,8 +1695,7 @@ void run_post() {
                 p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_lgain"), kLightGain[g_lights]);
                 p_glUniformMatrix4fv(p_glGetUniformLocation(g_p_final, "u_proj"), 1, GL_FALSE, g_world_proj.m);
                 p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_lsh"), g_light_shadows ? 1 : 0);
-                static const float kSpec[4] = {0.0f, 0.35f, 0.7f, 1.2f};
-                p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_spec"), kSpec[g_specular]);
+                p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_spec"), lighting_math::kSpecScale[size_t(g_specular)]);
             }
         }
         p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_vignette"), g_vignette ? 0.55f : 0.0f);

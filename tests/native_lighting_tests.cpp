@@ -118,6 +118,38 @@ void test_smooth_headroom_and_no_washout() {
     check(tinted.r <= kHighlightCeiling * 0.25f + 1e-5f, "dark world tint respects scaled highlight ceiling");
 }
 
+void test_gloss_and_specular_lobe() {
+    // Fallback gloss stays well below mirror even on white painted walls, and keeps cloth/skin matte.
+    float dark_cloth = fallback_gloss({0.12f, 0.10f, 0.09f});
+    float red_blood = fallback_gloss({0.50f, 0.05f, 0.05f});
+    float grey_wall = fallback_gloss({0.45f, 0.48f, 0.45f});
+    float armor = fallback_gloss({0.65f, 0.60f, 0.55f});
+    float white_wall = fallback_gloss({0.90f, 0.90f, 0.90f});
+    check(dark_cloth < 0.10f, "dark cloth fallback gloss stays low");
+    check(red_blood < grey_wall, "saturated surfaces have less fallback gloss than neutral metal");
+    check(grey_wall > 0.18f && grey_wall < 0.32f, "mid-grey industrial wall has restrained sheen");
+    check(armor > grey_wall && armor < 0.42f, "neutral armor plates stay brushed rather than chrome");
+    check(white_wall <= 0.50f, "white painted wall fallback gloss never approaches mirror");
+
+    // Authored iPad specular map preserves strong matte-vs-metallic contrast without overshooting 1.0.
+    float ip_zero = authored_gloss(0.0f);
+    float ip_matte = authored_gloss(0.15f);
+    float ip_metal = authored_gloss(0.80f);
+    float ip_peak = authored_gloss(1.0f);
+    check(ip_zero == 0.0f, "authored spec map 0 is strictly matte");
+    check(ip_matte < 0.06f, "authored low spec map suppresses noise on matte cloth/rust");
+    check(ip_metal > white_wall, "authored high spec map shines clearly above fallback ceiling");
+    check(ip_peak <= 0.95f, "authored peak spec map stays below 1.0");
+    check(ip_metal / std::max(ip_matte, 1e-4f) > 10.0f, "authored spec map preserves strong material separation");
+
+    // Gloss-responsive Blinn-Phong exponent tightens specular peaks on shiny surfaces.
+    check(specular_exponent(0.0f) == kSpecExpMin, "matte exponent starts at kSpecExpMin");
+    check(specular_exponent(1.0f) == kSpecExpMax, "glossy exponent reaches kSpecExpMax");
+    check(specular_exponent(ip_metal) > specular_exponent(grey_wall), "metallic surfaces get tighter specular lobe");
+    check(kSpecScale[0] == 0.0f && kSpecScale[1] < kSpecScale[2] && kSpecScale[2] < kSpecScale[3] && kSpecScale[3] <= 1.0f,
+          "kSpecScale levels are strictly increasing and bounded");
+}
+
 }  // namespace
 
 int main() {
@@ -125,6 +157,7 @@ int main() {
     test_dark_and_bright_compression();
     test_specular_compression_and_hue();
     test_smooth_headroom_and_no_washout();
+    test_gloss_and_specular_lobe();
     if (g_failed) {
         std::fprintf(stderr, "native_lighting_tests: %d failure(s)\n", g_failed);
         return 1;

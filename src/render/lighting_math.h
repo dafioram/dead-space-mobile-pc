@@ -21,6 +21,9 @@ constexpr float kSpecLightGainMax = 1.15f;
 constexpr float kAddShoulderDark = 0.50f;
 constexpr float kAddShoulderBright = 0.24f;
 constexpr float kHighlightCeiling = 0.92f;
+constexpr float kSpecExpMin = 42.0f;
+constexpr float kSpecExpMax = 68.0f;
+constexpr std::array<float, 4> kSpecScale = {0.0f, 0.30f, 0.60f, 0.95f};
 
 struct Vec3 {
     float r = 0.0f;
@@ -30,6 +33,10 @@ struct Vec3 {
 
 inline float clamp01(float v) { return std::clamp(v, 0.0f, 1.0f); }
 inline float mixf(float a, float b, float t) { return a + (b - a) * t; }
+inline float smoothstep(float edge0, float edge1, float x) {
+    float t = clamp01((x - edge0) / (edge1 - edge0));
+    return t * t * (3.0f - 2.0f * t);
+}
 inline float max3(Vec3 c) { return std::max(c.r, std::max(c.g, c.b)); }
 inline float min3(Vec3 c) { return std::min(c.r, std::min(c.g, c.b)); }
 
@@ -86,6 +93,30 @@ inline Vec3 apply_lit_headroom(Vec3 c_base, Vec3 c0, Vec3 add_soft, float tl) {
     if (avail <= 1e-4f || g_max <= 1e-4f) return c_base;
     float scale = avail / (avail + g_max);
     return c_base + gain * scale;
+}
+
+// Restrained fallback gloss when no authored iPad specular map is bound:
+// painted walls and mid-grey metal stay well below chrome, while dark or
+// strongly coloured surfaces (cloth, flesh) remain mostly matte.
+inline float fallback_gloss(Vec3 c) {
+    float mx = max3(c);
+    float mn = min3(c);
+    float sat = (mx - mn) / std::max(mx, 0.05f);
+    return (0.06f + 0.42f * smoothstep(0.08f, 0.85f, mx)) * (1.0f - 0.65f * sat);
+}
+
+// Authored iPad 2 specular map shaping: preserves strong separation between
+// matte surfaces (low mask values) and polished armour/visor highlights without
+// overdriving specular or invoking pow(0, y).
+inline float authored_gloss(float spec_map_value) {
+    float sm = clamp01(spec_map_value);
+    return sm * (0.25f + 0.75f * sm) * 0.92f;
+}
+
+// Gloss-responsive Blinn-Phong exponent: tighter specular peaks on shiny metal,
+// calmer response on matte surfaces.
+inline float specular_exponent(float gloss) {
+    return mixf(kSpecExpMin, kSpecExpMax, clamp01(gloss));
 }
 
 // Full diffuse + specular composition stage matching kFinalFS.
