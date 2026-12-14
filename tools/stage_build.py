@@ -86,7 +86,7 @@ def main():
     parser.add_argument("--macos-lib-dir", type=Path, help="macOS directory containing bundled arm64 .dylib files")
     parser.add_argument("--macos-license-dir", type=Path, help="macOS directory containing bundled dylib license notices")
     parser.add_argument("--source-root", type=Path, help="source checkout supplying docs, notices and provenance")
-    parser.add_argument("--release-tag", help="require HEAD to match this main-ancestry tag")
+    parser.add_argument("--release-tag", help="require HEAD to match this release-branch tag")
     args = parser.parse_args()
     root = args.source_root.resolve() if args.source_root else ROOT
     revision = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
@@ -169,7 +169,7 @@ def main():
     build_kind = (f"Tag: {args.release_tag}\nRelease build" if args.release_tag else "Development build")
     if args.platform == "macos-arm64":
         runtime_note = (
-            "macOS Apple Silicon (arm64) EXPERIMENTAL PLAYTEST build: Legacy renderer only (Native renderer disabled), "
+            "macOS Apple Silicon (arm64) build: Legacy renderer only (Native renderer disabled), "
             "supports 16384-byte host pages, bundles non-system dylibs in lib/ "
             "(ad-hoc signed; clear Gatekeeper quarantine with: xattr -dr com.apple.quarantine .). See docs/MACOS_PLAYTEST.md.\n"
         )

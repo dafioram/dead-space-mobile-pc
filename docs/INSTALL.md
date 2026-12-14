@@ -78,6 +78,33 @@ see [Building from source](DEVELOPMENT.md#building-from-source) to build against
 Controls and game-data/profile options are the same as on Windows. By default, `gamedata/`,
 `userdata/` and mods live beside the extracted executable.
 
+## Installing (macOS — Apple Silicon)
+
+Native **Apple Silicon (`arm64`)** portable builds are available on the [Releases](../../../releases) page
+for **macOS 15 (Sequoia) or newer**. Intel Macs and Rosetta 2 are not supported. Homebrew is not required:
+SDL2 is bundled inside `lib/` next to `deadspace`.
+
+1. Download `deadspace-TAG-macos-arm64-portable.zip` and extract it into a writable folder (for example
+   `~/Games/deadspace`).
+2. Open **Terminal** in that folder, clear the Gatekeeper quarantine attribute (the binary is ad-hoc signed,
+   not Apple Developer notarized), and ensure `deadspace` is executable:
+
+   ```sh
+   xattr -dr com.apple.quarantine .
+   chmod +x deadspace
+   ```
+
+3. Import your own APK on first run (or place the `.apk` beside `deadspace`):
+
+   ```sh
+   ./deadspace --apk "$HOME/Games/game.apk"  # first run: imports into gamedata/
+   ./deadspace                               # subsequent runs
+   ```
+
+macOS builds currently use the **Legacy renderer only** (macOS caps OpenGL Compatibility contexts at 2.1;
+full resolution, MSAA, HD texture packs, controls, and audio work normally). See
+[MACOS_PLAYTEST.md](MACOS_PLAYTEST.md) for macOS-specific details and troubleshooting.
+
 ## Saves and backups
 
 By default, saves and port settings live in `userdata/` beside the executable. `--data DIR` selects

@@ -2,6 +2,7 @@
 #include "jni/array_bounds.h"
 
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <new>
 #include <stdexcept>
@@ -22,6 +23,7 @@ using s8 = std::int8_t;
 
 // ---------------------------------------------------------------- references
 namespace {
+std::atomic<bool> g_trace{false};
 std::recursive_mutex g_lock;
 std::vector<ObjPtr> g_refs;    // index = (handle >> 2) - 1
 std::vector<u8> g_ref_kind;    // 1 local, 2 global
@@ -327,10 +329,10 @@ JValue call_native(const std::string& cls, const std::string& name, const std::s
 // ---------------------------------------------------------------- method dispatch
 namespace {
 JValue invoke(const MethodInfo& m, const ObjPtr& thiz, const std::vector<JValue>& args) {
-    if (logging::g_verbose && m.name != "write") {
+    if (g_trace.load(std::memory_order_relaxed) && m.name != "write") {
         std::string a;
         for (auto& v : args) a += " " + std::to_string(v.i());
-        LOGD("[t%u] JNI call %s.%s%s%s this=%p", cpu::thread().tid, m.cls.c_str(), m.name.c_str(), m.sig.c_str(),
+        LOGI("[t%u] JNI call %s.%s%s%s this=%p", cpu::thread().tid, m.cls.c_str(), m.name.c_str(), m.sig.c_str(),
              a.c_str(), static_cast<void*>(thiz.get()));
     }
     // host implementation: method's class chain, then the object's runtime class chain
@@ -576,12 +578,15 @@ void unimpl_jni(Ctx& c) {
 }  // namespace
 
 // ---------------------------------------------------------------- tables
+void set_trace(bool on) { g_trace.store(on, std::memory_order_relaxed); }
+bool tracing() { return g_trace.load(std::memory_order_relaxed); }
+
 void init() {
     std::vector<cpu::HleFn> t(233, &unimpl_jni);
     t[4] = [](Ctx& c) { c.ret(0x00010006); };
     t[6] = [](Ctx& c) {  // FindClass
         std::string name = c.argstr(1);
-        LOGD("JNI FindClass %s", name.c_str());
+        if (tracing()) LOGI("JNI FindClass %s", name.c_str());
         c.ret(new_local(class_object(name)));
     };
     t[10] = [](Ctx& c) {  // GetSuperclass
@@ -656,7 +661,7 @@ void init() {
     t[33] = [](Ctx& c) {  // GetMethodID
         ObjPtr cls = get(c.arg(1));
         std::string cn = cls ? cls->str : "?";
-        LOGD("JNI GetMethodID %s.%s%s", cn.c_str(), c.argstr(2), c.argstr(3));
+        if (tracing()) LOGI("JNI GetMethodID %s.%s%s", cn.c_str(), c.argstr(2), c.argstr(3));
         c.ret(method_id(cn, c.argstr(2), c.argstr(3), false));
     };
     reg_calls<VIRTUAL>(t, 34, std::make_integer_sequence<int, 30>{});
@@ -669,7 +674,7 @@ void init() {
     t[113] = [](Ctx& c) {  // GetStaticMethodID
         ObjPtr cls = get(c.arg(1));
         std::string cn = cls ? cls->str : "?";
-        LOGD("JNI GetStaticMethodID %s.%s%s", cn.c_str(), c.argstr(2), c.argstr(3));
+        if (tracing()) LOGI("JNI GetStaticMethodID %s.%s%s", cn.c_str(), c.argstr(2), c.argstr(3));
         c.ret(method_id(cn, c.argstr(2), c.argstr(3), true));
     };
     reg_calls<STATIC>(t, 114, std::make_integer_sequence<int, 30>{});
@@ -734,8 +739,9 @@ void init() {
             std::string sig = mem::str(mem::r32(m + 12 * i + 4));
             u32 fn = mem::r32(m + 12 * i + 8);
             g_registered[(cls ? cls->str : "?") + "." + name] = fn;
-            LOGD("JNI RegisterNatives %s.%s%s -> %s", cls ? cls->str.c_str() : "?", name.c_str(), sig.c_str(),
-                 cpu::symbolize(fn).c_str());
+            if (tracing())
+                LOGI("JNI RegisterNatives %s.%s%s -> %s", cls ? cls->str.c_str() : "?", name.c_str(), sig.c_str(),
+                     cpu::symbolize(fn).c_str());
         }
         c.ret(0);
     };

@@ -76,9 +76,19 @@ def release_commit(root, tag):
     commit = git("rev-list", "--max-count=1", f"refs/tags/{tag}", "--")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("invalid release commit")
-    # Never turn a playtest-only integration commit into a production release.
-    subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", commit, "origin/main"], check=True)
-    return commit
+    # Never turn a playtest-only or feature-branch commit into a production release.
+    # Allow commits reachable from origin/main or the matching maintenance branch
+    # (refs/remotes/origin/v<major>.<minor>, e.g. origin/v1.3 for v1.3.1).
+    try:
+        subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", commit, "origin/main"], check=True)
+        return commit
+    except subprocess.CalledProcessError:
+        branch_match = re.match(r"^(v[0-9]+\.[0-9]+)", tag)
+        if branch_match:
+            maint_ref = f"refs/remotes/origin/{branch_match.group(1)}"
+            if subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", commit, maint_ref]).returncode == 0:
+                return commit
+        raise
 
 
 def verify_stage(stage, platform, commit, tag):

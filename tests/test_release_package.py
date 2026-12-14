@@ -240,6 +240,28 @@ class ReleaseGitTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             release.release_commit(self.root, "v1.1-rc4")
 
+    def test_matching_maintenance_branch_accepted_and_mismatch_rejected(self):
+        self.git("checkout", "-qb", "v1.3")
+        (self.root / "synthetic.txt").write_text("synthetic maintenance patch\n", encoding="utf-8")
+        self.git("commit", "-qam", "synthetic v1.3.1 patch")
+        maint_commit = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/v1.3", maint_commit)
+        self.git("tag", "v1.3.1")
+        self.git("tag", "v1.3.1-rc1")
+        self.git("tag", "v1.4.0")
+        self.assertEqual(release.release_commit(self.root, "v1.3.1"), maint_commit)
+        self.assertEqual(release.release_commit(self.root, "v1.3.1-rc1"), maint_commit)
+        # Mismatched release branch tag on origin/v1.3 must be rejected.
+        with self.assertRaises(subprocess.CalledProcessError):
+            release.release_commit(self.root, "v1.4.0")
+        # Unrelated branch commit with a v1.3.x tag must still be rejected.
+        self.git("checkout", "-qb", "playtest-v13")
+        (self.root / "synthetic.txt").write_text("synthetic unmerged playtest\n", encoding="utf-8")
+        self.git("commit", "-qam", "synthetic playtest")
+        self.git("tag", "v1.3.2")
+        with self.assertRaises(subprocess.CalledProcessError):
+            release.release_commit(self.root, "v1.3.2")
+
     def test_non_commit_tag_rejected(self):
         blob = self.git("rev-parse", "HEAD:synthetic.txt")
         self.git("tag", "v1.1-blob", blob)

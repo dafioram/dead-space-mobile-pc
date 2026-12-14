@@ -874,13 +874,19 @@ void on_player_update(cpu::Ctx& c) {
             float px = yaw_rate > 0 ? kLookRadPerCount / yaw_rate : 1.0f;
             e.x *= px;
             e.y *= px;
+            static u32 fn_settings = elf::find("_ZN8Settings11getInstanceEv"),
+                       fn_sens = elf::find("_ZNK8Settings14getSensitivityEv"),
+                       fn_invert_y = elf::find("_ZNK8Settings10isYFlippedEv");
+            u32 settings_obj = fn_settings ? cpu::call(fn_settings, {}) : 0;
+            bool invert_y = settings_obj && fn_invert_y && (cpu::call(fn_invert_y, {settings_obj}) & 0xff) != 0;
+            e.y = apply_invert_y(e.y, invert_y);
             if (free_look_enabled() && !g_free_moving && !g_aiming && g_state == int(PlayableState::normal)) {
                 // standing still: orbit the camera instead of turning the player (pitch stays his)
-                static u32 fn_settings = elf::find("_ZN8Settings11getInstanceEv"),
-                           fn_sens = elf::find("_ZNK8Settings14getSensitivityEv");
-                u32 sv = cpu::call(fn_sens, {cpu::call(fn_settings, {})});
-                float sens;
-                std::memcpy(&sens, &sv, 4);
+                float sens = 1.0f;
+                if (settings_obj && fn_sens) {
+                    u32 sv = cpu::call(fn_sens, {settings_obj});
+                    std::memcpy(&sens, &sv, 4);
+                }
                 g_free_yaw = std::remainder(g_free_yaw - yaw_rate * e.x * sens, 6.2831853f);
                 g_free_turning = false;
                 e.x = 0;
