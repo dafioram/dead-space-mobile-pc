@@ -413,6 +413,8 @@ presentation::Target g_game_target;
 GLuint g_resolve_fbo = 0;
 int g_rw = 0, g_rh = 0;
 int g_samples = 0;
+GLint g_guest_vp[4] = {0, 0, 0, 0};
+GLint g_guest_sc[4] = {0, 0, 0, 0};
 double g_clear_depth = 1.0;   // the game's glClearDepth value
 
 struct PresentationGl {
@@ -577,6 +579,8 @@ void present_init(int w, int h, int samples) {
     }
     g_rw = w;
     g_rh = h;
+    g_guest_vp[0] = 0; g_guest_vp[1] = 0; g_guest_vp[2] = w; g_guest_vp[3] = h;
+    g_guest_sc[0] = 0; g_guest_sc[1] = 0; g_guest_sc[2] = w; g_guest_sc[3] = h;
     glGenTextures(1, &g_present_tex);
     glBindTexture(GL_TEXTURE_2D, g_present_tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -599,7 +603,14 @@ void present_init(int w, int h, int samples) {
     p_glBindFramebuffer(GL_FRAMEBUFFER, g_default_fbo);
 }
 
-void present_begin() { p_glBindFramebuffer(GL_FRAMEBUFFER, g_default_fbo); }
+void present_begin() {
+    p_glBindFramebuffer(GL_FRAMEBUFFER, g_default_fbo);
+    // macOS NSOpenGLContext -update (triggered on window resize or fullscreen toggle)
+    // silently resets glViewport/glScissor to the new window size, whereas the game
+    // assumes its offscreen FBO viewport and scissor persist across frames.
+    glViewport(g_guest_vp[0], g_guest_vp[1], g_guest_vp[2], g_guest_vp[3]);
+    glScissor(g_guest_sc[0], g_guest_sc[1], g_guest_sc[2], g_guest_sc[3]);
+}
 
 namespace {
 std::mutex g_overlay_mutex;
@@ -1177,12 +1188,20 @@ void register_gles() {
     reg("glSampleCoverage", [](Ctx& c) { p_glSampleCoverage(c.argf(0), GLboolean(c.arg(1))); });
     reg("glSampleCoveragex", [](Ctx& c) { p_glSampleCoverage(fx(c.arg(0)), GLboolean(c.arg(1))); });
     reg("glScissor", [](Ctx& c) {
-        render::scissor(GLint(c.arg(0)), GLint(c.arg(1)), GLsizei(c.arg(2)), GLsizei(c.arg(3)));
-        glScissor(GLint(c.arg(0)), GLint(c.arg(1)), GLsizei(c.arg(2)), GLsizei(c.arg(3)));
+        g_guest_sc[0] = GLint(c.arg(0));
+        g_guest_sc[1] = GLint(c.arg(1));
+        g_guest_sc[2] = GLsizei(c.arg(2));
+        g_guest_sc[3] = GLsizei(c.arg(3));
+        render::scissor(g_guest_sc[0], g_guest_sc[1], g_guest_sc[2], g_guest_sc[3]);
+        glScissor(g_guest_sc[0], g_guest_sc[1], g_guest_sc[2], g_guest_sc[3]);
     });
     reg("glViewport", [](Ctx& c) {
-        render::viewport(GLint(c.arg(0)), GLint(c.arg(1)), GLsizei(c.arg(2)), GLsizei(c.arg(3)));
-        glViewport(GLint(c.arg(0)), GLint(c.arg(1)), GLsizei(c.arg(2)), GLsizei(c.arg(3)));
+        g_guest_vp[0] = GLint(c.arg(0));
+        g_guest_vp[1] = GLint(c.arg(1));
+        g_guest_vp[2] = GLsizei(c.arg(2));
+        g_guest_vp[3] = GLsizei(c.arg(3));
+        render::viewport(g_guest_vp[0], g_guest_vp[1], g_guest_vp[2], g_guest_vp[3]);
+        glViewport(g_guest_vp[0], g_guest_vp[1], g_guest_vp[2], g_guest_vp[3]);
     });
     reg("glPointParameterf", [](Ctx& c) { p_glPointParameterf(c.arg(0), c.argf(1)); });
     reg("glPointParameterfv", [](Ctx& c) { p_glPointParameterfv(c.arg(0), c.argp<GLfloat>(1)); });
