@@ -40,7 +40,8 @@ Game files and profiles:
 
 Display and graphics:
   --width W --height H       Game resolution (default: desktop resolution).
-  --fullscreen              Start in borderless fullscreen.
+  --windowed                Start in a resizable window (default: borderless fullscreen).
+  --fullscreen              Start in borderless fullscreen (default; kept for compatibility).
   --fps N                   Frame cap for this run; 0 = unlimited.
   --native-prep MODE         optimized (default) or reference; Native CPU vertices/
                              normals only. Does not select or change Legacy renderer.

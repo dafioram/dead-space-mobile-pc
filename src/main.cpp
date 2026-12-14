@@ -238,6 +238,8 @@ int main(int argc, char** argv) {
     int survival_arg = 0;
     bool crash_test = false;
     bool dump_png = false;
+    bool explicit_fullscreen = false;
+    std::vector<std::string> unknown_args;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
@@ -277,7 +279,14 @@ int main(int argc, char** argv) {
             (a == "--width" ? g_config.screen_w : g_config.screen_h) = val;
             res_set = true;
         }
-        else if (a == "--fullscreen") g_config.fullscreen = true;
+        else if (a == "--fullscreen") {
+            g_config.fullscreen = true;
+            explicit_fullscreen = true;
+        }
+        else if (a == "--windowed") {
+            g_config.fullscreen = false;
+            explicit_fullscreen = false;
+        }
         else if (a == "--verbose" || a == "-v") logging::g_verbose = true;
         else if (a == "--fps") fps_arg = std::stoi(next());
         else if (a == "--msaa") msaa_arg = std::stoi(next());
@@ -344,6 +353,12 @@ int main(int argc, char** argv) {
                 p = q + 1;
             }
         }
+        else {
+#ifdef __APPLE__
+            if (a.rfind("-psn_", 0) == 0) continue;  // macOS LaunchServices process serial number
+#endif
+            unknown_args.push_back(a);
+        }
     }
 
     if (file_option_error || (!game_dir.empty() && (!assets.empty() || !lib.empty())) ||
@@ -364,6 +379,10 @@ int main(int argc, char** argv) {
     logging::set_path_roots(base);
     if (logfile.empty()) logfile = base + "deadspace.log";
     logging::open_file(logfile.c_str());
+    if (explicit_fullscreen)
+        LOGI("CLI: --fullscreen is now the default and is no longer required (use --windowed to start in a window)");
+    for (const auto& arg : unknown_args)
+        LOGW("ignoring unknown CLI argument: %s (use --help for valid options)", arg.c_str());
 #ifdef __APPLE__
     LOGI("macOS ARM64 playtest build: Legacy renderer only (Native renderer disabled)");
 #endif
@@ -503,9 +522,9 @@ int main(int argc, char** argv) {
              g_config.screen_w, g_config.screen_h,
              render::gl_caps::kMinRenderWidth, render::gl_caps::kMinRenderHeight);
     }
-    // a windowed start gets a window that fits comfortably on the desktop
+    // a windowed start (or toggling out of fullscreen later) gets a window that fits comfortably on the desktop
     int win_w0 = g_config.screen_w, win_h0 = g_config.screen_h;
-    if (have_desk && !g_config.fullscreen) {
+    if (have_desk) {
         float fit = std::min(desk.w * 0.8f / win_w0, desk.h * 0.8f / win_h0);
         if (fit < 1.0f) {
             win_w0 = int(win_w0 * fit);
