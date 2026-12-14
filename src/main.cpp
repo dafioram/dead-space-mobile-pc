@@ -552,11 +552,17 @@ int main(int argc, char** argv) {
     host_diagnostics::display(win);
     hle::gles_init_host();
     {
-        while (glGetError() != GL_NO_ERROR) {}
+        auto drain_err = []() {
+            for (int i = 0; i < 16; i++) {
+                GLenum e = glGetError();
+                if (e == GL_NO_ERROR || render::gl_caps::is_context_lost(e)) break;
+            }
+        };
+        drain_err();
         GLint max_tex = 0, max_rb = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
         glGetIntegerv(0x84E8 /*GL_MAX_RENDERBUFFER_SIZE*/, &max_rb);
-        while (glGetError() != GL_NO_ERROR) {}
+        drain_err();
         LOGD("host GL limits: max_texture_size=%d max_renderbuffer_size=%d", max_tex, max_rb);
         int max_dim = (max_tex > 0 && max_rb > 0) ? std::min(max_tex, max_rb) : std::max(max_tex, max_rb);
         int orig_w = g_config.screen_w, orig_h = g_config.screen_h;
@@ -801,8 +807,7 @@ int main(int argc, char** argv) {
         if (int grab = input::grab(); grab != input::kGrabStateNone) {
             // grabbed: the button prompt, in place of the game's swipe / tap instructions
             const bool pad = input::using_pad();
-            const char* action = pad ? "interact" : "melee";
-            std::string key = input::action_label(action, pad);
+            std::string key = input::action_label("melee", pad);
             for (char& ch : key) ch = char(std::toupper(static_cast<unsigned char>(ch)));
             const bool mash = grab == int(input::GrappleState::lurker_tap) || grab == input::kGrabStateSwarmAttached;
             const bool waiting = grab == int(input::GrappleState::slasher_swipe_a) ||

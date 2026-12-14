@@ -126,7 +126,15 @@ struct State {
 
 Array g_arr[A_COUNT];
 
-bool g_available = false, g_enabled = false;
+bool g_available = false, g_enabled = false, g_context_lost = false;
+
+void drain_gl_errors() {
+    // Bounded drain: after GL_CONTEXT_LOST (0x507), glGetError() repeats 0x507 indefinitely.
+    for (int i = 0; i < 16; i++) {
+        GLenum e = glGetError();
+        if (e == GL_NO_ERROR || gl_caps::is_context_lost(e)) break;
+    }
+}
 bool g_vertex_prep_optimized = true;
 bool g_trace_draws = false, g_trace_next = false;
 
@@ -321,7 +329,9 @@ void main() {
         // eye position; the smooth one was averaged per vertex from the triangles of this draw. The
         // smooth normal is used where it agrees with the face (curved surfaces) and fades to the face
         // normal where it does not (hard edges whose vertices are shared).
-        vec3 fl = normalize(cross(dFdx(v_eye), dFdy(v_eye)));
+        vec3 raw_fl = cross(dFdx(v_eye), dFdy(v_eye));
+        float fl2 = dot(raw_fl, raw_fl);
+        vec3 fl = fl2 > 1e-12 ? raw_fl * inversesqrt(fl2) : vec3(0.0, 0.0, 1.0);
         if (dot(fl, v_eye) > 0.0) fl = -fl;
         vec3 n = fl;
         float sl = dot(v_nrm, v_nrm);
@@ -820,6 +830,7 @@ vec4 vpos(vec2 t) {  // xyz = view-space position, w = view distance
     float d = texture(u_depth, t).r;
     float z = u_revz != 0 ? 1.0 - 2.0 * d : 2.0 * d - 1.0;
     vec4 p = u_invp * vec4(t * 2.0 - 1.0, z, 1.0);
+    if (abs(p.w) < 1e-6) return vec4(0.0, 0.0, -1000.0, 1000.0);
     return vec4(p.xyz / p.w, abs(1.0 / p.w));
 }
 void main() {
@@ -831,21 +842,28 @@ void main() {
     vec3 xa = vpos(uv + vec2(u_px.x, 0.0)).xyz - p, xb = p - vpos(uv - vec2(u_px.x, 0.0)).xyz;
     vec3 ya = vpos(uv + vec2(0.0, u_px.y)).xyz - p, yb = p - vpos(uv - vec2(0.0, u_px.y)).xyz;
     vec3 dx = dot(xa, xa) < dot(xb, xb) ? xa : xb, dy = dot(ya, ya) < dot(yb, yb) ? ya : yb;
-    vec3 n = normalize(cross(dx, dy));
+    vec3 raw_n = cross(dx, dy);
+    float n2 = dot(raw_n, raw_n);
+    vec3 n = n2 > 1e-12 ? raw_n * inversesqrt(n2) : vec3(0.0, 0.0, 1.0);
     if (dot(n, p) > 0.0) n = -n;
     vec4 gn = texture(u_nrm, uv);  // normals recorded by the scene's opaque draws, where there are any
-    if (u_have_nrm != 0 && gn.a > 0.5) n = normalize(gn.xyz * 2.0 - 1.0);
+    if (u_have_nrm != 0 && gn.a > 0.5) {
+        vec3 gnv = gn.xyz * 2.0 - 1.0;
+        float gn2 = dot(gnv, gnv);
+        if (gn2 > 1e-12) n = gnv * inversesqrt(gn2);
+    }
     float ang = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     mat2 pj = 0.5 * mat2(u_p[0].xy, u_p[1].xy);
     float bias = 0.012 + 0.004 * c.w, sum = 0.0, r2 = u_radius * u_radius;
-    for (int i = 0; i < u_n; i++) {
-        float t = (float(i) + 0.5) / float(u_n), a = ang + float(i) * 2.3999632;
-        vec2 o = pj * (vec2(cos(a), sin(a)) * (sqrt(t) * u_radius)) / c.w;
+    int nsamples = clamp(u_n, 1, 16);
+    for (int i = 0; i < nsamples; i++) {
+        float t = (float(i) + 0.5) / float(nsamples), a = ang + float(i) * 2.3999632;
+        vec2 o = pj * (vec2(cos(a), sin(a)) * (sqrt(t) * u_radius)) / max(c.w, 1e-4);
         vec3 v = vpos(uv + o).xyz - p;
         float vv = dot(v, v);
-        sum += max(0.0, dot(v, n) - bias - 0.15 * sqrt(vv)) / (vv + 0.0001) * max(0.0, 1.0 - vv / r2);
+        sum += max(0.0, dot(v, n) - bias - 0.15 * sqrt(vv)) / (vv + 0.0001) * max(0.0, 1.0 - vv / max(r2, 1e-6));
     }
-    frag = vec4(clamp(1.0 - sum * u_radius * u_gain / float(u_n), 0.0, 1.0), packed_distance, 1.0);
+    frag = vec4(clamp(1.0 - sum * u_radius * u_gain / float(nsamples), 0.0, 1.0), packed_distance, 1.0);
 }
 )";
 // 9-tap blur that does not cross depth edges
@@ -919,6 +937,7 @@ in vec2 uv;
 out vec4 frag;
 // How much of light `t`'s light reaches p (1 = all): its shadow map, 4 taps.
 float tile_light(int t, vec3 p, vec3 n, vec3 ldn) {
+    if (t < 0 || t >= 24) return 1.0;
     vec4 q = u_tm[t] * vec4(p + n * 0.05 + ldn * 0.06, 1.0);
     if (q.w <= 0.0) return 1.0;
     vec3 s = q.xyz / q.w;
@@ -937,6 +956,7 @@ float tile_light(int t, vec3 p, vec3 n, vec3 ldn) {
 // The same for a fixed light: its kept map `b` of the still scene and, if it has one, its live tile `t`
 // of the things that move (both drawn with one view).
 float bake_light(int b, int t, vec3 p, vec3 n, vec3 ldn) {
+    if (b < 0 || b >= 128) return 1.0;
     mat4 m = mat4(texelFetch(u_bmat, ivec2(0, b), 0), texelFetch(u_bmat, ivec2(1, b), 0), texelFetch(u_bmat, ivec2(2, b), 0), texelFetch(u_bmat, ivec2(3, b), 0));
     float strength = texelFetch(u_bmat, ivec2(4, b), 0).r;
     if (strength <= 0.0) return 1.0;
@@ -953,7 +973,7 @@ float bake_light(int b, int t, vec3 p, vec3 n, vec3 ldn) {
         lit += step(z, texture(u_batlas, tuv + px * vec2(cos(a), sin(a)) * r).r);
     }
     lit /= 6.0;
-    if (t >= 0) {
+    if (t >= 0 && t < 24) {
         vec2 torg = vec2(float(t - (t / 4) * 4), float(t / 4));
         vec2 uv2 = (torg + s.xy * 0.5 + 0.5) * vec2(0.25, 1.0 / 6.0);
         vec2 px2 = 0.7 / max(vec2(textureSize(u_atlas, 0)), vec2(1.0));
@@ -992,22 +1012,26 @@ void main() {
         if (gn.a > 0.5) {
             float d = texture(u_depth, uv).r;
             vec4 pp = u_invp * vec4(uv * 2.0 - 1.0, u_revz != 0 ? 1.0 - 2.0 * d : 2.0 * d - 1.0, 1.0);
-            vec3 p = pp.xyz / pp.w, n = normalize(gn.xyz * 2.0 - 1.0);
-            float facing = smoothstep(0.15, 0.6, dot(n, u_upe.xyz));
-            vec3 q = (u_shmat * vec4(p + n * 0.03, 1.0)).xyz * 0.5 + 0.5;
-            vec2 e = min(q.xy, 1.0 - q.xy);
-            float edge = smoothstep(0.0, 0.08, min(e.x, e.y));
-            if (facing > 0.0 && edge > 0.0 && q.z < 1.0) {
-                float sum = 0.0;
-                for (int i = 0; i < 16; i++) {
-                    float a = float(i) * 2.3999632, r = sqrt((float(i) + 0.5) / 16.0);
-                    float gap = (q.z - texture(u_shmap, q.xy + vec2(cos(a), sin(a)) * (r * u_shsoft)).r) * u_shrange;
-                    // the further above the caster is, the lighter its shadow
-                    if (gap > 0.05) sum += 1.0 - smoothstep(0.8, 2.4, gap);
+            vec3 gnv = gn.xyz * 2.0 - 1.0;
+            float gn2 = dot(gnv, gnv);
+            if (abs(pp.w) > 1e-6 && gn2 > 1e-12) {
+                vec3 p = pp.xyz / pp.w, n = gnv * inversesqrt(gn2);
+                float facing = smoothstep(0.15, 0.6, dot(n, u_upe.xyz));
+                vec3 q = (u_shmat * vec4(p + n * 0.03, 1.0)).xyz * 0.5 + 0.5;
+                vec2 e = min(q.xy, 1.0 - q.xy);
+                float edge = smoothstep(0.0, 0.08, min(e.x, e.y));
+                if (facing > 0.0 && edge > 0.0 && q.z < 1.0) {
+                    float sum = 0.0;
+                    for (int i = 0; i < 16; i++) {
+                        float a = float(i) * 2.3999632, r = sqrt((float(i) + 0.5) / 16.0);
+                        float gap = (q.z - texture(u_shmap, q.xy + vec2(cos(a), sin(a)) * (r * u_shsoft)).r) * u_shrange;
+                        // the further above the caster is, the lighter its shadow
+                        if (gap > 0.05) sum += 1.0 - smoothstep(0.8, 2.4, gap);
+                    }
+                    float s = sum / 16.0 * facing * edge;
+                    c *= 1.0 - u_shs * s;
+                    if (u_shdebug != 0) c = mix(c, vec3(1.0, 0.0, 0.0), s * 0.7);
                 }
-                float s = sum / 16.0 * facing * edge;
-                c *= 1.0 - u_shs * s;
-                if (u_shdebug != 0) c = mix(c, vec3(1.0, 0.0, 0.0), s * 0.7);
             }
         }
     }
@@ -1018,15 +1042,19 @@ void main() {
         vec4 gn = texture(u_nrm, uv);
         float d = texture(u_depth, uv).r;
         vec4 pp = u_invp * vec4(uv * 2.0 - 1.0, u_revz != 0 ? 1.0 - 2.0 * d : 2.0 * d - 1.0, 1.0);
-        vec3 p = pp.xyz / pp.w;
-        if (gn.a > 0.5 && abs(1.0 / pp.w) < 60.0) {
-            vec3 n = normalize(gn.xyz * 2.0 - 1.0), sum = vec3(0.0), spec = vec3(0.0), spot = vec3(0.0);
+        vec3 gnv = gn.xyz * 2.0 - 1.0;
+        float gn2 = dot(gnv, gnv);
+        if (gn.a > 0.5 && gn2 > 1e-12 && abs(pp.w) > 1e-6 && abs(1.0 / pp.w) < 60.0) {
+            vec3 p = pp.xyz / pp.w;
+            vec3 n = gnv * inversesqrt(gn2), sum = vec3(0.0), spec = vec3(0.0), spot = vec3(0.0);
             float fanshade = 0.0;
             float shw = 0.0, shb = 0.0;  // weight of the fixed point lights reaching this pixel; the blocked part of it
             float reach = 0.0;           // how much added lamp light there is around this pixel at all (unshadowed)
             vec3 fandbg = vec3(0.0, 0.0, 1.0);  // how deep in a fan blade's shadow this pixel is (things above the floor)
-            vec3 v = normalize(-p);
-            for (int i = 0; i < u_nl; i++) {
+            float p2 = dot(p, p);
+            vec3 v = p2 > 1e-12 ? (-p * inversesqrt(p2)) : vec3(0.0, 0.0, 1.0);
+            int nl = clamp(u_nl, 0, 128);
+            for (int i = 0; i < nl; i++) {
                 vec3 l = u_lpos[i].xyz - p;
                 float d2 = dot(l, l), r = u_lpos[i].w;
                 if (d2 >= r * r) continue;  // out of reach (most lights, for most pixels)
@@ -1070,7 +1098,9 @@ void main() {
                 float ndl = clamp((dot(n, l) * inversesqrt(d2 + 1e-6) + 0.25) / 1.25, 0.0, 1.0);
                 if (att <= 0.0 || ndl <= 0.0) continue;
                 float code = u_lcol[i].w;
-                int bk = code > 0.5 ? int(mod(code, 256.0) + 0.5) - 1 : -1, tile = code > 0.5 ? int(code / 256.0) - 1 : -1;
+                int ci = code > 0.5 ? int(floor(code + 0.5)) : 0;
+                int bk = ci > 0 ? (ci - (ci / 256) * 256) - 1 : -1;
+                int tile = ci > 0 ? (ci / 256) - 1 : -1;
                 if (bk >= 0 || tile >= 0) {
                     vec3 ldn = l * inversesqrt(d2 + 1e-6);
                     float tl = bk >= 0 ? bake_light(bk, tile, p, n, ldn) : tile_light(tile, p, n, ldn);
@@ -1090,10 +1120,12 @@ void main() {
                     for (int k = 0; k < 8; k++) {
                         vec3 sp = s0 + ldn * (len * (float(k) + jit) / 8.0);
                         vec4 cp = u_proj * vec4(sp, 1.0);
+                        if (abs(cp.w) < 1e-6) break;
                         vec2 suv = cp.xy / cp.w * 0.5 + 0.5;
                         if (suv.x < 0.0 || suv.y < 0.0 || suv.x > 1.0 || suv.y > 1.0) break;
                         float sd = texture(u_depth, suv).r;
                         vec4 sq = u_invp * vec4(suv * 2.0 - 1.0, u_revz != 0 ? 1.0 - 2.0 * sd : 2.0 * sd - 1.0, 1.0);
+                        if (abs(sq.w) < 1e-6) continue;
                         float gap = sq.z / sq.w - sp.z;  // > 0: the scene is in front of the sample
                         if (gap > 0.04 && gap < 0.45) { lit = 0.0; break; }
                     }
@@ -1103,7 +1135,9 @@ void main() {
                 else sum += u_lcol[i].rgb * (att * att * ndl);
                 if (u_spec > 0.0) {  // Blinn-Phong
                     vec3 ld = l * inversesqrt(d2 + 1e-6);
-                    float nh = max(dot(n, normalize(ld + v)), 0.0);
+                    vec3 hv = ld + v;
+                    float hv2 = dot(hv, hv);
+                    float nh = hv2 > 1e-12 ? max(dot(n, hv * inversesqrt(hv2)), 0.0) : 0.0;
                     spec += u_lcol[i].rgb * (att * att * pow(nh, 40.0) * step(0.0, dot(n, ld)));
                 }
             }
@@ -1292,7 +1326,8 @@ bool post_init() {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glGenTextures(1, &g_bmat_tex);
         glBindTexture(GL_TEXTURE_2D, g_bmat_tex);
-        glTexImage2D(GL_TEXTURE_2D, 0, 0x8814 /*RGBA32F*/, 5, kBakes, 0, GL_RGBA, GL_FLOAT, nullptr);
+        const std::vector<float> zero_bmat(size_t(5) * size_t(kBakes) * 4, 0.0f);
+        glTexImage2D(GL_TEXTURE_2D, 0, 0x8814 /*RGBA32F*/, 5, kBakes, 0, GL_RGBA, GL_FLOAT, zero_bmat.data());
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         p_glGenFramebuffers(1, &g_satlas_fbo);
@@ -1459,6 +1494,7 @@ void do_reload_shaders() {
 }
 
 void run_post() {
+    if (g_context_lost) { g_post_done = true; return; }
     if (!g_reload_path.empty()) do_reload_shaders();
     g_post_done = true;
     GLint fb = 0;
@@ -1478,7 +1514,7 @@ void run_post() {
         glDepthMask(GL_FALSE);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         if (g_samplers_ok)
-            for (int u = 0; u < 4; u++) p_glBindSampler(GLuint(u), 0);
+            for (int u = 0; u < 14; u++) p_glBindSampler(GLuint(u), 0);
         // scene copy (resolves MSAA)
         p_glBindFramebuffer(GL_READ_FRAMEBUFFER, hle::g_default_fbo);
         p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scene.fbo);
@@ -1651,7 +1687,7 @@ void run_post() {
     }
     // back to what the game and the GLES layer expect (draw state is re-applied by the next draw)
     p_glBindFramebuffer(GL_FRAMEBUFFER, hle::g_default_fbo);
-    for (int u = 9; u >= 0; u--) {
+    for (int u = 13; u >= 0; u--) {
         p_glActiveTexture(GL_TEXTURE0 + u);
         glBindTexture(GL_TEXTURE_2D, u < 2 ? g_st.unit[u].tex : 0);
     }
@@ -3283,7 +3319,7 @@ bool init() {
     caps_in.ext_aniso = SDL_GL_ExtensionSupported("GL_ARB_texture_filter_anisotropic") == SDL_TRUE ||
                         SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic") == SDL_TRUE;
     if (caps_in.ext_aniso || gl_caps::version_at_least(caps_in.gl_major, caps_in.gl_minor, 4, 6)) {
-        while (glGetError() != GL_NO_ERROR) {}
+        drain_gl_errors();
         GLfloat m = 1.0f;
         glGetFloatv(k_MAX_TEXTURE_MAX_ANISOTROPY, &m);
         if (glGetError() == GL_NO_ERROR) caps_in.reported_max_aniso = m;
@@ -3295,12 +3331,12 @@ bool init() {
     p_glUniformMatrix3fv = reinterpret_cast<PFNGLUNIFORMMATRIX3FVPROC>(SDL_GL_GetProcAddress("glUniformMatrix3fv"));
     caps_in.have_gbuf_procs = p_glDrawBuffers && p_glClearBufferfv && p_glBindFragDataLocation && p_glUniformMatrix3fv;
 
-    while (glGetError() != GL_NO_ERROR) {}
+    drain_gl_errors();
     GLint max_tex = 0, max_db = 0, max_ca = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
     glGetIntegerv(0x8824 /*GL_MAX_DRAW_BUFFERS*/, &max_db);
     glGetIntegerv(0x8CDF /*GL_MAX_COLOR_ATTACHMENTS*/, &max_ca);
-    while (glGetError() != GL_NO_ERROR) {}
+    drain_gl_errors();
     caps_in.max_texture_size = max_tex;
     caps_in.max_draw_buffers = max_db;
     caps_in.max_color_attachments = max_ca;
@@ -3485,7 +3521,9 @@ void texture_game_mipmaps(GLuint tex) { g_tex_meta[tex].game_mips = true; }
 void texture_is_target(GLuint tex) { g_tex_meta[tex].target = true; }
 void texture_specular_map(GLuint tex, const unsigned char* luma, int w, int h) {
     if (!g_available || !tex || !luma || w <= 0 || h <= 0) return;
-    GLint prev_tex = 0, old_align = 4;
+    GLint prev_act = GL_TEXTURE0, prev_tex = 0, old_align = 4;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_act);
+    p_glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
     glGetIntegerv(GL_UNPACK_ALIGNMENT, &old_align);
     GLuint& spec_tex = g_spec_tex[tex];
@@ -3500,6 +3538,7 @@ void texture_specular_map(GLuint tex, const unsigned char* luma, int w, int h) {
     if (p_glGenerateMipmap) p_glGenerateMipmap(GL_TEXTURE_2D);
     glPixelStorei(GL_UNPACK_ALIGNMENT, old_align);
     glBindTexture(GL_TEXTURE_2D, GLuint(prev_tex));
+    p_glActiveTexture(GLenum(prev_act));
 }
 void texture_clear_specular(GLuint tex) {
     auto it = g_spec_tex.find(tex);
@@ -3877,9 +3916,24 @@ void end_frame() {
     if (!g_enabled) return;
     if (g_seen_world && !g_post_done && post_wanted()) run_post();  // a frame without HUD draws
     static bool reported = false;
-    if (GLenum e = glGetError(); e != GL_NO_ERROR && !reported) {
-        reported = true;
-        LOGW("native renderer: GL error 0x%x during a frame", e);
+    static bool reported_lost = false;
+    GLenum e = glGetError();
+    if (e != GL_NO_ERROR) {
+        if (gl_caps::is_context_lost(e)) {
+            g_context_lost = true;
+            if (!reported_lost) {
+                reported_lost = true;
+                LOGE("native renderer: GL_CONTEXT_LOST (0x%x) — GPU driver reset/TDR "
+                     "(lights=%zu ntiles=%d specmaps=%d veil=%d ao=%d bloom=%d shadows=%d lcfg=%d); "
+                     "post-processing disabled until restart",
+                     e, g_frame_lights.size(), g_ntiles, g_specmap_draws, g_veil_draws, g_ao, g_bloom, g_shadows, g_lights);
+            }
+        } else if (!reported) {
+            reported = true;
+            LOGW("native renderer: GL error %s (0x%x) during a frame (lights=%zu ntiles=%d specmaps=%d veil=%d)",
+                 gl_caps::gl_error_name(e), e, g_frame_lights.size(), g_ntiles, g_specmap_draws, g_veil_draws);
+        }
+        drain_gl_errors();
     }
 }
 void trace_next_frame() { g_trace_next = true; }
