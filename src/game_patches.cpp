@@ -1555,7 +1555,39 @@ void install() {
             const float dx = tgt[0] - pos[0], dy = tgt[1] - pos[1], dz = tgt[2] - pos[2];
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             const int dt_ms = int(s32(c.arg(1)));
-            const auto decision = g_zero_g_jump_arrival.evaluate(obj, state, target_ptr, dt_ms, speed, dist);
+            bool ready_to_complete = true;
+            if (state == 3u) {
+                bool anim_done = true;
+                if (mem::range_mapped(obj + high_fps_physics::kPlayerVisualOffset, 4)) {
+                    const u32 visual = mem::r32(obj + high_fps_physics::kPlayerVisualOffset);
+                    if (visual && mem::range_mapped(visual + high_fps_physics::kVisualAnimPlayerOffset, 4)) {
+                        const u32 anim = mem::r32(visual + high_fps_physics::kVisualAnimPlayerOffset);
+                        if (anim && mem::range_mapped(anim + high_fps_physics::kAnimPlayerFlagsOffset, 4))
+                            anim_done = (mem::r32(anim + high_fps_physics::kAnimPlayerFlagsOffset) &
+                                         high_fps_physics::kAnimFlagPlaying) == 0u;
+                    }
+                }
+                bool oriented = true;
+                if (mem::range_mapped(body + high_fps_physics::kBodyUpXOffset, 4) &&
+                    mem::range_mapped(body + high_fps_physics::kBodyUpYOffset, 4) &&
+                    mem::range_mapped(body + high_fps_physics::kBodyUpZOffset, 4) &&
+                    mem::range_mapped(obj + high_fps_physics::kPlayerJumpNormalOffset, 12)) {
+                    float up[3]{}, nrm[3]{};
+                    std::memcpy(&up[0], mem::host(body + high_fps_physics::kBodyUpXOffset), 4);
+                    std::memcpy(&up[1], mem::host(body + high_fps_physics::kBodyUpYOffset), 4);
+                    std::memcpy(&up[2], mem::host(body + high_fps_physics::kBodyUpZOffset), 4);
+                    std::memcpy(nrm, mem::host(obj + high_fps_physics::kPlayerJumpNormalOffset), 12);
+                    const float up_len = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+                    const float n_len = std::sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
+                    if (up_len > 1e-4f && n_len > 1e-4f) {
+                        const float dot = (up[0] * nrm[0] + up[1] * nrm[1] + up[2] * nrm[2]) / (up_len * n_len);
+                        oriented = dot >= high_fps_physics::kJumpOrientReadyDot;
+                    }
+                }
+                ready_to_complete = anim_done && oriented;
+            }
+            const auto decision =
+                g_zero_g_jump_arrival.evaluate(obj, state, target_ptr, dt_ms, speed, dist, ready_to_complete);
             if (!decision.snap) return;
             c.set_reg(1, u32(decision.dt_ms));
             LOGI("[zero-g] completed stalled jump %s arrival (dist=%.3fm, dt=%dms->%dms)",

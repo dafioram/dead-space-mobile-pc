@@ -61,16 +61,29 @@ inline BulletStepPlan plan_bullet_step(float time_step, int max_sub_steps, float
 
 // Guest offsets verified in libDeadSpace.so:
 //   - GameObject::m_flags: 0x48 (0x40000 = planar/ground-constrained, 0x20000 = stasis)
-//   - GameObject::m_body (btRigidBody*): 0x58, origin (btVector3): +0x34 (GameObject::getPos @ 0x82c70)
+//   - GameObject::m_visual: 0x4c -> AnimPlayer3D* at +0x18 -> flags at +0x2c (bit 0x2 = playing)
+//   - GameObject::m_body (btRigidBody*): 0x58
+//       - basis local-Y (world up): +0x08, +0x18, +0x28 (aiOrientTo @ 0x17f100)
+//       - origin (btVector3): +0x34 (GameObject::getPos @ 0x82c70)
 //   - GameObjectPlayable::m_jumpState: 0x494 (2 = mid-flight -> +0x4b4, 3 = landing -> +0x504)
+//   - GameObjectPlayable::m_jumpNormal: 0x4c4 (target floor normal passed to aiOrientTo in state 3)
 inline constexpr std::uint32_t kPlayerFlagsOffset = 0x48u;
+inline constexpr std::uint32_t kPlayerVisualOffset = 0x4cu;
+inline constexpr std::uint32_t kVisualAnimPlayerOffset = 0x18u;
+inline constexpr std::uint32_t kAnimPlayerFlagsOffset = 0x2cu;
+inline constexpr std::uint32_t kAnimFlagPlaying = 0x2u;
 inline constexpr std::uint32_t kPlayerBodyOffset = 0x58u;
+inline constexpr std::uint32_t kBodyUpXOffset = 0x08u;
+inline constexpr std::uint32_t kBodyUpYOffset = 0x18u;
+inline constexpr std::uint32_t kBodyUpZOffset = 0x28u;
 inline constexpr std::uint32_t kBodyOriginOffset = 0x34u;
 inline constexpr std::uint32_t kPlayerJumpStateOffset = 0x494u;
 inline constexpr std::uint32_t kPlayerJumpFlightTargetOffset = 0x4b4u;
+inline constexpr std::uint32_t kPlayerJumpNormalOffset = 0x4c4u;
 inline constexpr std::uint32_t kPlayerJumpLandTargetOffset = 0x504u;
 inline constexpr std::uint32_t kFlagGroundConstrained = 0x40000u;
 inline constexpr std::uint32_t kFlagStasis = 0x20000u;
+inline constexpr float kJumpOrientReadyDot = 0.999f;  // ~2.5 deg of landing floor normal
 
 inline constexpr int kRefJumpDtMs = 34;               // ~30 fps reference arrival window
 inline constexpr float kMinJumpSnapRange = 0.45f;     // covers closed-hatch/lip pushback (e.g. 03_water_02)
@@ -87,8 +100,9 @@ struct ZeroGJumpDecision {
 // Detects when GameObjectPlayable::updateJumping (state 2 mid-flight or state 3 landing) stalls
 // hovering within close landing reach of its target because high-FPS small dt_ms shrinks
 // aiMoveTowards's per-frame snap threshold (step = dt * speed) below Bullet's collision pushback.
-// Unobstructed jumps glide smoothly at full frame rate; stalled hovers near the target receive a
-// single-call dt_ms boost so aiMoveTowards takes its own native arrival snap path.
+// Unobstructed jumps glide smoothly at full frame rate; in state 3, snapping also waits until
+// landing orientation and the landing animation finish (otherwise Bullet pushes the rotating
+// capsule back out on every frame, causing repeated snaps/stuttering near doors).
 class ZeroGJumpArrival {
 public:
     void reset() {
@@ -101,7 +115,7 @@ public:
     }
 
     ZeroGJumpDecision evaluate(std::uint32_t player, std::uint32_t jump_state, std::uint32_t target_addr,
-                               int dt_ms, float speed, float dist) {
+                               int dt_ms, float speed, float dist, bool ready_to_complete = true) {
         if (!player || (jump_state != 2u && jump_state != 3u) || dt_ms <= 0 ||
             !std::isfinite(speed) || speed <= 0.0f || !std::isfinite(dist) || dist < 0.0f) {
             reset();
@@ -119,6 +133,13 @@ public:
             player_ = player;
             jump_state_ = jump_state;
             target_addr_ = target_addr;
+            best_dist_ = dist;
+            stalled_ms_ = 0;
+            stalled_frames_ = 0;
+            return {dt_ms, false};
+        }
+
+        if (!ready_to_complete) {
             best_dist_ = dist;
             stalled_ms_ = 0;
             stalled_frames_ = 0;

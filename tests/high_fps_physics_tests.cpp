@@ -157,6 +157,34 @@ void test_zero_g_jump_stalled_hover_at_high_fps_recovers() {
     require(!after_reset.snap, "reset clears accumulated stall time and frame count");
 }
 
+void test_zero_g_jump_waits_for_landing_orientation_and_anim() {
+    constexpr std::uint32_t kPlayer = 0xa5000000u;
+    constexpr std::uint32_t kTarget = kPlayer + high_fps_physics::kPlayerJumpLandTargetOffset;
+    constexpr float kSpeed = 4.0f;
+
+    // Simulate a 240 fps landing in front of a door: while aiOrientTo and the landing animation
+    // are still running (ready_to_complete == false), capsule rotation temporarily pushes dist
+    // from 0.34m out to 0.43m and back down. Must NEVER snap during rotation (no stutter).
+    high_fps_physics::ZeroGJumpArrival tracker;
+    for (int f = 0; f < 150; ++f) {
+        const float dist = f < 50 ? (0.34f + 0.0018f * float(f)) : (0.43f - 0.0025f * float(f - 50));
+        auto d = tracker.evaluate(kPlayer, 3u, kTarget, 4, kSpeed, dist, /*ready_to_complete=*/false);
+        require(!d.snap && d.dt_ms == 4, "landing must not snap while orientation/anim is still running");
+    }
+
+    // Once orientation and landing animation finish, a genuinely blocked landing snaps ONCE.
+    bool snapped = false;
+    for (int f = 0; f < 40; ++f) {
+        auto d = tracker.evaluate(kPlayer, 3u, kTarget, 4, kSpeed, 0.18f, /*ready_to_complete=*/true);
+        if (d.snap) {
+            snapped = true;
+            require(float(d.dt_ms) * 0.001f * kSpeed > 0.18f, "post-rotation snap completes arrival cleanly");
+            break;
+        }
+    }
+    require(snapped, "blocked landing still recovers once orientation and animation complete");
+}
+
 }  // namespace
 
 int main() {
@@ -166,6 +194,7 @@ int main() {
         test_bullet_step_transition_with_residual();
         test_zero_g_jump_unobstructed_glides_without_early_snap();
         test_zero_g_jump_stalled_hover_at_high_fps_recovers();
+        test_zero_g_jump_waits_for_landing_orientation_and_anim();
         std::cout << "High-FPS physics lockstep and zero-G jump arrival tests passed; no game executed\n";
         return 0;
     } catch (const std::exception& error) {
