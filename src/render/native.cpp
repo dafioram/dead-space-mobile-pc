@@ -1058,16 +1058,16 @@ void main() {
             // armour plates) keep a restrained sheen while painted walls, cloth, and flesh stay matte.
             float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
             float sat = (mx - mn) / max(mx, 0.05);
-            float gloss = (0.06 + 0.42 * smoothstep(0.08, 0.85, mx)) * (1.0 - 0.65 * sat);
+            float gloss = (0.04 + 0.34 * smoothstep(0.10, 0.85, mx)) * (1.0 - 0.70 * sat);
             if (u_specmap_on != 0) {
                 vec4 sv = texture(u_veil, uv);
                 if (sv.b > 0.05) {
                     // Authored iPad 2 specular map (g / b recovers pre-fog intensity):
                     float sm = clamp(sv.g / sv.b, 0.0, 1.0);
-                    gloss = sm * (0.25 + 0.75 * sm) * 0.92;
+                    gloss = sm * (0.15 + 0.85 * sm) * 0.76;
                 }
             }
-            float spec_exp = mix(42.0, 68.0, clamp(gloss, 0.0, 1.0));
+            float spec_exp = mix(48.0, 80.0, clamp(gloss, 0.0, 1.0));
             int nl = clamp(u_nl, 0, 128);
             for (int i = 0; i < nl; i++) {
                 vec3 l = u_lpos[i].xyz - p;
@@ -1201,14 +1201,16 @@ void main() {
             lit /= 1.0 + mix(0.45, 1.40, bright) * lit_max;
             vec3 diff_add = (lit * (c0 * mix(1.2 + 2.2 * (1.0 - u_env), 0.18, bright) + mix(0.03, 0.004, bright)) +
                              spot * tl * (luma * 1.6 + mix(0.07, 0.02, bright) * tl)) * u_lgain;
-            vec3 sp = spec * u_tint.rgb * (gloss * u_spec * clamp(u_lgain, 0.0, 1.15));
+            float max_c0 = max(c0.r, max(c0.g, c0.b));
+            float local_hi = smoothstep(0.50, 0.90, max_c0 / tl);
+            vec3 surf_tint = mix(vec3(1.0), c0 / max(max_c0, 0.15), 0.40);
+            vec3 sp = spec * u_tint.rgb * surf_tint * (gloss * u_spec * clamp(u_lgain, 0.0, 1.15) * (1.0 - 0.55 * local_hi));
             float sp_max = max(sp.r, max(sp.g, sp.b));
-            sp /= 1.0 + mix(1.35, 2.20, bright) * sp_max;
+            sp /= 1.0 + mix(1.75, 2.60, max(bright, local_hi)) * sp_max;
             vec3 add = diff_add + sp;
             float add_cap = mix(0.50, 0.24, bright) * tl;
             float add_max = max(add.r, max(add.g, add.b));
             if (add_max > 1e-5) add *= add_cap / (add_cap + add_max);
-            float max_c0 = max(c0.r, max(c0.g, c0.b));
             float room = clamp(1.0 - max_c0 / tl, 0.0, 1.0);
             vec3 gain = add * (room * room);
             float max_c = max(c.r, max(c.g, c.b));

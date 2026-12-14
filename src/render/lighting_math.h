@@ -15,15 +15,17 @@ constexpr float kFalloffShape = 1.5f;
 constexpr float kDiffuseCompressDark = 0.45f;
 constexpr float kDiffuseCompressBright = 1.40f;
 constexpr float kDiffuseGainBright = 0.18f;
-constexpr float kSpecCompressDark = 1.35f;
-constexpr float kSpecCompressBright = 2.20f;
+constexpr float kSpecCompressDark = 1.75f;
+constexpr float kSpecCompressBright = 2.60f;
 constexpr float kSpecLightGainMax = 1.15f;
+constexpr float kSpecSurfaceTintMix = 0.40f;
+constexpr float kSpecLocalBrightBackoff = 0.55f;
 constexpr float kAddShoulderDark = 0.50f;
 constexpr float kAddShoulderBright = 0.24f;
 constexpr float kHighlightCeiling = 0.92f;
-constexpr float kSpecExpMin = 42.0f;
-constexpr float kSpecExpMax = 68.0f;
-constexpr std::array<float, 4> kSpecScale = {0.0f, 0.30f, 0.60f, 0.95f};
+constexpr float kSpecExpMin = 48.0f;
+constexpr float kSpecExpMax = 80.0f;
+constexpr std::array<float, 4> kSpecScale = {0.0f, 0.22f, 0.42f, 0.72f};
 constexpr float kBloomThresholdLo = 0.80f;
 constexpr float kBloomThresholdHi = 1.00f;
 constexpr float kBloomBrightRoomScale = 0.65f;
@@ -66,13 +68,29 @@ inline Vec3 compress_diffuse(Vec3 sum, Vec3 tint, float bright) {
     return lit * (1.0f / (1.0f + k * m));
 }
 
+// Tints specular slightly toward the surface colour so weathered metal reads as
+// brushed/scuffed metal rather than untinted wet plastic.
+inline Vec3 specular_surface_tint(Vec3 c0) {
+    float denom = std::max(max3(c0), 0.15f);
+    return {
+        mixf(1.0f, c0.r / denom, kSpecSurfaceTintMix),
+        mixf(1.0f, c0.g / denom, kSpecSurfaceTintMix),
+        mixf(1.0f, c0.b / denom, kSpecSurfaceTintMix),
+    };
+}
+
 // Separate hue-preserving compression for accumulated Blinn-Phong specular light,
-// responsive to u_lgain without exploding on High dynamic lights.
-inline Vec3 compress_specular(Vec3 spec, Vec3 tint, float gloss, float u_spec, float u_lgain, float bright) {
+// responsive to u_lgain, lightly surface-tinted, and backed off on locally bright
+// painted surfaces even when the overall frame average is dark.
+inline Vec3 compress_specular(Vec3 spec, Vec3 tint, Vec3 c0, float gloss, float u_spec, float u_lgain, float bright,
+                              float tl) {
     float lg = std::clamp(u_lgain, 0.0f, kSpecLightGainMax);
-    Vec3 sp = spec * tint * (gloss * u_spec * lg);
+    float local_hi = smoothstep(0.50f, 0.90f, max3(c0) / std::max(tl, 0.02f));
+    float local_scale = 1.0f - kSpecLocalBrightBackoff * local_hi;
+    Vec3 st = specular_surface_tint(c0);
+    Vec3 sp = spec * tint * st * (gloss * u_spec * lg * local_scale);
     float m = max3(sp);
-    float k = mixf(kSpecCompressDark, kSpecCompressBright, clamp01(bright));
+    float k = mixf(kSpecCompressDark, kSpecCompressBright, std::max(clamp01(bright), local_hi));
     return sp * (1.0f / (1.0f + k * m));
 }
 
@@ -105,7 +123,7 @@ inline float fallback_gloss(Vec3 c) {
     float mx = max3(c);
     float mn = min3(c);
     float sat = (mx - mn) / std::max(mx, 0.05f);
-    return (0.06f + 0.42f * smoothstep(0.08f, 0.85f, mx)) * (1.0f - 0.65f * sat);
+    return (0.04f + 0.34f * smoothstep(0.10f, 0.85f, mx)) * (1.0f - 0.70f * sat);
 }
 
 // Authored iPad 2 specular map shaping: preserves strong separation between
@@ -113,7 +131,7 @@ inline float fallback_gloss(Vec3 c) {
 // overdriving specular or invoking pow(0, y).
 inline float authored_gloss(float spec_map_value) {
     float sm = clamp01(spec_map_value);
-    return sm * (0.25f + 0.75f * sm) * 0.92f;
+    return sm * (0.15f + 0.85f * sm) * 0.76f;
 }
 
 // Gloss-responsive Blinn-Phong exponent: tighter specular peaks on shiny metal,
@@ -149,7 +167,7 @@ inline Vec3 compose_dynamic_lighting(Vec3 c_base, Vec3 c0, Vec3 sum, Vec3 spot, 
     };
     Vec3 spot_term = spot * (tl * (luma * 1.6f + mixf(0.07f, 0.02f, b) * tl));
     Vec3 diff_add = (diff_term + spot_term) * u_lgain;
-    Vec3 sp = compress_specular(spec, tint, gloss, u_spec, u_lgain, b);
+    Vec3 sp = compress_specular(spec, tint, c0, gloss, u_spec, u_lgain, b, tl);
     Vec3 add_soft = shoulder_add(diff_add + sp, b, tl);
     return apply_lit_headroom(c_base, c0, add_soft, tl);
 }

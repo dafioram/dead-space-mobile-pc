@@ -54,26 +54,38 @@ void test_dark_and_bright_compression() {
 
 void test_specular_compression_and_hue() {
     const Vec3 white{1.0f, 1.0f, 1.0f};
+    const Vec3 mid_metal{0.35f, 0.35f, 0.35f};
     // Subtle glint stays visible while extreme overlap never clips flat.
-    Vec3 subtle = compress_specular({0.25f, 0.25f, 0.25f}, white, 0.4f, 0.6f, 1.0f, 0.0f);
-    Vec3 heavy = compress_specular({8.0f, 8.0f, 8.0f}, white, 0.9f, 0.95f, 1.5f, 0.0f);
-    check(subtle.r > 0.05f, "subtle specular glint remains visible");
-    check(heavy.r < 0.70f, "extreme overlapping specular is bounded below 0.70");
+    Vec3 subtle = compress_specular({0.25f, 0.25f, 0.25f}, white, mid_metal, 0.4f, kSpecScale[2], 1.0f, 0.0f, 1.0f);
+    Vec3 heavy = compress_specular({8.0f, 8.0f, 8.0f}, white, mid_metal, 0.76f, kSpecScale[3], 1.5f, 0.0f, 1.0f);
+    check(subtle.r > 0.03f, "subtle specular glint remains visible");
+    check(heavy.r < 0.56f, "extreme overlapping specular is bounded below 0.56");
 
     // Specular scales with u_lgain on Low/Medium and caps cleanly on High.
-    Vec3 sp_low = compress_specular({1.0f, 1.0f, 1.0f}, white, 0.5f, 0.6f, 0.6f, 0.0f);
-    Vec3 sp_med = compress_specular({1.0f, 1.0f, 1.0f}, white, 0.5f, 0.6f, 1.0f, 0.0f);
-    Vec3 sp_high = compress_specular({1.0f, 1.0f, 1.0f}, white, 0.5f, 0.6f, 1.5f, 0.0f);
-    Vec3 sp_cap = compress_specular({1.0f, 1.0f, 1.0f}, white, 0.5f, 0.6f, 2.5f, 0.0f);
+    Vec3 sp_low = compress_specular({1.0f, 1.0f, 1.0f}, white, mid_metal, 0.5f, kSpecScale[2], 0.6f, 0.0f, 1.0f);
+    Vec3 sp_med = compress_specular({1.0f, 1.0f, 1.0f}, white, mid_metal, 0.5f, kSpecScale[2], 1.0f, 0.0f, 1.0f);
+    Vec3 sp_high = compress_specular({1.0f, 1.0f, 1.0f}, white, mid_metal, 0.5f, kSpecScale[2], 1.5f, 0.0f, 1.0f);
+    Vec3 sp_cap = compress_specular({1.0f, 1.0f, 1.0f}, white, mid_metal, 0.5f, kSpecScale[2], 2.5f, 0.0f, 1.0f);
     check(sp_low.r < sp_med.r, "Low dynamic lights softens specular");
     check(sp_high.r > sp_med.r, "High dynamic lights boosts specular gently");
     check(std::fabs(sp_high.r - sp_cap.r) < 1e-6f, "specular u_lgain factor caps cleanly");
 
-    // Coloured specular (e.g. red lockdown / orange plasma) keeps exact channel ratios.
+    // Coloured specular on neutral metal keeps exact channel ratios.
     Vec3 orange{1.0f, 0.4f, 0.1f};
-    Vec3 sp_col = compress_specular(orange * 6.0f, white, 0.8f, 0.8f, 1.0f, 0.0f);
+    Vec3 sp_col = compress_specular(orange * 6.0f, white, mid_metal, 0.7f, kSpecScale[2], 1.0f, 0.0f, 1.0f);
     check(std::fabs(sp_col.g / sp_col.r - 0.4f) < 1e-5f, "specular compression preserves green/red hue");
     check(std::fabs(sp_col.b / sp_col.r - 0.1f) < 1e-5f, "specular compression preserves blue/red hue");
+
+    // Weathered bronze armor tints white specular warmly instead of reading as untinted plastic.
+    Vec3 bronze{0.45f, 0.30f, 0.20f};
+    Vec3 sp_bronze = compress_specular({1.0f, 1.0f, 1.0f}, white, bronze, 0.5f, kSpecScale[2], 1.0f, 0.0f, 1.0f);
+    check(sp_bronze.r > sp_bronze.g && sp_bronze.g > sp_bronze.b, "specular picks up subtle surface tint on bronze armor");
+
+    // Bright painted wall in a dark-average corridor (bright=0) still backs off locally.
+    Vec3 bright_wall{0.82f, 0.82f, 0.82f};
+    Vec3 sp_dark_wall = compress_specular({2.0f, 2.0f, 2.0f}, white, mid_metal, 0.5f, kSpecScale[2], 1.0f, 0.0f, 1.0f);
+    Vec3 sp_bright_wall = compress_specular({2.0f, 2.0f, 2.0f}, white, bright_wall, 0.5f, kSpecScale[2], 1.0f, 0.0f, 1.0f);
+    check(sp_bright_wall.r < sp_dark_wall.r * 0.65f, "locally bright wall backs off specular even when frame average is dark");
 }
 
 void test_smooth_headroom_and_no_washout() {
@@ -125,22 +137,22 @@ void test_gloss_and_specular_lobe() {
     float grey_wall = fallback_gloss({0.45f, 0.48f, 0.45f});
     float armor = fallback_gloss({0.65f, 0.60f, 0.55f});
     float white_wall = fallback_gloss({0.90f, 0.90f, 0.90f});
-    check(dark_cloth < 0.10f, "dark cloth fallback gloss stays low");
+    check(dark_cloth < 0.08f, "dark cloth fallback gloss stays low");
     check(red_blood < grey_wall, "saturated surfaces have less fallback gloss than neutral metal");
-    check(grey_wall > 0.18f && grey_wall < 0.32f, "mid-grey industrial wall has restrained sheen");
-    check(armor > grey_wall && armor < 0.42f, "neutral armor plates stay brushed rather than chrome");
-    check(white_wall <= 0.50f, "white painted wall fallback gloss never approaches mirror");
+    check(grey_wall > 0.12f && grey_wall < 0.25f, "mid-grey industrial wall has restrained sheen");
+    check(armor > grey_wall && armor < 0.34f, "neutral armor plates stay brushed rather than chrome");
+    check(white_wall <= 0.40f, "white painted wall fallback gloss never approaches mirror");
 
-    // Authored iPad specular map preserves strong matte-vs-metallic contrast without overshooting 1.0.
+    // Authored iPad specular map preserves strong matte-vs-metallic contrast without overshooting.
     float ip_zero = authored_gloss(0.0f);
     float ip_matte = authored_gloss(0.15f);
     float ip_metal = authored_gloss(0.80f);
     float ip_peak = authored_gloss(1.0f);
     check(ip_zero == 0.0f, "authored spec map 0 is strictly matte");
-    check(ip_matte < 0.06f, "authored low spec map suppresses noise on matte cloth/rust");
+    check(ip_matte < 0.04f, "authored low spec map suppresses noise on matte cloth/rust");
     check(ip_metal > white_wall, "authored high spec map shines clearly above fallback ceiling");
-    check(ip_peak <= 0.95f, "authored peak spec map stays below 1.0");
-    check(ip_metal / std::max(ip_matte, 1e-4f) > 10.0f, "authored spec map preserves strong material separation");
+    check(ip_peak <= 0.80f, "authored peak spec map stays well below 1.0");
+    check(ip_metal / std::max(ip_matte, 1e-4f) > 14.0f, "authored spec map preserves strong material separation");
 
     // Gloss-responsive Blinn-Phong exponent tightens specular peaks on shiny surfaces.
     check(specular_exponent(0.0f) == kSpecExpMin, "matte exponent starts at kSpecExpMin");
