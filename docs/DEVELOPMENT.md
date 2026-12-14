@@ -48,53 +48,11 @@ from public, asset-free tests.
 
 ## Building from source
 
-`external/dynarmic` is a clone of https://github.com/dafioram/dynarmic with its submodules
-`fmt mcl robin-map xbyak zycore zydis` checked out (both platforms).
-
-### Windows (MSYS2 MINGW64)
-
-```
-pacman -S mingw-w64-x86_64-{gcc,cmake,ninja,SDL2,zlib}
-git submodule update --init --recursive
-cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
-ninja -C build
-```
-
-The Windows build statically links SDL2 and the compiler runtimes, so those DLLs do not need to be
-shipped separately. Windows system libraries and a working OpenGL driver are still required.
-
-The installer (`installer/installer.cpp`, a small Win32 program with the checked `deadspace.exe` and
-notices embedded as resources, and `src/apk.cpp` for the import) is built manually from an exact tagged
-checkout; see [RELEASING.md](RELEASING.md).
-
-### Linux (x86-64)
-
-```
-sudo apt install build-essential cmake ninja-build libsdl2-dev zlib1g-dev libgl-dev
-git submodule update --init --recursive
-cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
-ninja -C build
-```
-
-The application build above needs SDL2, OpenGL and Dynarmic. For a lightweight test-only build that
-needs none of them, see [Asset-free tests](#asset-free-tests).
+See [BUILD.md](BUILD.md) for platform build instructions (Windows MSYS2, Linux x86-64/ARM64, macOS Apple Silicon), submodule setup, portable staging, and the lightweight test-only build.
 
 ## Asset-free tests
 
-The test-only build needs a C++20 compiler, CMake, Python 3.8+ and zlib development
-files. It does not need SDL2, OpenGL, Dynarmic, its submodules, or an APK:
-
-```sh
-cmake -S . -B build-tests -DDEADSPACE_BUILD_APP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build build-tests --config Release
-ctest --test-dir build-tests -C Release --output-on-failure
-```
-
-On Windows, use an MSYS2 MinGW/UCRT shell with its compiler and zlib installed.
-The normal application build includes these tests by default; pass
-`-DBUILD_TESTING=OFF` to opt out. Tests keep checks enabled in release builds and
-generate all APK/ELF-like inputs in temporary directories. The generated ELF
-header is deliberately non-executable and contains no game code.
+See [BUILD.md](BUILD.md#asset-free-test-only-build) for configuring and running the test-only build (no SDL2, OpenGL, Dynarmic, submodules, or APK required). The normal application build includes these tests by default (`-DBUILD_TESTING=ON`). Tests keep checks enabled in release builds and generate all APK/ELF-like inputs in temporary directories. The generated ELF header is deliberately non-executable and contains no game code.
 
 Coverage includes the production APK importer (supported layouts and ZIP
 compression, texture-mode markers, missing/invalid/truncated inputs), settings
@@ -155,9 +113,9 @@ declaration-only SDL adapters, not a graphical session or live input backend.
 
 `.github/workflows/build.yml` checks pushes and pull requests, and supports manual
 runs. A private-data policy gate runs before recursive submodule checkout and
-builds. Ubuntu 24.04 and Windows Server 2022 (MSYS2 MINGW64) build the complete
-application and run CTest without any APK, game assets, graphical session or
-credentials for private data.
+builds. Debian 12 containers (`linux-x86_64` and `linux-aarch64`) and Windows
+Server 2022 (MSYS2 MINGW64) build the complete application and run CTest without
+any APK, game assets, graphical session or credentials for private data.
 
 Successful builds upload `deadspace-<platform>-<commit>` development artifacts,
 retained for 14 days. `tools/stage_build.py` creates a **new** staging directory
@@ -181,10 +139,13 @@ write-permission job. The Windows installer stays manual; see [RELEASING.md](REL
 - `src/elf_loader.*`: loads/relocates the ARM shared library, symbolizes addresses
 - `src/hle/`: bionic libc, stdio, printf/scanf, pthreads, liblog, GLES 1.1 -> OpenGL, timing
 - `src/jni/`: JNIEnv/JavaVM tables and host versions of the Java classes the game calls
-- `src/apk.*`: APK (zip) import
+- `src/apk.*`: APK and optional iOS IPA (zip) import
 - `installer/`: the Windows installer / uninstaller
-- `src/render/native.*`, `src/lights.*`: the new renderer: lighting, shadow maps, post-processing
-- `src/texpack.*`: texture packs
+- `src/render/native.*`, `src/lights.*`: the native renderer: lighting, shadow maps, post-processing
+- `src/texpack.*`, `src/ktx_texture.h`, `src/ipad_textures.h`: texture packs (PNG overrides, HD KTX, iPad 2 HD diffuse/specular maps)
+- `src/native_audio.*`, `src/sps_decode.h`: native SDL2 audio mixer and EA XAS1 `.sps`/`.sph` decoder
+- `src/survival_mode.*`: Survival mode arenas, wave progression, and credit banking
+- `src/high_fps_physics.h`: high-FPS Bullet lockstep and zero-G landing guard
 - `src/input.*`, `src/menu_nav.*`: keyboard, mouse and controller; menu navigation
 - `src/sbin.*`, `src/sound_base_patch.*`, `src/game_patches.*`: patches the game's menu data (SBIN databases: the
   extra Options pages, keyboard / controller wording, the main menu's Quit button) and repairs broken dialogue chains
@@ -201,9 +162,3 @@ write-permission job. The Windows installer stays manual; see [RELEASING.md](REL
 - `tools/audio_subtitles.py`: inspects and audits `soundBase.sb`, `subtitles.sb`, and `.sps`/`.sph` audio, exports
   EA XAS1 `.sps` clips or full chains to `.wav`/`.mp3`, and exports subtitles to `.srt`/`.txt` (see
   [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md))
-
-## Commit attribution
-
-Commits made for this fork should name David as author with
-`5838258+dafioram@users.noreply.github.com`. AI-assisted commits may include a
-`Co-authored-by` trailer; do not replace the user's authorship.

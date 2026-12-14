@@ -1,6 +1,6 @@
 # Installation, saves and requirements
 
-Detailed install notes. The short version is in the [README](../README.md). Building from source is in [DEVELOPMENT.md](DEVELOPMENT.md#building-from-source).
+Detailed install notes. The short version is in the [README](../README.md). Building from source is in [BUILD.md](BUILD.md).
 
 ## Installing (Windows)
 
@@ -74,7 +74,7 @@ are built on Debian 12 (`glibc 2.36+`); the ARM64 build supports 4 KiB, 16 KiB a
 
 The Linux ZIP is not an AppImage or a fully static binary; it needs compatible host libraries
 and a working desktop OpenGL driver. If your distribution's runtime is older than Debian 12 (`glibc 2.36`),
-see [Building from source](DEVELOPMENT.md#building-from-source) to build against your system's libraries.
+see [Building from source](BUILD.md#linux-x86-64-and-arm64) to build against your system's libraries.
 Controls and game-data/profile options are the same as on Windows. By default, `gamedata/`,
 `userdata/` and mods live beside the extracted executable.
 

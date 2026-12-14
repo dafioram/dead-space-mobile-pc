@@ -16,7 +16,7 @@ dependency notices, exact tag/commit information and per-file checksums. They
 contain no APKs, game libraries, assets, saves, recordings or private fixtures.
 Windows is a standalone executable; Linux builds run in Debian 12 containers
 (`glibc 2.36+`) and require the host SDL2/OpenGL/zlib/runtime libraries
-documented in the build instructions; macOS builds run on `macos-15` (Apple
+documented in the [build instructions](BUILD.md); macOS builds run on `macos-15` (Apple
 Silicon) and bundle non-system dylibs under `lib/` (ad-hoc signed). The Linux
 and macOS ZIPs preserve the executable file mode.
 
