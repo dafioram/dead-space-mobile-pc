@@ -40,9 +40,8 @@ block it until you clear the download quarantine attribute.
   **Options > Graphics**, and `renderer = native` in `port_settings.ini` stay in **Legacy** mode).
   Full resolution, MSAA, HD texture packs, Modern controls, and audio remain available.
   A future release will add an OpenGL Core Profile backend to unlock the Native renderer on macOS.
-- **Verbose logging is ON by default:** `deadspace.log` (written beside `deadspace`) automatically includes
-  verbose startup, macOS version/page-size, Retina drawable size, OpenGL limits, input, audio, and save/load
-  diagnostics so testers do not need to pass `--verbose`.
+- **Logging:** `deadspace.log` (written beside `deadspace`) records startup, display, input, audio, and
+  save/load information. Pass `--verbose` (or `-v`) if you need full debug diagnostics for a bug report.
 - **Saves and settings** live in `userdata/` beside `deadspace`. Use `--no-save` if you want a disposable
   test session that leaves `userdata/` untouched.
 

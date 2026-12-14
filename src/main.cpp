@@ -238,10 +238,6 @@ int main(int argc, char** argv) {
     int survival_arg = 0;
     bool crash_test = false;
     bool dump_png = false;
-#ifdef __APPLE__
-    // Playtest macOS builds default to verbose logging so testers' logs include full diagnostics.
-    logging::g_verbose = true;
-#endif
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
@@ -368,7 +364,7 @@ int main(int argc, char** argv) {
     if (logfile.empty()) logfile = base + "deadspace.log";
     logging::open_file(logfile.c_str());
 #ifdef __APPLE__
-    LOGI("macOS ARM64 playtest build: Legacy renderer only (Native renderer disabled); verbose logging enabled by default");
+    LOGI("macOS ARM64 playtest build: Legacy renderer only (Native renderer disabled)");
 #endif
     render::set_vertex_prep_optimized(optimized_native_prep);
     LOGI("native CPU prep: mode=%s (Native renderer only; no cross-draw geometry caching)",
@@ -523,6 +519,10 @@ int main(int argc, char** argv) {
         LOGE("SDL_CreateWindow: %s", SDL_GetError());
         return 1;
     }
+    // SDL2 / sdl2-compat enables text input by default, which triggers macOS's
+    // Press-and-Hold character accent picker when holding movement keys (W/A/S/D).
+    // The debug console enables text input only while open.
+    SDL_StopTextInput();
     SDL_GLContext gl = SDL_GL_CreateContext(win);
     if (!gl) {
         LOGE("SDL_GL_CreateContext: %s", SDL_GetError());
@@ -673,6 +673,20 @@ int main(int argc, char** argv) {
             if (menu_nav::event(e, input::controls_active())) continue;
             switch (e.type) {
             case SDL_QUIT: g_quit = true; break;
+#ifdef __APPLE__
+            case SDL_WINDOWEVENT:
+                if (e.window.event == SDL_WINDOWEVENT_SHOWN ||
+                    e.window.event == SDL_WINDOWEVENT_EXPOSED ||
+                    e.window.event == SDL_WINDOWEVENT_RESIZED ||
+                    e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+                    e.window.event == SDL_WINDOWEVENT_RESTORED) {
+                    // Re-sync macOS NSOpenGLContext with the updated Cocoa/Metal drawable.
+                    if (SDL_GL_MakeCurrent(win, gl) != 0)
+                        LOGW("SDL_GL_MakeCurrent after window event %u failed: %s",
+                             unsigned(e.window.event), SDL_GetError());
+                }
+                break;
+#endif
             case SDL_MOUSEBUTTONDOWN:
                 if (e.button.button == SDL_BUTTON_LEFT && to_game(e.button.x, e.button.y, gx, gy)) {
                     if (survival::click(gx, gy) || patches::options_click(gx, gy) || menu_nav::click(gx, gy)) break;
@@ -816,8 +830,18 @@ int main(int argc, char** argv) {
                 save_screenshot(dir + "/frame_" + std::to_string(frames) + ".bmp", g_config.screen_w, g_config.screen_h);
             }
         patches::frame();
-        hle::present_end(win_w, win_h);
-        SDL_GL_SwapWindow(win);
+#ifdef __APPLE__
+        if (frames == 1) {
+            // Ensure macOS NSOpenGLContext attaches to the backing layer after the first event pump.
+            if (SDL_GL_MakeCurrent(win, gl) != 0)
+                LOGW("initial frame SDL_GL_MakeCurrent failed: %s", SDL_GetError());
+        }
+#endif
+        SDL_GL_GetDrawableSize(win, &win_w, &win_h);
+        if (win_w > 0 && win_h > 0) {
+            hle::present_end(win_w, win_h);
+            SDL_GL_SwapWindow(win);
+        }
         if (frames % 600 == 0) LOGD("frame %llu", (unsigned long long)frames);
         if (exit_frame && frames >= exit_frame) g_quit = true;
 

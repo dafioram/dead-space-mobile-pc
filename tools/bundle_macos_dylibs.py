@@ -100,6 +100,20 @@ def collect_cellar_licenses(real_dylib, license_dir):
             shutil.copy2(item, dest_dir / item.name)
 
 
+def sdl3_search_dirs(real_src):
+    """Return directories to search for libSDL3.dylib alongside a Cellar sdl2-compat dylib."""
+    dirs = []
+    parts = real_src.parts
+    if "Cellar" in parts:
+        idx = parts.index("Cellar")
+        if idx > 0:
+            dirs.append(Path(*parts[:idx]) / "lib")
+    for lib_root in SEARCH_LIB_DIRS:
+        if lib_root not in dirs:
+            dirs.append(lib_root)
+    return dirs
+
+
 def ensure_writable(path):
     mode = path.stat().st_mode
     if not (mode & stat.S_IWUSR):
@@ -122,9 +136,9 @@ def bundle(binary, lib_dir, license_dir=None):
     bundled = {}
     queue = deque()
 
-    def register_dep(dep, owner_source, owner_rpaths):
+    def register_dep(dep, owner_source, owner_rpaths, *, bundle_name=None):
         real_src = resolve_dep_path(dep, owner_source, owner_rpaths)
-        name = Path(dep).name
+        name = bundle_name or Path(dep).name
         if name not in bundled:
             dst = lib_dir / name
             shutil.copy2(real_src, dst)
@@ -164,13 +178,26 @@ def bundle(binary, lib_dir, license_dir=None):
                 ["install_name_tool", "-change", dep, f"@loader_path/{child_name}", str(dst)],
                 check=True,
             )
-        # Homebrew's sdl2-compat dlopen()s libSDL3.0.dylib at runtime rather than declaring LC_LOAD_DYLIB.
-        if "sdl2-compat" in real_src.parts and "libSDL3.0.dylib" not in bundled:
-            for lib_root in SEARCH_LIB_DIRS:
-                sdl3 = lib_root / "libSDL3.0.dylib"
-                if sdl3.exists():
-                    register_dep(str(sdl3), real_src, dep_rpaths)
+        # Homebrew's sdl2-compat dlopen()s @loader_path/libSDL3.dylib at runtime rather than
+        # declaring LC_LOAD_DYLIB. Copy the resolved binary directly as libSDL3.dylib (no symlinks,
+        # because stage_build.py rejects symlinks in staged packages).
+        if "sdl2-compat" in real_src.parts and "libSDL3.dylib" not in bundled:
+            search_dirs = sdl3_search_dirs(real_src)
+            found_sdl3 = False
+            for lib_root in search_dirs:
+                for candidate_name in ("libSDL3.dylib", "libSDL3.0.dylib"):
+                    sdl3 = lib_root / candidate_name
+                    if sdl3.exists():
+                        register_dep(str(sdl3), real_src, dep_rpaths, bundle_name="libSDL3.dylib")
+                        found_sdl3 = True
+                        break
+                if found_sdl3:
                     break
+            if not found_sdl3:
+                raise FileNotFoundError(
+                    f"sdl2-compat ({real_src}) requires libSDL3.dylib, but neither libSDL3.dylib "
+                    f"nor libSDL3.0.dylib was found in {[str(d) for d in search_dirs]}"
+                )
 
     # Ad-hoc sign bundled dylibs first, then the main executable (mandatory on Apple Silicon).
     for name, (dst, _) in sorted(bundled.items()):

@@ -149,6 +149,10 @@ add_test(NAME build_staging COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}" -p test_staging.py -v)
 set_tests_properties(build_staging PROPERTIES TIMEOUT 60)
 
+add_test(NAME macos_dylib_bundling COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${CMAKE_CURRENT_SOURCE_DIR}" -p test_bundle_macos_dylibs.py -v)
+set_tests_properties(macos_dylib_bundling PROPERTIES TIMEOUT 60)
+
 add_test(NAME release_packaging COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}" -p test_release_package.py -v)
 set_tests_properties(release_packaging PROPERTIES TIMEOUT 60)
