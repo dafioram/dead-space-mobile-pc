@@ -60,6 +60,18 @@ jobs:
           otool -L build/deadspace
           python3 tools/stage_build.py --platform macos-arm64 --build-dir build --macos-lib-dir build/macos-libs --macos-license-dir build/macos-licenses --output release/staging
           ./release/staging/deadspace --help
+          DYLD_LOG="$(DYLD_PRINT_LIBRARIES=1 ./release/staging/deadspace --help 2>&1)"
+          grep -E 'libSDL|homebrew|usr/local' <<< "$DYLD_LOG" || true
+          if grep -qE '/opt/homebrew/|/usr/local/' <<< "$DYLD_LOG"; then
+            echo "ERROR: staged deadspace loaded an unbundled Homebrew/local dylib" >&2
+            exit 1
+          fi
+          if [ -f release/staging/lib/libSDL3.dylib ]; then
+            grep -Fq "release/staging/lib/libSDL3.dylib" <<< "$DYLD_LOG" || {
+              echo "ERROR: bundled libSDL3.dylib was not loaded from release/staging/lib" >&2
+              exit 1
+            }
+          fi
           python3 tools/check_assets.py --package release/staging
       - name: Upload only the checked staging directory
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
