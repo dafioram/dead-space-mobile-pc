@@ -262,6 +262,13 @@ void test_char_signedness_and_fixed_width_abi() {
                 !render::gl_caps::parse_positive_int("999999999999", parsed) &&
                 render::gl_caps::parse_positive_int("640", parsed) && parsed == 640,
             "parse_positive_int rejects zero/negative/malformed values and accepts positive integers");
+    require(render::gl_caps::is_context_lost(0x0507u) && !render::gl_caps::is_context_lost(0x0502u),
+            "is_context_lost matches GL_CONTEXT_LOST (0x0507) only");
+    require(std::string(render::gl_caps::gl_error_name(0x0507u)) == "GL_CONTEXT_LOST" &&
+                std::string(render::gl_caps::gl_error_name(0x0502u)) == "GL_INVALID_OPERATION" &&
+                std::string(render::gl_caps::gl_error_name(0x0506u)) == "GL_INVALID_FRAMEBUFFER_OPERATION" &&
+                std::string(render::gl_caps::gl_error_name(0x9999u)) == "GL_UNKNOWN_ERROR",
+            "gl_error_name maps standard OpenGL error codes cleanly");
 }
 
 }  // namespace

@@ -123,4 +123,23 @@ inline void clamp_render_target_dims(int& w, int& h, int max_dim) {
     h = std::max(1, std::min(max_dim, int(std::floor(h * scale))));
 }
 
+constexpr unsigned kGlContextLost = 0x0507u;
+
+inline bool is_context_lost(unsigned err) { return err == kGlContextLost; }
+
+inline const char* gl_error_name(unsigned err) {
+    switch (err) {
+    case 0x0000u: return "GL_NO_ERROR";
+    case 0x0500u: return "GL_INVALID_ENUM";
+    case 0x0501u: return "GL_INVALID_VALUE";
+    case 0x0502u: return "GL_INVALID_OPERATION";
+    case 0x0503u: return "GL_STACK_OVERFLOW";
+    case 0x0504u: return "GL_STACK_UNDERFLOW";
+    case 0x0505u: return "GL_OUT_OF_MEMORY";
+    case 0x0506u: return "GL_INVALID_FRAMEBUFFER_OPERATION";
+    case kGlContextLost: return "GL_CONTEXT_LOST";
+    default: return "GL_UNKNOWN_ERROR";
+    }
+}
+
 }  // namespace render::gl_caps

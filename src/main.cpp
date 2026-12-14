@@ -532,11 +532,17 @@ int main(int argc, char** argv) {
     host_diagnostics::display(win);
     hle::gles_init_host();
     {
-        while (glGetError() != GL_NO_ERROR) {}
+        auto drain_err = []() {
+            for (int i = 0; i < 16; i++) {
+                GLenum e = glGetError();
+                if (e == GL_NO_ERROR || render::gl_caps::is_context_lost(e)) break;
+            }
+        };
+        drain_err();
         GLint max_tex = 0, max_rb = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
         glGetIntegerv(0x84E8 /*GL_MAX_RENDERBUFFER_SIZE*/, &max_rb);
-        while (glGetError() != GL_NO_ERROR) {}
+        drain_err();
         LOGD("host GL limits: max_texture_size=%d max_renderbuffer_size=%d", max_tex, max_rb);
         int max_dim = (max_tex > 0 && max_rb > 0) ? std::min(max_tex, max_rb) : std::max(max_tex, max_rb);
         int orig_w = g_config.screen_w, orig_h = g_config.screen_h;
