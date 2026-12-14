@@ -35,7 +35,8 @@ Game files and profiles:
 
 Display and graphics:
   --width W --height H       Game resolution (default: desktop resolution).
-  --fullscreen              Start in borderless fullscreen.
+  --windowed                Start in a resizable window (default: borderless fullscreen).
+  --fullscreen              Start in borderless fullscreen (default; kept for compatibility).
   --fps N                   Frame cap for this run; 0 = unlimited.
   --native-prep MODE         optimized (default) or reference; Native CPU vertices/
                              normals only. Does not select or change Legacy renderer.
@@ -47,6 +48,7 @@ Logging:
   -v, --verbose             Verbose logging.
   --log FILE                Main log destination (default: beside executable).
   --trace-input             Trace native player/HUD input events.
+  --trace-jni               Trace JNI lookups and Java method calls.
 
 Developer options (see docs/debug_menu.md):
   --dev DIR                 Enable the file-command interface in DIR.

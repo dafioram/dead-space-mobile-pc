@@ -161,7 +161,7 @@ struct PadCombatFlags {
 };
 
 // Controller combat button dispatch:
-//   - Modern (RT/R2 = fire + stomp, RB/R1 = melee + alt_fire):
+//   - Modern (RT/R2 = fire + melee, RB/R1 = stomp + alt_fire):
 //     Held-object priority comes first: fire or melee button throws regardless of aiming,
 //     never also shooting, stomping, swinging or switching mode.
 //     Outside kinesis: fire and alt_fire require aiming; stomp and melee require weapon lowered.
@@ -209,6 +209,11 @@ inline bool update_run_toggle(bool current_toggle, bool moving, bool aim_held) {
 
 inline bool resolve_run_requested(bool hold_run, bool run_toggle, bool moving_forward, bool aim_held) {
     return (hold_run || run_toggle) && moving_forward && !aim_held;
+}
+
+// Vertical camera look inversion driven by native Options > Camera > Invert Y Axis (default off).
+inline float apply_invert_y(float dy, bool invert_y) {
+    return invert_y ? -dy : dy;
 }
 
 // Aim-hold synchronization between physical RMB/LT state and native weapon state:

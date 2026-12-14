@@ -1,7 +1,8 @@
 # Dead Space (2011 mobile) — native PC port
 
 An unofficial, fan-made port of EA / IronMonkey's 2011 Android game *Dead Space* (set between *Dead Space*
-and *Dead Space 2*) for Windows (x86-64) and Linux (x86-64 and ARM64). This project is a high-level
+and *Dead Space 2*) for Windows (x86-64), Linux (x86-64 and ARM64), and macOS (Apple Silicon, Legacy
+renderer). This project is a high-level
 emulation (HLE) binary loader (often called an Android `.so` loader or compatibility wrapper), paired with
 the **dynarmic** CPU JIT and a custom PC enhancement layer built on SDL2 and desktop OpenGL — no full
 Android emulator needed. It runs the game's original 32-bit ARM code directly and includes patches to fix
@@ -23,7 +24,7 @@ which may be older; check the release notes and the included `BUILD_INFO.txt`.
 - New Game+
 - Checkpoint save system, and works with original saved games
 - Runs smoothly on low-end desktops
-- Windows (x86-64) and Linux (x86-64 / ARM64) support
+- Windows (x86-64), Linux (x86-64 / ARM64), and macOS (Apple Silicon, Legacy renderer) support
 - Optional Native renderer: dynamic lights, shadows, ambient occlusion, bloom, anti-aliasing, texture packs (PNG and Reanimated HD KTX1)
 - Higher frame rates, skippable cutscenes, Quit button, extended Options menu
 - In-game dev options (god mode, spawn enemies, level select, ...)
@@ -49,6 +50,19 @@ chmod +x deadspace
 ./deadspace
 ```
 
+**macOS (Apple Silicon):** download `deadspace-TAG-macos-arm64-portable.zip` from [Releases](../../releases),
+extract it into a writable folder, clear Gatekeeper quarantine (ad-hoc signed build), and run:
+
+```sh
+xattr -dr com.apple.quarantine .
+chmod +x deadspace
+./deadspace --apk "$HOME/Games/game.apk"   # first run only
+./deadspace
+```
+
+macOS builds run on Apple Silicon (M1–M4, macOS 15+) with SDL2 bundled in `lib/` (no Homebrew required) and
+use the Legacy renderer only for now. See [docs/MACOS_PLAYTEST.md](docs/MACOS_PLAYTEST.md) for macOS notes.
+
 The Windows binaries are not code-signed, so Windows or your antivirus may warn about an unknown
 publisher or report a false positive.
 
@@ -63,7 +77,7 @@ More detail (updating, uninstalling, portable mode, isolated APK testing, Linux 
 
 | Component | Legacy mode (minimum) | Native renderer (optional) |
 | --- | --- | --- |
-| **OS** | Windows 10/11 (64-bit) or Linux x86-64 / ARM64 (Debian 12 / `glibc 2.36+`; 4/16/64 KiB ARM64 pages) | Same |
+| **OS** | Windows 10/11 (64-bit), Linux x86-64 / ARM64 (Debian 12 / `glibc 2.36+`; 4/16/64 KiB ARM64 pages), or macOS 15+ (Apple Silicon) | Windows 10/11 (64-bit) or Linux x86-64 / ARM64 (not yet available on macOS) |
 | **CPU** | Dual-core 64-bit x86-64 (~2.0 GHz+; SSE4.1/4.2 helpful for JIT) or ARM64 (ARMv8-A) | Same (quad-core recommended for high frame rates / HD texture decoding) |
 | **RAM** | 2 GB minimum (4 GB recommended; ~300–500 MB committed in practice, 4 GiB virtual address space reserved) | 4 GB recommended (more with HD texture packs) |
 | **GPU** | OpenGL 2.1 Compatibility Profile with FBO support (e.g. Intel HD 2000/3000, GeForce 8-series, Radeon HD 2000+, or software Mesa `llvmpipe` at lower resolution) | OpenGL 3.0+ Compatibility Profile (OpenGL 3.3–4.6 unlocks all Native effects) |
@@ -94,7 +108,7 @@ keyboard, mouse and controller bindings, or [docs/CONTROLS.md](docs/CONTROLS.md)
 
 ## Common options
 
-`--apk FILE`, `--game-dir DIR`, `--fullscreen`, `--width W --height H`, `--fps N`, `--msaa N`,
+`--apk FILE`, `--game-dir DIR`, `--windowed`, `--width W --height H`, `--fps N`, `--msaa N`,
 `--data DIR`, `--no-save`, `--unlock-hard`, `--log FILE`, `--verbose`. Run `deadspace --help` for the
 full list.
 
@@ -106,28 +120,18 @@ full list.
 - **Crash or bug:** open an [issue](../../issues) and include your `deadspace.log` (and `crash.dmp` on
   Windows). Logs can contain personal paths; never attach APKs, game assets, saves or dumps to a public issue.
 
-## Status and roadmap
+## Status
 
-Play-tested start to finish on a low-end Windows PC with no major issues, and no known way to crash it
-through normal play. Linux has had much less testing. There are a few minor graphical and audio glitches
-that are infrequent and don't affect gameplay. New Game+ works but is not extensively tested.
-Linux tested with X11 on Linux Mint 22.3, Wayland on Ubuntu 26.04, and ARM64 Debian (including software
-Mesa `llvmpipe` on Android).
-
-Rough order, not firm:
-
-1. Address graphical and audio glitches
-2. Polish the Linux (x86-64 and ARM64) versions
-3. Mac ARM builds
-4. More New Game+ testing
-5. Fully understand the save game structure
-6. More save content
-7. iOS version
-8. Mods and enhancements
+Play-tested start to finish on a low-end Windows PC and an Apple Silicon Mac (Legacy renderer) with no
+major issues, and no known way to crash it through normal play. Linux has had much less testing. There
+are a few minor graphical and audio glitches that are infrequent and don't affect gameplay. New Game+
+works but is not extensively tested. Linux tested with X11 on Linux Mint 22.3, Wayland on Ubuntu 26.04,
+and ARM64 Debian (including software Mesa `llvmpipe` on Android).
 
 ## More documentation
 
 - [Installation, saves and uninstalling](docs/INSTALL.md)
+- [macOS Apple Silicon guide](docs/MACOS_PLAYTEST.md)
 - [Controls configuration, Classic Port preset and input internals](docs/CONTROLS.md)
 - [Rendering: renderers, performance and Native effects](docs/RENDERING.md), [Native preparation](docs/NATIVE_PREPARATION.md)
 - [Debug views, console, command line and developer interface](docs/debug_menu.md)

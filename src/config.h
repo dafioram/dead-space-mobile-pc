@@ -8,7 +8,7 @@ struct Config {
     float dpi = 240.0f;
     std::string language = "en";
     std::string locale = "en_US";
-    bool fullscreen = false;
+    bool fullscreen = true;
 };
 
 extern Config g_config;
