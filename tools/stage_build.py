@@ -168,7 +168,7 @@ def main():
     if args.platform == "macos-arm64":
         runtime_note = (
             "macOS Apple Silicon (arm64) EXPERIMENTAL PLAYTEST build: Legacy renderer only (Native renderer disabled), "
-            "verbose logging enabled by default, supports 16384-byte host pages, bundles non-system dylibs in lib/ "
+            "supports 16384-byte host pages, bundles non-system dylibs in lib/ "
             "(ad-hoc signed; clear Gatekeeper quarantine with: xattr -dr com.apple.quarantine .). See docs/MACOS_PLAYTEST.md.\n"
         )
     elif args.platform == "linux-aarch64":

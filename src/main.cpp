@@ -234,10 +234,6 @@ int main(int argc, char** argv) {
     int msaa_arg = -1;
     bool crash_test = false;
     bool dump_png = false;
-#ifdef __APPLE__
-    // Playtest macOS builds default to verbose logging so testers' logs include full diagnostics.
-    logging::g_verbose = true;
-#endif
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
@@ -348,7 +344,7 @@ int main(int argc, char** argv) {
     if (logfile.empty()) logfile = base + "deadspace.log";
     logging::open_file(logfile.c_str());
 #ifdef __APPLE__
-    LOGI("macOS ARM64 playtest build: Legacy renderer only (Native renderer disabled); verbose logging enabled by default");
+    LOGI("macOS ARM64 playtest build: Legacy renderer only (Native renderer disabled)");
 #endif
     render::set_vertex_prep_optimized(optimized_native_prep);
     LOGI("native CPU prep: mode=%s (Native renderer only; no cross-draw geometry caching)",
@@ -483,6 +479,10 @@ int main(int argc, char** argv) {
         LOGE("SDL_CreateWindow: %s", SDL_GetError());
         return 1;
     }
+    // SDL2 / sdl2-compat enables text input by default, which triggers macOS's
+    // Press-and-Hold character accent picker when holding movement keys (W/A/S/D).
+    // The debug console enables text input only while open.
+    SDL_StopTextInput();
     SDL_GLContext gl = SDL_GL_CreateContext(win);
     if (!gl) {
         LOGE("SDL_GL_CreateContext: %s", SDL_GetError());
