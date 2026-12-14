@@ -202,6 +202,11 @@ inline bool resolve_run_requested(bool hold_run, bool run_toggle, bool moving_fo
     return (hold_run || run_toggle) && moving_forward && !aim_held;
 }
 
+// Vertical camera look inversion driven by native Options > Camera > Invert Y Axis (default off).
+inline float apply_invert_y(float dy, bool invert_y) {
+    return invert_y ? -dy : dy;
+}
+
 // Aim-hold synchronization between physical RMB/LT state and native weapon state:
 // - While aim is held, once the player returns to normal locomotion (state 0) with the weapon
 //   lowered (e.g. after a 180 quick turn or kinesis release), request a raise-only action.

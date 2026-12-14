@@ -436,6 +436,14 @@ void test_dynamic_control_prompts() {
     require(u16.size() == 3 && u16[1] == '?', "Malformed UTF-8 byte becomes '?'");
 }
 
+void test_invert_y_policy() {
+    require(input::apply_invert_y(12.5f, false) == 12.5f && input::apply_invert_y(-7.0f, false) == -7.0f,
+            "disabled Invert Y leaves vertical look unchanged");
+    require(input::apply_invert_y(12.5f, true) == -12.5f && input::apply_invert_y(-7.0f, true) == 7.0f,
+            "enabled Invert Y negates vertical look");
+    require(input::apply_invert_y(0.0f, true) == 0.0f, "zero vertical delta stays zero");
+}
+
 }  // namespace
 
 int main() {
@@ -448,7 +456,8 @@ int main() {
         test_playstation_support_and_capabilities();
         test_run_toggle_policy();
         test_dynamic_control_prompts();
-        std::cout << "Control dispatch, prompts, migration, PlayStation, run toggle and weapon cycling tests passed; no game executed\n";
+        test_invert_y_policy();
+        std::cout << "Control dispatch, prompts, migration, PlayStation, run toggle, invert Y and weapon cycling tests passed; no game executed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
