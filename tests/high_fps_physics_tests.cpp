@@ -94,7 +94,7 @@ void test_zero_g_jump_unobstructed_glides_without_early_snap() {
     // Unobstructed 72 fps approach (dt=14ms -> 0.084m/frame) must never snap early.
     float dist = 1.50f;
     for (int f = 0; f < 25 && dist > 0.0f; ++f) {
-        auto d = tracker.evaluate(kPlayer, 3u, kTarget, 14, kSpeed, dist);
+        auto d = tracker.evaluate(kPlayer, high_fps_physics::kJumpStateLanding, kTarget, 14, kSpeed, dist);
         require(!d.snap && d.dt_ms == 14, "unobstructed 72 fps landing glides without intervention");
         dist -= 0.014f * kSpeed;
     }
@@ -113,7 +113,7 @@ void test_zero_g_jump_stalled_hover_at_high_fps_recovers() {
         int elapsed_ms = 0;
         int stalled_frames = 0;
         for (int f = 0; f < 100; ++f) {
-            auto d = tracker.evaluate(kPlayer, 3u, kTarget, dt_ms, kSpeed, 0.18f);
+            auto d = tracker.evaluate(kPlayer, high_fps_physics::kJumpStateLanding, kTarget, dt_ms, kSpeed, 0.18f);
             if (f > 0) {
                 elapsed_ms += dt_ms;
                 stalled_frames += 1;
@@ -135,25 +135,27 @@ void test_zero_g_jump_stalled_hover_at_high_fps_recovers() {
     // A single slow hitch frame inside snap_reach must NOT snap prematurely (needs kJumpStallMinFrames).
     {
         high_fps_physics::ZeroGJumpArrival hitch_tracker;
-        auto init = hitch_tracker.evaluate(kPlayer, 3u, kTarget, 14, kSpeed, 0.42f);
+        auto init = hitch_tracker.evaluate(kPlayer, high_fps_physics::kJumpStateLanding, kTarget, 14, kSpeed, 0.42f);
         require(!init.snap, "initial frame inside reach records baseline");
-        auto hitch = hitch_tracker.evaluate(kPlayer, 3u, kTarget, 60, kSpeed, 0.42f);
+        auto hitch = hitch_tracker.evaluate(kPlayer, high_fps_physics::kJumpStateLanding, kTarget, 60, kSpeed, 0.42f);
         require(!hitch.snap && hitch.dt_ms == 60, "single 60ms hitch frame does not trigger stall snap");
     }
 
     // Far from target (> kMaxJumpSnapRange) must NEVER snap across a room even if blocked.
     high_fps_physics::ZeroGJumpArrival far_tracker;
     for (int f = 0; f < 60; ++f) {
-        auto d = far_tracker.evaluate(kPlayer, 2u, kPlayer + high_fps_physics::kPlayerJumpFlightTargetOffset,
-                                      14, kSpeed, 2.5f);
+        auto d = far_tracker.evaluate(kPlayer, high_fps_physics::kJumpStateFlight,
+                                      kPlayer + high_fps_physics::kPlayerJumpFlightTargetOffset, 14, kSpeed, 2.5f);
         require(!d.snap && d.dt_ms == 14, "mid-room distance never triggers landing snap");
     }
 
     // Leaving jump state or changing target resets the stall timer and frame count.
     high_fps_physics::ZeroGJumpArrival reset_tracker;
-    for (int f = 0; f < 3; ++f) reset_tracker.evaluate(kPlayer, 3u, kTarget, 14, kSpeed, 0.18f);
-    reset_tracker.evaluate(kPlayer, 0u, kTarget, 14, kSpeed, 0.18f);
-    auto after_reset = reset_tracker.evaluate(kPlayer, 3u, kTarget, 14, kSpeed, 0.18f);
+    for (int f = 0; f < 3; ++f)
+        reset_tracker.evaluate(kPlayer, high_fps_physics::kJumpStateLanding, kTarget, 14, kSpeed, 0.18f);
+    reset_tracker.evaluate(kPlayer, high_fps_physics::kJumpStateIdle, kTarget, 14, kSpeed, 0.18f);
+    auto after_reset =
+        reset_tracker.evaluate(kPlayer, high_fps_physics::kJumpStateLanding, kTarget, 14, kSpeed, 0.18f);
     require(!after_reset.snap, "reset clears accumulated stall time and frame count");
 }
 
@@ -168,14 +170,16 @@ void test_zero_g_jump_waits_for_landing_orientation_and_anim() {
     high_fps_physics::ZeroGJumpArrival tracker;
     for (int f = 0; f < 150; ++f) {
         const float dist = f < 50 ? (0.34f + 0.0018f * float(f)) : (0.43f - 0.0025f * float(f - 50));
-        auto d = tracker.evaluate(kPlayer, 3u, kTarget, 4, kSpeed, dist, /*ready_to_complete=*/false);
+        auto d = tracker.evaluate(kPlayer, high_fps_physics::kJumpStateLanding, kTarget, 4, kSpeed, dist,
+                                  /*ready_to_complete=*/false);
         require(!d.snap && d.dt_ms == 4, "landing must not snap while orientation/anim is still running");
     }
 
     // Once orientation and landing animation finish, a genuinely blocked landing snaps ONCE.
     bool snapped = false;
     for (int f = 0; f < 40; ++f) {
-        auto d = tracker.evaluate(kPlayer, 3u, kTarget, 4, kSpeed, 0.18f, /*ready_to_complete=*/true);
+        auto d = tracker.evaluate(kPlayer, high_fps_physics::kJumpStateLanding, kTarget, 4, kSpeed, 0.18f,
+                                  /*ready_to_complete=*/true);
         if (d.snap) {
             snapped = true;
             require(float(d.dt_ms) * 0.001f * kSpeed > 0.18f, "post-rotation snap completes arrival cleanly");

@@ -1504,32 +1504,32 @@ void install() {
         f_move = elf::find("_ZN10GameObject13aiMoveTowardsEifRK9btVector3f");
         f_jump && f_move) {
         static u32 g_zero_g_jump_player = 0;
-        static u32 g_zero_g_jump_state = 0;
+        static u32 g_zero_g_jump_state = high_fps_physics::kJumpStateIdle;
         static high_fps_physics::ZeroGJumpArrival g_zero_g_jump_arrival;
 
         auto on_update_jumping = [](cpu::Ctx& c) {
             const u32 player = c.arg(0);
             if (!player || !mem::range_mapped(player + high_fps_physics::kPlayerJumpStateOffset, 4)) {
                 g_zero_g_jump_player = 0;
-                g_zero_g_jump_state = 0;
+                g_zero_g_jump_state = high_fps_physics::kJumpStateIdle;
                 g_zero_g_jump_arrival.reset();
                 return;
             }
             const u32 state = mem::r32(player + high_fps_physics::kPlayerJumpStateOffset);
             g_zero_g_jump_player = player;
             g_zero_g_jump_state = state;
-            if (state != 2u && state != 3u) g_zero_g_jump_arrival.reset();
+            if (!high_fps_physics::is_tracked_jump_state(state)) g_zero_g_jump_arrival.reset();
         };
 
         auto on_ai_move_towards = [](cpu::Ctx& c) {
             const u32 obj = c.arg(0);
             if (!obj || obj != g_zero_g_jump_player) return;
             const u32 state = g_zero_g_jump_state;
-            if (state != 2u && state != 3u) return;
+            if (!high_fps_physics::is_tracked_jump_state(state)) return;
             const u32 target_ptr = c.arg(3);
             const u32 expected_target =
-                obj + (state == 2u ? high_fps_physics::kPlayerJumpFlightTargetOffset
-                                   : high_fps_physics::kPlayerJumpLandTargetOffset);
+                obj + (state == high_fps_physics::kJumpStateFlight ? high_fps_physics::kPlayerJumpFlightTargetOffset
+                                                                   : high_fps_physics::kPlayerJumpLandTargetOffset);
             if (target_ptr != expected_target) return;
             if (!mem::range_mapped(obj + high_fps_physics::kPlayerFlagsOffset, 4) ||
                 !mem::range_mapped(obj + high_fps_physics::kPlayerBodyOffset, 4) ||
@@ -1556,7 +1556,7 @@ void install() {
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             const int dt_ms = int(s32(c.arg(1)));
             bool ready_to_complete = true;
-            if (state == 3u) {
+            if (state == high_fps_physics::kJumpStateLanding) {
                 bool anim_done = true;
                 if (mem::range_mapped(obj + high_fps_physics::kPlayerVisualOffset, 4)) {
                     const u32 visual = mem::r32(obj + high_fps_physics::kPlayerVisualOffset);
@@ -1579,7 +1579,7 @@ void install() {
                     std::memcpy(nrm, mem::host(obj + high_fps_physics::kPlayerJumpNormalOffset), 12);
                     const float up_len = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
                     const float n_len = std::sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
-                    if (up_len > 1e-4f && n_len > 1e-4f) {
+                    if (up_len > high_fps_physics::kMinUnitVectorLen && n_len > high_fps_physics::kMinUnitVectorLen) {
                         const float dot = (up[0] * nrm[0] + up[1] * nrm[1] + up[2] * nrm[2]) / (up_len * n_len);
                         oriented = dot >= high_fps_physics::kJumpOrientReadyDot;
                     }
@@ -1591,7 +1591,7 @@ void install() {
             if (!decision.snap) return;
             c.set_reg(1, u32(decision.dt_ms));
             LOGI("[zero-g] completed stalled jump %s arrival (dist=%.3fm, dt=%dms->%dms)",
-                 state == 2u ? "flight" : "landing", dist, dt_ms, decision.dt_ms);
+                 state == high_fps_physics::kJumpStateFlight ? "flight" : "landing", dist, dt_ms, decision.dt_ms);
         };
 
         if (cpu::hook_entry(f_jump, "GameObjectPlayable::updateJumping", on_update_jumping) &&
