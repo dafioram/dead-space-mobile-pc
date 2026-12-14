@@ -47,6 +47,7 @@ Logging:
   -v, --verbose             Verbose logging.
   --log FILE                Main log destination (default: beside executable).
   --trace-input             Trace native player/HUD input events.
+  --trace-jni               Trace JNI lookups and Java method calls.
 
 Developer options (see docs/debug_menu.md):
   --dev DIR                 Enable the file-command interface in DIR.

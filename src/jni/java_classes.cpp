@@ -174,7 +174,7 @@ void register_java_classes() {
         if (auto m = patches::asset(name)) size = m->size();
         else size = fs::file_size(host_file::path(asset_path(name)), ec);
         if (ec) LOGW("missing asset %s", name.c_str());
-        else LOGD("AssetManager.openFd(%s) -> ok", name.c_str());
+        else if (tracing()) LOGI("AssetManager.openFd(%s) -> ok", name.c_str());
         if (ec) {
             throw_new("java/io/FileNotFoundException", name);
             return JValue{};
@@ -193,7 +193,7 @@ void register_java_classes() {
         if (!arr) return JValue{};
         arr->cls = "[Ljava/lang/String;";
         for (size_t i = 0; i < names.size(); i++) arr->objs[i] = make_string(names[i]);
-        LOGD("AssetManager.list(%s) -> %zu entries", name.c_str(), names.size());
+        if (tracing()) LOGI("AssetManager.list(%s) -> %zu entries", name.c_str(), names.size());
         return JValue::L(new_local(arr));
     });
     def("android/content/res/AssetFileDescriptor", "getLength", [](const ObjPtr& t, auto&, auto&) {

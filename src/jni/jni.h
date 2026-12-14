@@ -75,6 +75,8 @@ u32 vm();
 
 void init();
 void register_java_classes();  // java_classes.cpp
+void set_trace(bool on);
+bool tracing();
 
 // Calls a native method implemented by the game (Java_* export or RegisterNatives).
 // thiz is the object (instance methods) or class (static methods). Runs inside a local frame.
