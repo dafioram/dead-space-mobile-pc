@@ -75,7 +75,8 @@ inline constexpr std::uint32_t kFlagStasis = 0x20000u;
 inline constexpr int kRefJumpDtMs = 34;               // ~30 fps reference arrival window
 inline constexpr float kMinJumpSnapRange = 0.45f;     // covers closed-hatch/lip pushback (e.g. 03_water_02)
 inline constexpr float kMaxJumpSnapRange = 0.75f;     // hard ceiling so a jump can never snap across a room
-inline constexpr int kJumpStallThresholdMs = 100;     // 100 ms of blocked hover near target
+inline constexpr int kJumpStallThresholdMs = 50;      // 50 ms of blocked hover near target
+inline constexpr int kJumpStallMinFrames = 3;         // consecutive stalled frames (guards against single-frame hitches)
 inline constexpr float kJumpProgressEpsilon = 0.005f; // 5 mm of net progress resets stall timer
 
 struct ZeroGJumpDecision {
@@ -96,6 +97,7 @@ public:
         target_addr_ = 0;
         best_dist_ = 0.0f;
         stalled_ms_ = 0;
+        stalled_frames_ = 0;
     }
 
     ZeroGJumpDecision evaluate(std::uint32_t player, std::uint32_t jump_state, std::uint32_t target_addr,
@@ -119,6 +121,7 @@ public:
             target_addr_ = target_addr;
             best_dist_ = dist;
             stalled_ms_ = 0;
+            stalled_frames_ = 0;
             return {dt_ms, false};
         }
 
@@ -128,17 +131,20 @@ public:
         if (dist > snap_reach) {
             if (dist < best_dist_) best_dist_ = dist;
             stalled_ms_ = 0;
+            stalled_frames_ = 0;
             return {dt_ms, false};
         }
 
         if (dist + kJumpProgressEpsilon < best_dist_) {
             best_dist_ = dist;
             stalled_ms_ = 0;
+            stalled_frames_ = 0;
             return {dt_ms, false};
         }
 
         stalled_ms_ += dt_ms;
-        if (stalled_ms_ < kJumpStallThresholdMs) return {dt_ms, false};
+        stalled_frames_ += 1;
+        if (stalled_ms_ < kJumpStallThresholdMs || stalled_frames_ < kJumpStallMinFrames) return {dt_ms, false};
 
         const int needed_ms = std::max(dt_ms, int(std::ceil((dist / speed) * 1000.0f)) + 2);
         reset();
@@ -151,6 +157,7 @@ private:
     std::uint32_t target_addr_ = 0;
     float best_dist_ = 0.0f;
     int stalled_ms_ = 0;
+    int stalled_frames_ = 0;
 };
 
 }  // namespace high_fps_physics

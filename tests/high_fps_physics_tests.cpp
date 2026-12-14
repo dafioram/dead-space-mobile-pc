@@ -111,19 +111,34 @@ void test_zero_g_jump_stalled_hover_at_high_fps_recovers() {
         const int dt_ms = std::max(1, 1000 / fps);
         bool snapped = false;
         int elapsed_ms = 0;
+        int stalled_frames = 0;
         for (int f = 0; f < 100; ++f) {
             auto d = tracker.evaluate(kPlayer, 3u, kTarget, dt_ms, kSpeed, 0.18f);
-            elapsed_ms += dt_ms;
+            if (f > 0) {
+                elapsed_ms += dt_ms;
+                stalled_frames += 1;
+            }
             if (d.snap) {
                 snapped = true;
                 const float boosted_step = float(d.dt_ms) * 0.001f * kSpeed;
                 require(boosted_step > 0.18f, "boosted dt_ms guarantees aiMoveTowards native snap");
                 require(elapsed_ms >= high_fps_physics::kJumpStallThresholdMs,
-                        "snap waits for the stall threshold before intervening");
+                        "snap waits for the stall time threshold before intervening");
+                require(stalled_frames >= high_fps_physics::kJumpStallMinFrames,
+                        "snap waits for the minimum consecutive stalled frames before intervening");
                 break;
             }
         }
         require(snapped, "stalled zero-G landing hover must recover at high fps");
+    }
+
+    // A single slow hitch frame inside snap_reach must NOT snap prematurely (needs kJumpStallMinFrames).
+    {
+        high_fps_physics::ZeroGJumpArrival hitch_tracker;
+        auto init = hitch_tracker.evaluate(kPlayer, 3u, kTarget, 14, kSpeed, 0.42f);
+        require(!init.snap, "initial frame inside reach records baseline");
+        auto hitch = hitch_tracker.evaluate(kPlayer, 3u, kTarget, 60, kSpeed, 0.42f);
+        require(!hitch.snap && hitch.dt_ms == 60, "single 60ms hitch frame does not trigger stall snap");
     }
 
     // Far from target (> kMaxJumpSnapRange) must NEVER snap across a room even if blocked.
@@ -134,12 +149,12 @@ void test_zero_g_jump_stalled_hover_at_high_fps_recovers() {
         require(!d.snap && d.dt_ms == 14, "mid-room distance never triggers landing snap");
     }
 
-    // Leaving jump state or changing target resets the stall timer.
+    // Leaving jump state or changing target resets the stall timer and frame count.
     high_fps_physics::ZeroGJumpArrival reset_tracker;
-    for (int f = 0; f < 5; ++f) reset_tracker.evaluate(kPlayer, 3u, kTarget, 14, kSpeed, 0.18f);
+    for (int f = 0; f < 3; ++f) reset_tracker.evaluate(kPlayer, 3u, kTarget, 14, kSpeed, 0.18f);
     reset_tracker.evaluate(kPlayer, 0u, kTarget, 14, kSpeed, 0.18f);
     auto after_reset = reset_tracker.evaluate(kPlayer, 3u, kTarget, 14, kSpeed, 0.18f);
-    require(!after_reset.snap, "reset clears accumulated stall time");
+    require(!after_reset.snap, "reset clears accumulated stall time and frame count");
 }
 
 }  // namespace
