@@ -821,7 +821,7 @@ PFNGLCHECKFRAMEBUFFERSTATUSPROC p_glCheckFramebufferStatus;
 int g_bloom = 0, g_sharpen = 0, g_ao = 0;  // 0 off, 1 low, 2 medium, 3 high
 float g_ao_gain = 6.0f, g_ao_radius = 0.0f;  // dev tuning (radius 0 = per level)
 int g_lights = 0;  // dynamic lights: 0 off, 1 low, 2 medium, 3 high
-bool g_vignette = true;       // darkened picture edges
+bool g_vignette = false;      // darkened picture edges
 bool g_light_shadows = false; // the dynamic lights cast shadows
 int g_specular = 0;  // specular highlights from those lights, 0-3
 std::mutex g_cross_thread_mutex;  // guards g_spots_prev, g_pglow_out, g_pglow_ms across render/game threads
