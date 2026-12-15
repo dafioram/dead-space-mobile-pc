@@ -614,16 +614,8 @@ void present_begin() {
 
 namespace {
 std::mutex g_overlay_mutex;
-struct OverlayLine {
-    float x0, y0, x1, y1;
-    unsigned rgba;
-};
-std::vector<OverlayLine> g_overlay;
-struct OverlayRect {
-    float x, y, w, h;
-    unsigned rgba;
-};
-std::vector<OverlayRect> g_overlay_rects;
+std::vector<render::OverlayLine> g_overlay;
+std::vector<render::OverlayRect> g_overlay_rects;
 // 5x7 font, ASCII 32..126, one byte per column (bit 0 = top row, bit 7 = descender)
 const unsigned char kFont5x7[95 * 5] = {
 0x00,0x00,0x00,0x00,0x00, 0x00,0x00,0x5F,0x00,0x00, 0x00,0x07,0x00,0x07,0x00, 0x14,0x7F,0x14,0x7F,0x14,
@@ -679,16 +671,17 @@ void overlay_line(float x0, float y0, float x1, float y1, unsigned rgba) {
 }
 
 void overlay_draw() {
-    std::vector<OverlayLine> lines;
-    std::vector<OverlayRect> rects;
+    std::vector<render::OverlayLine> lines;
+    std::vector<render::OverlayRect> rects;
     {
         std::lock_guard lk(g_overlay_mutex);
         if (g_overlay.empty() && g_overlay_rects.empty()) return;
         lines.swap(g_overlay);
         rects.swap(g_overlay_rects);
     }
-    glPushAttrib(GL_ALL_ATTRIB_BITS);
-    glPushClientAttrib(GL_CLIENT_ALL_ATTRIB_BITS);
+    if (render::enabled() && render::draw_overlay(rects.data(), rects.size(), lines.data(), lines.size(), g_rw, g_rh))
+        return;
+    glPushAttrib(GL_VIEWPORT_BIT | GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_LINE_BIT | GL_TRANSFORM_BIT);
     p_glBindFramebuffer(GL_FRAMEBUFFER, g_default_fbo);
     p_glBindBuffer(GL_ARRAY_BUFFER, 0);
     glViewport(0, 0, g_rw, g_rh);
@@ -730,7 +723,6 @@ void overlay_draw() {
     glPopMatrix();
     glMatrixMode(GL_MODELVIEW);
     glPopMatrix();
-    glPopClientAttrib();
     glPopAttrib();
 }
 
@@ -1188,6 +1180,7 @@ void register_gles() {
 
     // ---------------------------------------------------------- framebuffer ops
     reg("glClear", [](Ctx& c) {
+        if (render::enabled()) render::reset_draw_buffers();
         // the native path stores reversed depth (far = 0): the cleared value flips with it
         if ((c.arg(0) & GL_DEPTH_BUFFER_BIT) && render::reversed_z()) {
             glClearDepth(1.0 - g_clear_depth);

@@ -866,6 +866,7 @@ int main(int argc, char** argv) {
         if (win_w > 0 && win_h > 0) {
             hle::present_end(win_w, win_h);
             SDL_GL_SwapWindow(win);
+            render::frame_sync();
         }
         if (frames % 600 == 0) LOGD("frame %llu", (unsigned long long)frames);
         if (exit_frame && frames >= exit_frame) g_quit = true;

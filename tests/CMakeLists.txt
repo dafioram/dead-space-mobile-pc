@@ -224,6 +224,11 @@ target_include_directories(native_lighting_tests PRIVATE ../src)
 add_test(NAME native_lighting COMMAND native_lighting_tests)
 set_tests_properties(native_lighting PROPERTIES TIMEOUT 60)
 
+add_executable(stream_ring_tests stream_ring_tests.cpp)
+target_include_directories(stream_ring_tests PRIVATE ../src)
+add_test(NAME stream_ring COMMAND stream_ring_tests)
+set_tests_properties(stream_ring PROPERTIES TIMEOUT 60)
+
 if (DEADSPACE_BUILD_APP)
     add_executable(jit_execution_tests jit_execution_tests.cpp ../src/cpu.cpp ../src/memory.cpp ../src/log.cpp)
     target_include_directories(jit_execution_tests PRIVATE ../src)
