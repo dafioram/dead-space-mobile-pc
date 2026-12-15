@@ -532,9 +532,15 @@ int main(int argc, char** argv) {
             win_h0 = int(win_h0 * fit);
         }
     }
+    // Create fullscreen windows at the desktop dimensions directly so X11 sessions
+    // without an EWMH window manager (e.g. bare Termux-X11) do not leave the backing
+    // surface stuck at the smaller windowed/render size while SDL reports fullscreen.
+    const bool start_fs_desk = g_config.fullscreen && have_desk && desk.w > 0 && desk.h > 0;
+    const int create_w = start_fs_desk ? desk.w : win_w0;
+    const int create_h = start_fs_desk ? desk.h : win_h0;
     Uint32 wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
                     (g_config.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-    SDL_Window* win = SDL_CreateWindow("Dead Space", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w0, win_h0,
+    SDL_Window* win = SDL_CreateWindow("Dead Space", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, create_w, create_h,
                                        wflags);
     if (!win) {
         LOGE("SDL_CreateWindow: %s", SDL_GetError());
@@ -766,6 +772,10 @@ int main(int argc, char** argv) {
                     (e.key.keysym.sym == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT))) {
                     bool fs_now = SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP;
                     SDL_SetWindowFullscreen(win, fs_now ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+                    if (fs_now) {
+                        SDL_SetWindowSize(win, win_w0, win_h0);
+                        SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+                    }
                 }
                 break;
             default: break;
