@@ -104,10 +104,12 @@ class StagingTests(unittest.TestCase):
 
     def test_debug_guide_is_allowlisted_without_copying_other_docs(self):
         (self.root / "CREDITS.md").write_text("synthetic credits", encoding="utf-8")
+        (self.root / "recomplauncher.json").write_text('{"format": 1}\n', encoding="utf-8")
         (self.root / "docs/debug_menu.md").write_text("synthetic guide", encoding="utf-8")
         (self.root / "docs/private.log").write_text("synthetic private log", encoding="utf-8")
         self.stage()
         self.assertEqual((self.output / "CREDITS.md").read_text(encoding="utf-8"), "synthetic credits")
+        self.assertEqual((self.output / "recomplauncher.json").read_text(encoding="utf-8"), '{"format": 1}\n')
         self.assertEqual((self.output / "docs/debug_menu.md").read_text(encoding="utf-8"), "synthetic guide")
         self.assertFalse((self.output / "docs/private.log").exists())
 

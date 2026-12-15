@@ -1,0 +1,83 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Dead Space Mobile",
+  "repo": "dafioram/dead-space-mobile-pc",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Dead Space (2011 Android APK)",
+      "help": "Original ARM32 Android APK or Reanimated nested ARM32 APK.",
+      "role": "game",
+      "formats": [
+        { "type": "file", "extensions": ["apk"] }
+      ]
+    }
+  ],
+  "prepare": {
+    "label": "Importing game data from APK",
+    "program": ["deadspace.exe", "deadspace"],
+    "args": [
+      "--apk", "{input:game}",
+      "--game-dir", "{data}/gamedata",
+      "--import-only"
+    ],
+    "done": ["{data}/gamedata/libDeadSpace.so"]
+  },
+  "start": {
+    "program": ["deadspace.exe", "deadspace"],
+    "args": [
+      "--data", "{data}/userdata",
+      "--game-dir", "{data}/gamedata",
+      "--log", "{data}/deadspace.log"
+    ]
+  },
+  "saves": [
+    "{data}/userdata"
+  ],
+  "folders": {
+    "saves": [
+      { "path": "{data}/userdata" }
+    ],
+    "logs": [
+      { "path": "{data}" }
+    ]
+  },
+  "looks": {
+    "graphics": "opengl"
+  },
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": { "opengl": "2.1" }
+    },
+    "linux": {
+      "glibc": "2.36",
+      "graphics": { "opengl": "2.1" }
+    },
+    "macos": {
+      "version": "15.0",
+      "graphics": { "opengl": "2.1" }
+    }
+  },
+  "settings": [
+    {
+      "id": "display_mode",
+      "label": "Display mode",
+      "in": "args",
+      "help": "Start in borderless fullscreen (default) or in a window.",
+      "choices": [
+        { "label": "Fullscreen", "args": [] },
+        { "label": "Windowed", "args": ["--windowed"] }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "saves",
+      "label": "Open Saves Folder",
+      "help": "Your saves and port_settings.ini.",
+      "open": "saves"
+    }
+  ]
+}
