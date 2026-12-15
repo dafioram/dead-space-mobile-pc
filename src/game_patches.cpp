@@ -16,6 +16,7 @@
 #include "control_prompts.h"
 #include "cpu.h"
 #include "elf_loader.h"
+#include "frustum_culling.h"
 #include "guest_util.h"
 #include "high_fps_physics.h"
 #include "hle/gles.h"
@@ -1286,6 +1287,58 @@ float fval(u32 a) {
     std::memcpy(&f, &v, 4);
     return f;
 }
+void wfval(u32 a, float f) {
+    u32 v;
+    std::memcpy(&v, &f, 4);
+    mem::w32(a, v);
+}
+u32 fn_update_view_culling_internal = 0;
+
+// Widens the screen-space frustum corner rect passed to Frustum::Frustum so objects,
+// portals, and off-screen moving shadow casters near widescreen edges do not pop out.
+void on_frustum_ctor(cpu::Ctx& c) {
+    const u32 cam = c.reg(1), tl = c.reg(2), br = c.reg(3);
+    if (cam < 0x10000 || tl < 0x10000 || br < 0x10000) return;
+    if (!mem::range_mapped(cam + 0x148, 8) || !mem::range_mapped(tl, 8) || !mem::range_mapped(br, 8)) return;
+    const float aspect = fval(cam + 0x148), fov_y = fval(cam + 0x14c);
+    const auto rect = frustum_culling::expand_cull_rect(fval(tl), fval(tl + 4), fval(br), fval(br + 4), aspect, fov_y);
+    wfval(tl, rect.x0);
+    wfval(tl + 4, rect.y0);
+    wfval(br, rect.x1);
+    wfval(br + 4, rect.y1);
+}
+
+// Runs in PortalCulling::updateViewCulling immediately after createFrustum returns:
+//   1. Shifts near/side/vertical frustum planes outward in world metres so geometry and
+//      moving shadow casters beside or just behind the camera stay drawn.
+//   2. If the third-person camera eye sits inside a different sector than the player body
+//      (common across doorways/corners in widescreen), traverses the camera's sector too.
+void on_frustum_ready(cpu::Ctx& c) {
+    const u32 pc = c.reg(6), cam_sp = c.reg(4), frustum = c.reg(5);
+    constexpr u32 kPlanesBytes = sizeof(frustum_culling::FrustumPlane) * frustum_culling::kPlaneCount;
+    if (frustum >= 0x10000 && mem::range_mapped(frustum, kPlanesBytes)) {
+        frustum_culling::FrustumPlane planes[frustum_culling::kPlaneCount];
+        std::memcpy(planes, mem::host(frustum), kPlanesBytes);
+        if (frustum_culling::pad_frustum_planes(planes) > 0)
+            std::memcpy(mem::host(frustum), planes, kPlanesBytes);
+    }
+    if (!fn_update_view_culling_internal || pc < 0x10000 || cam_sp < 0x10000 || !mem::range_mapped(cam_sp, 4)) return;
+    const u32 cam = mem::r32(cam_sp);
+    if (cam < 0x10000 || !mem::range_mapped(cam + 8, 12)) return;
+    const float eye[3] = {fval(cam + 8), fval(cam + 12), fval(cam + 16)};
+    const u32 player_sec = mem::r32(pc + 0x24);
+    for (u32 q = mem::r32(pc + 0x14), e = mem::r32(pc + 0x18); q < e; q += 4) {
+        const u32 sec = mem::r32(q);
+        if (!sec || sec == player_sec || sec < 0x10000 || !mem::range_mapped(sec, 4)) continue;
+        const u32 node = mem::r32(sec);
+        if (node < 0x10000 || !mem::range_mapped(node + 0x28, 0x1c)) continue;
+        const float lo[3] = {fval(node + 0x28), fval(node + 0x2c), fval(node + 0x30)};
+        const float hi[3] = {fval(node + 0x38), fval(node + 0x3c), fval(node + 0x40)};
+        if (frustum_culling::point_in_aabb(eye, lo, hi))
+            cpu::call(fn_update_view_culling_internal, {pc, cam_sp, sec, frustum});
+    }
+}
+
 bool g_cull_lost = false;
 void on_sector_found(cpu::Ctx& c) {
     if (c.reg(0)) {
@@ -1600,12 +1653,30 @@ void install() {
         }
     }
     // PortalCulling::updateViewCulling, after its updateCurrentSector call (this exact build)
-    if (elf::find("_ZN13PortalCulling17updateViewCullingERKN5eastl10shared_ptrI16CameraControllerNS0_9allocatorENS0_"
-                  "17smart_ptr_deleterIS2_EEEE") == mem::ELF_BASE + 0x44f0c &&
+    const u32 fn_update_view_culling =
+        elf::find("_ZN13PortalCulling17updateViewCullingERKN5eastl10shared_ptrI16CameraControllerNS0_9allocatorENS0_"
+                  "17smart_ptr_deleterIS2_EEEE");
+    if (fn_update_view_culling == mem::ELF_BASE + 0x44f0c &&
         mem::r32(mem::ELF_BASE + 0x44fd8) == 0xE3500000 && mem::r32(mem::ELF_BASE + 0x44fdc) == 0xE5860024)
         cpu::hook_entry(mem::ELF_BASE + 0x44fd8, "PortalCulling::updateViewCulling (sector)", on_sector_found);
     else
         LOGW("culling: updateViewCulling not as expected; lost-room fallback disabled");
+
+    // Widescreen frustum overscan + outward world-space plane padding + camera-sector traversal
+    const u32 fn_frustum_ctor = elf::find("_ZN7FrustumC1EP16CameraControllerRK9btVector3S4_");
+    fn_update_view_culling_internal =
+        elf::find("_ZN13PortalCulling25updateViewCullingInternalERKN5eastl10shared_ptrI16CameraControllerNS0_9allocator"
+                  "ENS0_17smart_ptr_deleterIS2_EEEEP6SectorRK7Frustum");
+    const bool frustum_ctor_hooked = fn_frustum_ctor && cpu::hook_entry(fn_frustum_ctor, "Frustum::Frustum", on_frustum_ctor);
+    const bool frustum_ready_hooked =
+        fn_update_view_culling == mem::ELF_BASE + 0x44f0c &&
+        mem::r32(mem::ELF_BASE + 0x44ff8) == 0xE1A00006 && mem::r32(mem::ELF_BASE + 0x44ffc) == 0xE1A01004 &&
+        cpu::hook_entry(mem::ELF_BASE + 0x44ff8, "PortalCulling::updateViewCulling (frustum)", on_frustum_ready);
+    if (frustum_ctor_hooked && frustum_ready_hooked)
+        LOGI("culling: widescreen frustum padding (+%.0f%% horiz, +%.1fm side/near) and camera-sector traversal active",
+             frustum_culling::kOverscanX * 100.0f, frustum_culling::kSidePadMeters);
+    else
+        LOGW("culling: widescreen frustum hooks incomplete (ctor=%d ready=%d)", frustum_ctor_hooked, frustum_ready_hooked);
 }
 
 // Scroll bar at the right edge of the options window on a category page: where the view is in the page.

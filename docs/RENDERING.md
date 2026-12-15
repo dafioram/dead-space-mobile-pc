@@ -72,7 +72,7 @@ with no lights: scene ambient x vertex colour. The native shader implements that
   shadows are baked into its textures, so only moving objects cast: a mesh whose vertex data changes
   between frames (CPU-skinned characters) or whose world transform changes (props, doors) is a caster
   from then on. Casters are drawn again into a 2048x2048 depth map from an assumed light above the
-  camera target (16 m square); upward-facing surfaces below them are darkened, less the further the
+  camera target (20 m square); upward-facing surfaces below them are darkened, less the further the
   caster is above. That light follows the real ones: each strip light or alarm spotlight near the
   player pushes the shadow away from itself and adds to its strength (eased over ~120 ms); with no
   light near, a faint shadow falls almost straight down. The option level scales the strength. Only with the gameplay camera.

@@ -229,6 +229,11 @@ target_include_directories(stream_ring_tests PRIVATE ../src)
 add_test(NAME stream_ring COMMAND stream_ring_tests)
 set_tests_properties(stream_ring PROPERTIES TIMEOUT 60)
 
+add_executable(frustum_culling_tests frustum_culling_tests.cpp)
+target_include_directories(frustum_culling_tests PRIVATE ../src)
+add_test(NAME frustum_culling COMMAND frustum_culling_tests)
+set_tests_properties(frustum_culling PROPERTIES TIMEOUT 60)
+
 add_executable(frame_pacer_tests frame_pacer_tests.cpp)
 target_include_directories(frame_pacer_tests PRIVATE ../src)
 add_test(NAME frame_pacer COMMAND frame_pacer_tests)
