@@ -244,6 +244,11 @@ target_include_directories(ao_math_tests PRIVATE ../src)
 add_test(NAME ao_math COMMAND ao_math_tests)
 set_tests_properties(ao_math PROPERTIES TIMEOUT 60)
 
+add_executable(core_profile_tests core_profile_tests.cpp)
+target_include_directories(core_profile_tests PRIVATE ../src)
+add_test(NAME core_profile COMMAND core_profile_tests)
+set_tests_properties(core_profile PROPERTIES TIMEOUT 60)
+
 if (DEADSPACE_BUILD_APP)
     add_executable(jit_execution_tests jit_execution_tests.cpp ../src/cpu.cpp ../src/memory.cpp ../src/log.cpp)
     target_include_directories(jit_execution_tests PRIVATE ../src)
