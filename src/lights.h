@@ -12,8 +12,9 @@ void set_trace(bool on);  // dev: log fire / impact / projectile events
 // A light at a point in the game's physics/render space that fades out over life_ms.
 void add(float x, float y, float z, float r, float g, float b, float radius, float life_ms);
 // The lights alive now, in the gameplay camera's eye space (newest first). Empty when that camera is
-// not in use (cinematics, menus).
-void eye_space(std::vector<render::Light>& out);
+// not in use (cinematics, menus). When view_override (column-major 4x4 world->eye) is provided, it is
+// used directly so event lights share the exact same camera snapshot as the frame's fixtures.
+void eye_space(std::vector<render::Light>& out, const float* view_override = nullptr);
 // Dev: every light the port knows about right now, in world space (debug view).
 struct DebugLight {
     float pos[3], color[3], radius;

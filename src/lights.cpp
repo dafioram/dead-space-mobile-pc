@@ -830,7 +830,7 @@ void add(float x, float y, float z, float r, float g, float b, float radius, flo
     push(x, y, z, c, radius, life_ms);
 }
 
-void eye_space(std::vector<render::Light>& out) {
+void eye_space(std::vector<render::Light>& out, const float* view_override) {
     u32 now = SDL_GetTicks();
     std::vector<Src> sources;
     {
@@ -839,6 +839,19 @@ void eye_space(std::vector<render::Light>& out) {
                     g_src.end());
         sources = g_src;
     }
+    if (sources.empty()) return;
+    if (view_override) {
+        for (auto it = sources.rbegin(); it != sources.rend(); ++it) {
+            float k = 1.0f - float(now - it->born_ms) / it->life_ms;
+            render::Light l;
+            for (int r = 0; r < 3; r++)
+                l.pos[r] = view_override[r] * it->p[0] + view_override[4 + r] * it->p[1] + view_override[8 + r] * it->p[2] + view_override[12 + r];
+            l.radius = it->radius;
+            for (int i = 0; i < 3; i++) l.color[i] = it->c[i] * k;
+            out.push_back(l);
+        }
+        return;
+    }
     float e[3] = {}, t[3] = {}, up[3] = {};
     bool cam = input::camera(e, t, up);
     static int n = 0;
@@ -846,8 +859,6 @@ void eye_space(std::vector<render::Light>& out) {
         LOGI("[lights] %zu sources, camera %s eye %.2f %.2f %.2f target %.2f %.2f %.2f up %.2f %.2f %.2f; first at %.2f %.2f %.2f",
              sources.size(), cam ? "ok" : "stale", e[0], e[1], e[2], t[0], t[1], t[2], up[0], up[1], up[2], sources[0].p[0], sources[0].p[1], sources[0].p[2]);
     if (!cam) return;
-    std::vector<Src> fixed;  // (the fixtures go to the renderer at the start of the frame: fixtures_world)
-    if (sources.empty() && fixed.empty()) return;
     // right-handed look-at: the camera looks down -Z
     float f[3] = {t[0] - e[0], t[1] - e[1], t[2] - e[2]};
     float fl = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
@@ -868,17 +879,6 @@ void eye_space(std::vector<render::Light>& out) {
         l.pos[2] = -(f[0] * d[0] + f[1] * d[1] + f[2] * d[2]);
         l.radius = it->radius;
         for (int i = 0; i < 3; i++) l.color[i] = it->c[i] * k;
-        out.push_back(l);
-    }
-    // the strip lights last: they are the first to go when there are too many lights
-    for (const Src& fx : fixed) {
-        float d[3] = {fx.p[0] - e[0], fx.p[1] - e[1], fx.p[2] - e[2]};
-        render::Light l;
-        l.pos[0] = s[0] * d[0] + s[1] * d[1] + s[2] * d[2];
-        l.pos[1] = u[0] * d[0] + u[1] * d[1] + u[2] * d[2];
-        l.pos[2] = -(f[0] * d[0] + f[1] * d[1] + f[2] * d[2]);
-        l.radius = fx.radius;
-        for (int i = 0; i < 3; i++) l.color[i] = fx.c[i];
         out.push_back(l);
     }
 }
