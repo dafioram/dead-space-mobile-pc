@@ -5,7 +5,7 @@
 
 namespace hle {
 // Load host GL entry points; call once with the GL context current.
-void gles_init_host();
+void gles_init_host(bool core_profile = false);
 // Framebuffer the guest's "FBO 0" maps to (0 = the window).
 extern GLuint g_default_fbo;
 extern GLenum g_depth_fmt;

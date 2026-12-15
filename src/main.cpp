@@ -40,6 +40,7 @@
 #include "input_policy.h"
 #include "lights.h"
 #include "menu_nav.h"
+#include "render/core_profile.h"
 #include "render/gl_caps.h"
 #include "render/native.h"
 #include "hle/gles.h"
@@ -384,9 +385,6 @@ int main(int argc, char** argv) {
         LOGI("CLI: --fullscreen is now the default and is no longer required (use --windowed to start in a window)");
     for (const auto& arg : unknown_args)
         LOGW("ignoring unknown CLI argument: %s (use --help for valid options)", arg.c_str());
-#ifdef __APPLE__
-    LOGI("macOS ARM64 playtest build: Legacy renderer only (Native renderer disabled)");
-#endif
     render::set_vertex_prep_optimized(optimized_native_prep);
     LOGI("native CPU prep: mode=%s (Native renderer only; no cross-draw geometry caching)",
          optimized_native_prep ? "optimized" : "reference");
@@ -505,8 +503,17 @@ int main(int argc, char** argv) {
         return 1;
     }
     host_diagnostics::startup();
+#ifdef __APPLE__
+    constexpr bool kCoreProfile = true;
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+#else
+    constexpr bool kCoreProfile = false;
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
@@ -564,7 +571,7 @@ int main(int argc, char** argv) {
     };
     int display_refresh_hz = query_refresh_hz(win);
     frame_pacer::SoftwarePacer sw_pacer;
-    hle::gles_init_host();
+    hle::gles_init_host(kCoreProfile);
     {
         auto drain_err = []() {
             for (int i = 0; i < 16; i++) {
@@ -589,8 +596,9 @@ int main(int argc, char** argv) {
     hle::present_init(g_config.screen_w, g_config.screen_h, settings::get_int("msaa", 4));
     if (settings::get_int("msaa", 4) != hle::msaa_samples())
         settings::set_int("msaa", hle::msaa_samples());
-    if (render::init()) {
-        render::set_enabled(settings::get_string("renderer", "legacy") == "native");
+    if (render::init(kCoreProfile)) {
+        const char* default_renderer = render::core_profile::default_renderer_name(kCoreProfile);
+        render::set_enabled(settings::get_string("renderer", default_renderer) == "native");
         render::set_anisotropy(settings::get_int("anisotropy", 16));
         render::set_reversed_z(settings::get_int("reversed_depth", 1) != 0);
         render::set_bloom(settings::get_int("bloom", 1));
@@ -602,8 +610,14 @@ int main(int argc, char** argv) {
         render::set_light_shadows(settings::get_int("light_shadows", 0) != 0);
         render::set_vignette(settings::get_int("vignette", 1) != 0);
         render::set_env_light(settings::get_int("light_contrast", 2));
+    } else if (kCoreProfile) {
+        LOGE("OpenGL Core Profile shader renderer failed to initialize; cannot continue");
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
+                                 "OpenGL 4.1 Core Profile renderer failed to initialize. See deadspace.log.", win);
+        return 1;
+    } else {
+        LOGW("native renderer unavailable; using the legacy path");
     }
-    else LOGW("native renderer unavailable; using the legacy path");
 
     if (!mem::init() || !cpu::init()) return 1;
     hle::register_all();
