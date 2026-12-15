@@ -3,7 +3,9 @@
 // Shared by keyboard/mouse and controller routing so every rule is defined once and unit-tested.
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <string>
 
@@ -209,6 +211,30 @@ inline bool update_run_toggle(bool current_toggle, bool moving, bool aim_held) {
 
 inline bool resolve_run_requested(bool hold_run, bool run_toggle, bool moving_forward, bool aim_held) {
     return (hold_run || run_toggle) && moving_forward && !aim_held;
+}
+
+struct MoveVector {
+    float x = 0.0f;
+    float y = 0.0f;
+    bool moving = false;
+    bool from_pad = false;
+};
+
+// Resolves gameplay movement from keyboard axes (taking priority when non-zero) or
+// the controller left stick with a 0.24 deadzone and analog walk pacing (0.3..1.0).
+// Shared by frame polling and aim-press walk drop so controller sprint always clears
+// before raising the weapon.
+inline MoveVector resolve_move_vector(float key_x, float key_y, float stick_x, float stick_y) {
+    if (key_x != 0.0f || key_y != 0.0f) {
+        const float len = std::hypot(key_x, key_y);
+        return {key_x / len, key_y / len, true, false};
+    }
+    const float sm = std::hypot(stick_x, stick_y);
+    if (sm > 0.24f) {
+        const float pace = std::clamp((sm - 0.24f) / 0.5f, 0.3f, 1.0f);
+        return {stick_x / sm * pace, stick_y / sm * pace, true, true};
+    }
+    return {};
 }
 
 // Vertical camera look inversion driven by native Options > Camera > Invert Y Axis (default off).

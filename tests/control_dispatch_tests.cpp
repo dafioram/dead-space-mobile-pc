@@ -339,6 +339,29 @@ void test_invert_y_policy() {
     require(input::apply_invert_y(0.0f, true) == 0.0f, "zero vertical delta stays zero");
 }
 
+void test_move_vector_resolution() {
+    // Keyboard movement normalizes diagonal input and takes precedence over stick.
+    const auto kb = input::resolve_move_vector(1.0f, -1.0f, 0.0f, 1.0f);
+    require(kb.moving && !kb.from_pad && std::fabs(std::hypot(kb.x, kb.y) - 1.0f) < 1e-5f,
+            "keyboard diagonal movement normalizes and overrides stick");
+
+    // Controller left stick forward produces non-zero walk vector (used both for frame polling
+    // and to drop sprint before raising aim on LT/L2).
+    const auto pad_full = input::resolve_move_vector(0.0f, 0.0f, 0.0f, -1.0f);
+    require(pad_full.moving && pad_full.from_pad && pad_full.x == 0.0f && pad_full.y == -1.0f,
+            "full controller forward stick resolves to unit forward vector");
+
+    // Partial stick deflection scales analog walk pace within [0.3, 1.0].
+    const auto pad_slow = input::resolve_move_vector(0.0f, 0.0f, 0.0f, -0.30f);
+    require(pad_slow.moving && pad_slow.from_pad && std::fabs(pad_slow.y - (-0.3f)) < 1e-5f,
+            "slight stick deflection clamps to minimum walk pace 0.3");
+
+    // Inside deadzone (<= 0.24) reports stationary.
+    const auto idle = input::resolve_move_vector(0.0f, 0.0f, 0.1f, -0.2f);
+    require(!idle.moving && !idle.from_pad && idle.x == 0.0f && idle.y == 0.0f,
+            "stick inside deadzone resolves to stationary");
+}
+
 }  // namespace
 
 int main() {
@@ -351,7 +374,8 @@ int main() {
         test_playstation_support_and_capabilities();
         test_run_toggle_policy();
         test_invert_y_policy();
-        std::cout << "Control dispatch, preset, PlayStation, run toggle and weapon cycling tests passed; no game executed\n";
+        test_move_vector_resolution();
+        std::cout << "Control dispatch, preset, PlayStation, run toggle, invert Y, move vector and weapon cycling tests passed; no game executed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
