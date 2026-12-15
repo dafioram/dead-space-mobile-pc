@@ -585,7 +585,7 @@ int main(int argc, char** argv) {
         render::set_lights(settings::get_int("dynamic_lights", 2));
         render::set_specular(settings::get_int("specular", 2));
         render::set_shadows(settings::get_int("shadows", 2));
-        render::set_light_shadows(settings::get_int("light_shadows", 1) != 0);
+        render::set_light_shadows(settings::get_int("light_shadows", 0) != 0);
         render::set_vignette(settings::get_int("vignette", 1) != 0);
         render::set_env_light(settings::get_int("light_contrast", 2));
     }
