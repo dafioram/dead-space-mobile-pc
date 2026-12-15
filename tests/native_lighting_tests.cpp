@@ -177,6 +177,88 @@ void test_bloom_bright_room_control() {
     check(bloom_room_scale(1.0f) < bloom_room_scale(0.0f), "bright room bloom is calmer than dark room");
 }
 
+void test_local_diffuse_backoff_and_highlight_knee() {
+    const Vec3 white{1.0f, 1.0f, 1.0f};
+    // Locally bright painted wall in a dark-foreground frame (bright=0) stays restrained.
+    Vec3 dark_patch = compress_diffuse({4.0f, 4.0f, 4.0f}, white, 0.0f, 0.0f);
+    Vec3 bright_patch = compress_diffuse({4.0f, 4.0f, 4.0f}, white, 0.0f, 0.9f);
+    check(bright_patch.r < dark_patch.r * 0.65f, "locally bright wall compresses diffuse even when frame average is dark");
+
+    Vec3 wall_c0{0.75f, 0.75f, 0.75f};
+    Vec3 wall_base{0.72f, 0.72f, 0.72f};
+    Vec3 wall_out = compose_dynamic_lighting(wall_base, wall_c0, {4.0f, 4.0f, 4.0f}, {}, {2.0f, 2.0f, 2.0f},
+                                             white, 0.35f, 0.7f, 1.0f, kSpecScale[2], 0.0f, 1.0f);
+    check(wall_out.r < 0.78f, "bright wall in dark-foreground shot does not blow out");
+
+    // Highlight-only soft knee leaves shadows and midtones bit-for-bit untouched.
+    Vec3 shadow{0.18f, 0.14f, 0.12f};
+    Vec3 midtone{0.55f, 0.50f, 0.45f};
+    Vec3 edge{kHighlightKneeStart, 0.40f, 0.30f};
+    Vec3 k_shadow = soft_highlight_knee(shadow, 1.0f);
+    Vec3 k_mid = soft_highlight_knee(midtone, 1.0f);
+    Vec3 k_edge = soft_highlight_knee(edge, 1.0f);
+    check(k_shadow.r == shadow.r && k_shadow.g == shadow.g && k_shadow.b == shadow.b, "knee leaves shadows untouched");
+    check(k_mid.r == midtone.r && k_mid.g == midtone.g && k_mid.b == midtone.b, "knee leaves midtones untouched");
+    check(k_edge.r == edge.r && k_edge.g == edge.g && k_edge.b == edge.b, "knee is continuous at threshold");
+
+    // Glaring highlights compress strictly monotonically without clipping and preserve hue.
+    Vec3 h1 = soft_highlight_knee({0.85f, 0.85f, 0.85f}, 1.0f);
+    Vec3 h2 = soft_highlight_knee({0.95f, 0.95f, 0.95f}, 1.0f);
+    Vec3 h3 = soft_highlight_knee({1.00f, 1.00f, 1.00f}, 1.0f);
+    check(h1.r > kHighlightKneeStart && h1.r < 0.85f, "0.85 glare is gently compressed");
+    check(h1.r < h2.r && h2.r < h3.r && h3.r < 0.90f, "glaring white rolls off monotonically below blinding 1.0");
+
+    Vec3 warm_glare{1.0f, 0.6f, 0.2f};
+    Vec3 warm_out = soft_highlight_knee(warm_glare, 1.0f);
+    check(std::fabs(warm_out.g / warm_out.r - 0.6f) < 1e-5f, "knee preserves green/red hue");
+    check(std::fabs(warm_out.b / warm_out.r - 0.2f) < 1e-5f, "knee preserves blue/red hue");
+
+    // Dark world tint scales knee proportionally.
+    Vec3 tinted_hi = soft_highlight_knee({0.25f, 0.10f, 0.10f}, 0.25f);
+    check(tinted_hi.r < 0.23f && tinted_hi.r > kHighlightKneeStart * 0.25f, "knee scales cleanly under dark world tint");
+}
+
+void test_temporal_smoothing_and_frustum_fade() {
+    // Exposure smoothing snaps on reset / long pause, holds on zero-dt, and is frame-rate independent.
+    check(exposure_alpha(16.0f, true) == 1.0f, "exposure alpha snaps on reset");
+    check(exposure_alpha(0.0f, true) == 1.0f, "exposure alpha snaps on reset even at zero dt");
+    check(exposure_alpha(0.0f, false) == 0.0f, "exposure alpha holds steady on same-ms tick");
+    check(exposure_alpha(600.0f, false) == 1.0f, "exposure alpha snaps after long pause");
+    float a72 = exposure_alpha(13.8889f, false);
+    float a144 = exposure_alpha(6.94445f, false);
+    check(a144 > 0.0f && a144 < 0.03f, "144 FPS step changes exposure gently per frame");
+    float two_steps = 1.0f - (1.0f - a144) * (1.0f - a144);
+    check(std::fabs(two_steps - a72) < 1e-5f, "exponential exposure smoothing is frame-rate independent");
+
+    // Panel glow fade ramps smoothly up and down.
+    float w = 0.0f;
+    w = fade_step(w, 1.0f, 90.0f, kGlowFadeInMs, kGlowFadeOutMs);
+    check(std::fabs(w - 0.5f) < 1e-5f, "half fade-in reaches 0.5");
+    w = fade_step(w, 1.0f, 200.0f, kGlowFadeInMs, kGlowFadeOutMs);
+    check(w == 1.0f, "full fade-in clamps at 1.0");
+    w = fade_step(w, 0.0f, 175.0f, kGlowFadeInMs, kGlowFadeOutMs);
+    check(std::fabs(w - 0.5f) < 1e-5f, "half fade-out reaches 0.5");
+    w = fade_step(w, 0.0f, 300.0f, kGlowFadeInMs, kGlowFadeOutMs);
+    check(w == 0.0f, "full fade-out clamps at 0.0");
+
+    // Frustum fade is 1 inside, strictly monotonic across the margin, and 0 beyond margin.
+    const float r = 3.2f, px = 1.2f, py = 2.1f;
+    check(frustum_fade(0.0f, 0.0f, -5.0f, r, px, py) == 1.0f, "centered light in front of camera has fade 1.0");
+    float behind_near = frustum_fade(0.0f, 0.0f, r + 0.1f, r, px, py);
+    float behind_mid = frustum_fade(0.0f, 0.0f, r + kFrustumFadeMargin * 0.5f, r, px, py);
+    float behind_far = frustum_fade(0.0f, 0.0f, r + kFrustumFadeMargin + 0.05f, r, px, py);
+    check(behind_near > behind_mid && behind_mid > 0.0f && behind_far == 0.0f,
+          "light behind camera fades smoothly across margin");
+
+    // Horizontal frustum edge fade at depth = 5.0 (x_edge = (5 + r*(px+1)) / px).
+    float x_edge = (5.0f + r * (px + 1.0f)) / px;
+    float side_in = frustum_fade(x_edge - 0.05f, 0.0f, -5.0f, r, px, py);
+    float side_mid = frustum_fade(x_edge + kFrustumFadeMargin * 0.5f * (px + 1.0f) / px, 0.0f, -5.0f, r, px, py);
+    float side_out = frustum_fade(x_edge + (kFrustumFadeMargin + 0.05f) * (px + 1.0f) / px, 0.0f, -5.0f, r, px, py);
+    check(side_in == 1.0f && side_mid > 0.3f && side_mid < 0.7f && side_out == 0.0f,
+          "light crossing side frustum edge fades smoothly instead of popping");
+}
+
 }  // namespace
 
 int main() {
@@ -186,6 +268,8 @@ int main() {
     test_smooth_headroom_and_no_washout();
     test_gloss_and_specular_lobe();
     test_bloom_bright_room_control();
+    test_local_diffuse_backoff_and_highlight_knee();
+    test_temporal_smoothing_and_frustum_fade();
     if (g_failed) {
         std::fprintf(stderr, "native_lighting_tests: %d failure(s)\n", g_failed);
         return 1;
