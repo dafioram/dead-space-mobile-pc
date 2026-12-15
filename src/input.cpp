@@ -1466,12 +1466,14 @@ void press_action(int b) {
         break;
     case B_AIM:
         g_rmb = true;
+        g_run_toggle = false;
         // drop to walking first: GameObjectPlayable::setRunning ignores changes while aiming
         if (g_moving) {
-            float mx = float(bind_down(B_RIGHT)) - float(bind_down(B_LEFT));
-            float my = float(bind_down(B_BACK)) - float(bind_down(B_FORWARD));
-            float len = std::sqrt(mx * mx + my * my);
-            if (len > 0) push({EV_MOVE, 0, mx / len, my / len, 0});
+            const MoveVector mv = resolve_move_vector(
+                float(bind_down(B_RIGHT)) - float(bind_down(B_LEFT)),
+                float(bind_down(B_BACK)) - float(bind_down(B_FORWARD)),
+                g_axis[0], g_axis[1]);
+            push({EV_MOVE, 0, mv.x, mv.y, 0});
         }
         if (!st.weapon_raised && !st.holding_kinesis) push({EV_RAISE_AIM});  // raise weapon (never fires/throws)
         break;
@@ -1949,28 +1951,19 @@ bool frame(SDL_Window* win) {
     }
 
     // movement: keys, or the left stick (how far it is pushed sets the pace up to a walk)
-    float mx = float(bind_down(B_RIGHT)) - float(bind_down(B_LEFT));
-    float my = float(bind_down(B_BACK)) - float(bind_down(B_FORWARD));
-    float pace = 1.0f;
-    bool pad_run = false;
-    if (mx == 0 && my == 0) {
-        float sm = std::hypot(g_axis[0], g_axis[1]);
-        if (sm > 0.24f) {
-            mx = g_axis[0], my = g_axis[1];
-            pace = std::clamp((sm - 0.24f) / 0.5f, 0.3f, 1.0f);
-            pad_run = pad_code_down(active_pad_code(P_RUN));
-        }
-    }
-    const bool moving = mx != 0 || my != 0;
-    g_run_toggle = update_run_toggle(g_run_toggle, moving, g_rmb);
+    const MoveVector mv = resolve_move_vector(
+        float(bind_down(B_RIGHT)) - float(bind_down(B_LEFT)),
+        float(bind_down(B_BACK)) - float(bind_down(B_FORWARD)),
+        g_axis[0], g_axis[1]);
+    const bool pad_run = mv.from_pad && pad_code_down(active_pad_code(P_RUN));
+    g_run_toggle = update_run_toggle(g_run_toggle, mv.moving, g_rmb);
     const bool need_sync = g_need_move_sync.exchange(false, std::memory_order_relaxed);
-    if (moving) {
-        float len = std::sqrt(mx * mx + my * my) / pace;
+    if (mv.moving) {
         bool hold_run = pad_run || bind_down(B_RUN) || (!code_bound(SDL_SCANCODE_RSHIFT) && ks[SDL_SCANCODE_RSHIFT]);
-        int run = resolve_run_requested(hold_run, g_run_toggle, my < 0, g_rmb) ? 1 : 0;  // holding aim stops sprinting
-        push({EV_MOVE, 0, mx / len, my / len, run});
+        int run = resolve_run_requested(hold_run, g_run_toggle, mv.y < 0, g_rmb) ? 1 : 0;  // holding aim stops sprinting
+        push({EV_MOVE, 0, mv.x, mv.y, run});
         g_moving = true;
-    } else if (should_send_idle_move_stop(moving, g_moving, need_sync)) {
+    } else if (should_send_idle_move_stop(mv.moving, g_moving, need_sync)) {
         push({EV_MOVE});
         g_moving = false;
     }
