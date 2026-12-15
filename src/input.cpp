@@ -506,12 +506,17 @@ void tick_free_look(u32 player, int dt_ms) {
 
 // CameraController::getLookAtTransform(out, eye, target, up): the controller has just written its
 // eye/target/up for this frame; orbit them around the player by the free-look yaw.
+std::mutex g_cam_mutex;
 float g_cam[9] = {};  // eye, target, up of the gameplay camera as last computed
 u32 g_cam_ms = 0;
 void record_camera(cpu::Ctx& c) {
+    float tmp[9];
     for (int i = 0; i < 3; i++)
-        for (int k = 0; k < 3; k++) g_cam[i * 3 + k] = f32(c.reg(1 + i) + u32(k) * 4);
-    g_cam_ms = SDL_GetTicks();
+        for (int k = 0; k < 3; k++) tmp[i * 3 + k] = f32(c.reg(1 + i) + u32(k) * 4);
+    const u32 now = SDL_GetTicks();
+    std::lock_guard lk(g_cam_mutex);
+    std::memcpy(g_cam, tmp, sizeof g_cam);
+    g_cam_ms = now;
 }
 void on_look_at(cpu::Ctx& c) {
     u32 player = g_player;
@@ -1342,7 +1347,8 @@ bool debug_mutation_allowed(unsigned player) {
     return player && player == g_player && player_owns_input(player) && grab_state(player) == kGrabStateNone;
 }
 bool camera(float eye[3], float target[3], float up[3]) {
-    if (SDL_GetTicks() - g_cam_ms > 100) return false;
+    std::lock_guard lk(g_cam_mutex);
+    if (!g_cam_ms || SDL_GetTicks() - g_cam_ms > 250) return false;
     std::memcpy(eye, g_cam, 12);
     std::memcpy(target, g_cam + 3, 12);
     std::memcpy(up, g_cam + 6, 12);

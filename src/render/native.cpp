@@ -1,6 +1,7 @@
 #include "render/native.h"
 #include "host_file.h"
 #include "render/gl_caps.h"
+#include "render/lighting_math.h"
 #include "render/vertex_prep.h"
 
 #include <SDL.h>
@@ -743,7 +744,7 @@ int g_bloom = 0, g_sharpen = 0, g_ao = 0;  // 0 off, 1 low, 2 medium, 3 high
 float g_ao_gain = 6.0f, g_ao_radius = 0.0f;  // dev tuning (radius 0 = per level)
 int g_lights = 0;  // dynamic lights: 0 off, 1 low, 2 medium, 3 high
 bool g_vignette = true;       // darkened picture edges
-bool g_light_shadows = true;  // the dynamic lights cast shadows
+bool g_light_shadows = false; // the dynamic lights cast shadows
 int g_specular = 0;  // specular highlights from those lights, 0-3
 std::mutex g_cross_thread_mutex;  // guards g_spots_prev, g_pglow_out, g_pglow_ms across render/game threads
 std::atomic<bool> g_scene_dirty{false};
@@ -762,7 +763,11 @@ struct Target {
 Target g_scene, g_ba[3], g_bb[3];  // scene copy; bloom levels (and their blur scratch)
 Target g_aoa, g_aob;                // ambient occlusion (and its blur scratch)
 Target g_veil;                      // fog coverage of the scene (resolved copy)
-Target g_av[4];                     // the scene reduced step by step to one pixel: its average colour
+Target g_av[4];                     // full-frame box-average pyramid (64 -> 16 -> 4 -> 1)
+Target g_av_smooth[2];              // 1x1 ping-pong temporally smoothed scene average
+int g_av_smooth_idx = 0;
+bool g_av_smooth_valid = false;
+u32 g_av_smooth_ms = 0;
 Target g_nrm;                       // surface normals of the scene (resolved copy)
 constexpr int kShadowSize = 2048;
 constexpr float kShadowHalf = 8.0f, kShadowTop = 3.5f, kShadowBottom = 3.5f;  // metres around the camera target
@@ -771,7 +776,7 @@ float g_shadow_opacity = 0.35f;           // and its strength; both follow the n
 GLuint g_shmap = 0, g_shfbo = 0;
 bool g_shadow_ok = false;
 GLuint g_scene_depth = 0, g_p_ao = 0, g_p_aoblur = 0;
-GLuint g_p_bright = 0, g_p_blur = 0, g_p_down = 0, g_p_final = 0, g_post_vao = 0, g_post_vbo = 0;
+GLuint g_p_bright = 0, g_p_blur = 0, g_p_down = 0, g_p_avg = 0, g_p_avgsmooth = 0, g_p_final = 0, g_post_vao = 0, g_post_vbo = 0;
 
 const char* kPostVS = R"(#version 130
 in vec2 a_p;
@@ -788,7 +793,7 @@ void main() {
     vec3 c = (texture(u_src, uv + u_px * vec2(-0.5, -0.5)).rgb + texture(u_src, uv + u_px * vec2(0.5, -0.5)).rgb +
               texture(u_src, uv + u_px * vec2(-0.5, 0.5)).rgb + texture(u_src, uv + u_px * vec2(0.5, 0.5)).rgb) * 0.25;
     float l = max(c.r, max(c.g, c.b));
-    frag = vec4(c * smoothstep(0.72, 1.0, l), 1.0);
+    frag = vec4(c * smoothstep(0.80, 1.0, l), 1.0);
 }
 )";
 const char* kDownFS = R"(#version 130
@@ -799,6 +804,43 @@ out vec4 frag;
 void main() {
     frag = (texture(u_src, uv + u_px * vec2(-0.5, -0.5)) + texture(u_src, uv + u_px * vec2(0.5, -0.5)) +
             texture(u_src, uv + u_px * vec2(-0.5, 0.5)) + texture(u_src, uv + u_px * vec2(0.5, 0.5))) * 0.25;
+}
+)";
+// 4x4 uniform box-average downsample (u_px = 1 / destination size): covers 100% of the
+// source footprint without centre-biased aliasing when reducing to 1x1 scene average.
+const char* kAvgFS = R"(#version 130
+uniform sampler2D u_src;
+uniform vec2 u_px;
+in vec2 uv;
+out vec4 frag;
+void main() {
+    vec3 sum = vec3(0.0);
+    for (int iy = 0; iy < 4; iy++) {
+        float oy = (float(iy) - 1.5) * 0.25;
+        for (int ix = 0; ix < 4; ix++) {
+            float ox = (float(ix) - 1.5) * 0.25;
+            sum += texture(u_src, uv + u_px * vec2(ox, oy)).rgb;
+        }
+    }
+    frag = vec4(sum * (1.0 / 16.0), 1.0);
+}
+)";
+// Temporal exponential smoothing of the 1x1 scene average so running camera bob and
+// doorway crossings do not pump room brightness up and down.
+const char* kAvgSmoothFS = R"(#version 130
+uniform sampler2D u_prev;
+uniform sampler2D u_cur;
+uniform float u_alpha;
+in vec2 uv;
+out vec4 frag;
+void main() {
+    vec3 cur = texture(u_cur, vec2(0.5)).rgb;
+    if (u_alpha >= 0.999) {
+        frag = vec4(cur, 1.0);
+        return;
+    }
+    vec3 prev = texture(u_prev, vec2(0.5)).rgb;
+    frag = vec4(mix(prev, cur, clamp(u_alpha, 0.0, 1.0)), 1.0);
 }
 )";
 // 9-tap gaussian as 5 bilinear taps; u_dir = one texel along the blur axis
@@ -1053,12 +1095,27 @@ void main() {
             vec3 fandbg = vec3(0.0, 0.0, 1.0);  // how deep in a fan blade's shadow this pixel is (things above the floor)
             float p2 = dot(p, p);
             vec3 v = p2 > 1e-12 ? (-p * inversesqrt(p2)) : vec3(0.0, 0.0, 1.0);
+            // Fallback when no authored specular map is bound: light neutral surfaces (metal,
+            // armour plates) keep a restrained sheen while painted walls, cloth, and flesh stay matte.
+            float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+            float sat = (mx - mn) / max(mx, 0.05);
+            float gloss = (0.04 + 0.34 * smoothstep(0.10, 0.85, mx)) * (1.0 - 0.70 * sat);
+            if (u_specmap_on != 0) {
+                vec4 sv = texture(u_veil, uv);
+                if (sv.b > 0.05) {
+                    // Authored iPad 2 specular map (g / b recovers pre-fog intensity):
+                    float sm = clamp(sv.g / sv.b, 0.0, 1.0);
+                    gloss = sm * (0.15 + 0.85 * sm) * 0.76;
+                }
+            }
+            float spec_exp = mix(48.0, 80.0, clamp(gloss, 0.0, 1.0));
             int nl = clamp(u_nl, 0, 128);
             for (int i = 0; i < nl; i++) {
                 vec3 l = u_lpos[i].xyz - p;
                 float d2 = dot(l, l), r = u_lpos[i].w;
                 if (d2 >= r * r) continue;  // out of reach (most lights, for most pixels)
-                float att = clamp(1.0 - d2 / (r * r), 0.0, 1.0);
+                float u = d2 / (r * r);
+                float att = clamp(1.0 - u, 0.0, 1.0) * inversesqrt(1.0 + 1.5 * u);
                 if (u_ldir[i].w > 0.0) {  // spotlight cone with a soft edge
                     float cd = dot(-l * inversesqrt(d2 + 1e-6), u_ldir[i].xyz);
                     att *= sqrt(smoothstep(u_ldir[i].w, mix(u_ldir[i].w, 1.0, 0.45), cd));
@@ -1133,23 +1190,14 @@ void main() {
                 }
                 if (u_ldir[i].w > 0.0) spot += u_lcol[i].rgb * (att * att * ndl);
                 else sum += u_lcol[i].rgb * (att * att * ndl);
-                if (u_spec > 0.0) {  // Blinn-Phong
+                if (u_spec > 0.0 && gloss > 0.005) {  // Blinn-Phong
                     vec3 ld = l * inversesqrt(d2 + 1e-6);
-                    vec3 hv = ld + v;
-                    float hv2 = dot(hv, hv);
-                    float nh = hv2 > 1e-12 ? max(dot(n, hv * inversesqrt(hv2)), 0.0) : 0.0;
-                    spec += u_lcol[i].rgb * (att * att * pow(nh, 40.0) * step(0.0, dot(n, ld)));
-                }
-            }
-            // Fallback when no authored specular map is bound: brighter, less saturated surfaces
-            // (metal, armour plates) shine more than dark or strongly coloured ones (cloth, flesh).
-            float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
-            float gloss = (0.12 + mx) * (1.0 - 0.7 * (mx - mn) / max(mx, 0.05));
-            if (u_specmap_on != 0) {
-                vec4 sv = texture(u_veil, uv);
-                if (sv.b > 0.05) {
-                    // Authored iPad 2 specular map (g / b recovers pre-fog intensity):
-                    gloss = clamp(sv.g / sv.b, 0.0, 1.0) * 1.15;
+                    if (dot(n, ld) > 0.0) {
+                        vec3 hv = ld + v;
+                        float hv2 = dot(hv, hv);
+                        float nh = hv2 > 1e-12 ? max(dot(n, hv * inversesqrt(hv2)), 0.0) : 0.0;
+                        if (nh > 0.0) spec += u_lcol[i].rgb * (att * att * pow(nh, spec_exp));
+                    }
                 }
             }
             // Spotlights (alarm beacons) keep their own colour: the scene under an alarm is tinted red, and a
@@ -1185,16 +1233,32 @@ void main() {
             // of washing it out; the headroom is one number for all channels, for the same reason.
             // (spotlights keep their colour but dim with a dark tint: a blacked-out room stays black)
             // (All of this in step with how bright the room already is: a dark corridor is lit as before.)
-            // Many lamps reach the same spot (a room can have a hundred): their sum is compressed, so that
-            // a place lit by ten lamps is not ten times as bright as one lit by a single lamp. And the light
-            // works on the surface's own colour: a black surface stays black (only a trace is added to it),
-            // otherwise every dark area of a well-lit room is lifted to grey.
+            // Many lamps reach the same spot (a room can have a hundred): both diffuse and specular sums
+            // are soft-compressed in every room (not only bright ones), so overlapping fixtures and close
+            // lamps roll off smoothly instead of clipping to flat white patches. All shoulders scale RGB
+            // uniformly to preserve coloured light hues (alarms, stasis, weapon flashes).
+            float max_c0 = max(c0.r, max(c0.g, c0.b));
+            float local_hi = smoothstep(0.50, 0.90, max_c0 / tl);
             vec3 lit = sum * u_tint.rgb;
-            lit /= 1.0 + 0.6 * bright * max(lit.r, max(lit.g, lit.b));
-            vec3 add = (lit * (c0 * mix(1.2 + 2.2 * (1.0 - u_env), 0.4, bright) + mix(0.03, 0.004, bright)) + spot * tl * (luma * 1.6 + mix(0.07, 0.02, bright) * tl)) * u_lgain + spec * u_tint.rgb * gloss * u_spec;
-            vec3 room = vec3(clamp(1.0 - max(c0.r, max(c0.g, c0.b)) / tl, 0.0, 1.0));
-            c += min(add, vec3(0.45 * tl)) * room * room;  // (and no single pixel gains more than this)
-            c = min(c, max(c0, vec3(0.92 * tl)));  // and never past what the game itself shows as bright
+            float lit_max = max(lit.r, max(lit.g, lit.b));
+            lit /= 1.0 + mix(0.45, 1.40, max(bright, local_hi * 0.85)) * lit_max;
+            float diff_scale = mix(1.2 + 2.2 * (1.0 - u_env), 0.18, bright) * (1.0 - 0.45 * local_hi);
+            vec3 diff_add = (lit * (c0 * diff_scale + mix(0.03, 0.004, bright)) +
+                             spot * tl * (luma * 1.6 + mix(0.07, 0.02, bright) * tl)) * u_lgain;
+            vec3 surf_tint = mix(vec3(1.0), c0 / max(max_c0, 0.15), 0.40);
+            vec3 sp = spec * u_tint.rgb * surf_tint * (gloss * u_spec * clamp(u_lgain, 0.0, 1.15) * (1.0 - 0.55 * local_hi));
+            float sp_max = max(sp.r, max(sp.g, sp.b));
+            sp /= 1.0 + mix(1.75, 2.60, max(bright, local_hi)) * sp_max;
+            vec3 add = diff_add + sp;
+            float add_cap = mix(0.50, 0.24, max(bright, local_hi * 0.65)) * tl;
+            float add_max = max(add.r, max(add.g, add.b));
+            if (add_max > 1e-5) add *= add_cap / (add_cap + add_max);
+            float room = clamp(1.0 - max_c0 / tl, 0.0, 1.0);
+            vec3 gain = add * (room * room);
+            float max_c = max(c.r, max(c.g, c.b));
+            float avail = max(max(max_c0, 0.92 * tl) - max_c, 0.0);
+            float g_max = max(gain.r, max(gain.g, gain.b));
+            if (avail > 1e-4 && g_max > 1e-4) c += gain * (avail / (avail + g_max));
         }
     }
     if (u_aos > 0.0) {
@@ -1209,9 +1273,23 @@ void main() {
     // open. (Otherwise the fog takes on the lit and shadowed shapes of whatever is behind it.)
     if (u_veilon != 0 && u_aodebug == 0) c = mix(c, c0, clamp(texture(u_veil, uv).r, 0.0, 1.0));
     if (u_bloom > 0.0 && u_aodebug == 0) {
-        // average of the three blur levels, screen-blended: areas that are already bright gain little
-        vec3 b = min((texture(u_b1, uv).rgb + texture(u_b2, uv).rgb + texture(u_b3, uv).rgb) * (u_bloom / 3.0), 1.0);
+        // average of the three blur levels, screen-blended: areas that are already bright gain little,
+        // and already-bright rooms attenuate bloom gently so white corridors do not haze over
+        float bloom_gain = u_bloom * mix(1.0, 0.65, bright);
+        vec3 b = min((texture(u_b1, uv).rgb + texture(u_b2, uv).rgb + texture(u_b3, uv).rgb) * (bloom_gain / 3.0), 1.0);
         c = c + b * (1.0 - clamp(c, 0.0, 1.0));
+    }
+    if (u_aodebug == 0 && u_nrmdebug == 0) {
+        // Highlight-only soft knee: leaves shadows and midtones (<= 0.76 * tl) untouched while
+        // compressing glaring hot spots instead of flat-clipping to pure white.
+        float knee = 0.76 * tl;
+        float span = 0.20 * tl;
+        float cm = max(c.r, max(c.g, c.b));
+        if (cm > knee) {
+            float excess = cm - knee;
+            float out_m = knee + span * (excess / (excess + span));
+            c *= out_m / cm;
+        }
     }
     if (u_vignette > 0.0) {
         // soft darkening toward the edges and corners (the HUD is drawn afterwards and stays clear)
@@ -1268,10 +1346,12 @@ bool post_init() {
     g_p_bright = link_post(kBrightFS);
     g_p_blur = link_post(kBlurFS);
     g_p_down = link_post(kDownFS);
+    g_p_avg = link_post(kAvgFS);
+    g_p_avgsmooth = link_post(kAvgSmoothFS);
     g_p_final = link_post(kFinalFS);
     g_p_ao = link_post(kAoFS);
     g_p_aoblur = link_post(kAoBlurFS);
-    if (!g_p_bright || !g_p_blur || !g_p_down || !g_p_final || !g_p_ao || !g_p_aoblur) {
+    if (!g_p_bright || !g_p_blur || !g_p_down || !g_p_avg || !g_p_avgsmooth || !g_p_final || !g_p_ao || !g_p_aoblur) {
         LOGW("post-processing: shaders failed to build; disabled");
         return false;
     }
@@ -1285,7 +1365,21 @@ bool post_init() {
     ok &= make_target(g_aob, w, h);
     ok &= make_target(g_nrm, w, h, 0x8059 /*RGB10_A2*/);
     ok &= make_target(g_veil, w, h);
-    ok &= make_target(g_av[0], w / 8, h / 8) && make_target(g_av[1], w / 64, h / 64) && make_target(g_av[2], 4, 4) && make_target(g_av[3], 1, 1);
+    ok &= make_target(g_av[0], 64, 64) && make_target(g_av[1], 16, 16) && make_target(g_av[2], 4, 4) && make_target(g_av[3], 1, 1);
+    for (int i = 0; i < 2; i++) {
+        if (!make_target(g_av_smooth[i], 1, 1, 0x881A /*RGBA16F*/)) {
+            if (g_av_smooth[i].fbo) {
+                p_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            }
+            ok &= make_target(g_av_smooth[i], 1, 1, GL_RGBA8);
+        }
+        p_glBindFramebuffer(GL_FRAMEBUFFER, g_av_smooth[i].fbo);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    g_av_smooth_idx = 0;
+    g_av_smooth_valid = false;
+    g_av_smooth_ms = 0;
     // shadow map: depth only (sized to GL_MAX_TEXTURE_SIZE)
     g_shadow_ok = false;
     if (g_shadow_size > 0 && p_glClearBufferfv) {
@@ -1445,7 +1539,8 @@ void do_reload_shaders() {
     const struct {
         const char* name;
         GLuint* prog;
-    } kProgs[] = {{"kBrightFS", &g_p_bright}, {"kDownFS", &g_p_down}, {"kBlurFS", &g_p_blur},
+    } kProgs[] = {{"kBrightFS", &g_p_bright}, {"kDownFS", &g_p_down},     {"kBlurFS", &g_p_blur},
+                  {"kAvgFS", &g_p_avg},       {"kAvgSmoothFS", &g_p_avgsmooth},
                   {"kAoFS", &g_p_ao},         {"kAoBlurFS", &g_p_aoblur}, {"kFinalFS", &g_p_final}};
     auto literal = [&](const std::string& name) {
         size_t a = src.find("const char* " + name + " = R\"(");
@@ -1490,7 +1585,7 @@ void do_reload_shaders() {
         *p.prog = prog;  // (the old program is left to the driver: a handful per session)
         ok_count++;
     }
-    if (g_reload_done) g_reload_done("shaders: " + std::to_string(ok_count) + " of 6 post shaders reloaded" + result);
+    if (g_reload_done) g_reload_done("shaders: " + std::to_string(ok_count) + " of 8 post shaders reloaded" + result);
 }
 
 void run_post() {
@@ -1525,7 +1620,7 @@ void run_post() {
         g_frame_lights.clear();
         if (g_lights > 0 && have_proj && have_nrm) {
             g_frame_lights = g_spots;  // the lights fixed at the start of the frame (with their shadow tiles) first
-            lights::eye_space(g_frame_lights);
+            lights::eye_space(g_frame_lights, g_shadow_frame > 0 ? g_view.m : nullptr);
         }
         if (g_frame_lights.size() > 128) g_frame_lights.resize(128);
         bool shadows = g_shadows > 0 && g_shadow_cleared && have_proj && have_nrm;
@@ -1542,21 +1637,34 @@ void run_post() {
             }
             glReadBuffer(GL_COLOR_ATTACHMENT0);
         }
-        {  // the scene's average colour (how bright the game itself lit this view)
-            GLint rfb = 0, dfb = 0;
-            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &rfb);
-            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &dfb);
-            const Target* from = &g_scene;
-            for (Target& to : g_av) {
-                p_glBindFramebuffer(GL_READ_FRAMEBUFFER, from->fbo);
-                p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to.fbo);
-                p_glBlitFramebuffer(0, 0, from->w, from->h, 0, 0, to.w, to.h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-                from = &to;
-            }
-            p_glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(rfb));
-            p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(dfb));
-        }
         p_glBindVertexArray(g_post_vao);
+        {  // full-frame box-averaged scene brightness, temporally smoothed to prevent sprint pumping
+            GLuint src_tex = g_scene.tex;
+            for (Target& to : g_av) {
+                post_pass(g_p_avg, to, src_tex, 1.0f / float(to.w), 1.0f / float(to.h), "u_px");
+                src_tex = to.tex;
+            }
+            const u32 now = SDL_GetTicks();
+            const float dt_ms = g_av_smooth_ms ? float(now - g_av_smooth_ms) : 0.0f;
+            const float alpha = lighting_math::exposure_alpha(dt_ms, !g_av_smooth_valid);
+            g_av_smooth_ms = now;
+            const int prev_idx = g_av_smooth_idx;
+            const int next_idx = prev_idx ^ 1;
+            p_glBindFramebuffer(GL_FRAMEBUFFER, g_av_smooth[next_idx].fbo);
+            glViewport(0, 0, 1, 1);
+            p_glUseProgram(g_p_avgsmooth);
+            p_glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, g_av_smooth[prev_idx].tex);
+            p_glUniform1i(p_glGetUniformLocation(g_p_avgsmooth, "u_prev"), 0);
+            p_glActiveTexture(GL_TEXTURE0 + 1);
+            glBindTexture(GL_TEXTURE_2D, g_av[3].tex);
+            p_glUniform1i(p_glGetUniformLocation(g_p_avgsmooth, "u_cur"), 1);
+            p_glActiveTexture(GL_TEXTURE0);
+            p_glUniform1f(p_glGetUniformLocation(g_p_avgsmooth, "u_alpha"), alpha);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            g_av_smooth_idx = next_idx;
+            g_av_smooth_valid = true;
+        }
         static const float kAoStrength[4] = {0.0f, 0.55f, 0.8f, 1.0f}, kAoRadius[4] = {0.0f, 0.35f, 0.45f, 0.55f};
         static const int kAoSamples[4] = {0, 8, 12, 16};
         if (ao) {
@@ -1603,7 +1711,7 @@ void run_post() {
         glViewport(0, 0, g_scene.w, g_scene.h);
         p_glUseProgram(g_p_final);
         const char* names[14] = {"u_scene", "u_b1", "u_b2", "u_b3", "u_ao", "u_nrm", "u_depth", "u_shmap", "u_atlas", "u_gobo", "u_veil", "u_batlas", "u_bmat", "u_avg"};
-        const GLuint texs[14] = {g_scene.tex, g_ba[0].tex, g_ba[1].tex, g_ba[2].tex, g_aoa.tex, g_nrm.tex, g_scene_depth, g_shmap, g_atlas, g_gobo_tex, g_veil.tex, g_satlas, g_bmat_tex, g_av[3].tex};
+        const GLuint texs[14] = {g_scene.tex, g_ba[0].tex, g_ba[1].tex, g_ba[2].tex, g_aoa.tex, g_nrm.tex, g_scene_depth, g_shmap, g_atlas, g_gobo_tex, g_veil.tex, g_satlas, g_bmat_tex, g_av_smooth[g_av_smooth_idx].tex};
         p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_veilon"), have_nrm && hle::g_veil_target && g_veil_draws > 0 && g_veil_on ? 1 : 0);
         p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_specmap_on"), have_nrm && hle::g_veil_target && g_specmap_draws > 0 ? 1 : 0);
         for (int u = 0; u < 14; u++) {
@@ -1675,8 +1783,7 @@ void run_post() {
                 p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_lgain"), kLightGain[g_lights]);
                 p_glUniformMatrix4fv(p_glGetUniformLocation(g_p_final, "u_proj"), 1, GL_FALSE, g_world_proj.m);
                 p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_lsh"), g_light_shadows ? 1 : 0);
-                static const float kSpec[4] = {0.0f, 0.35f, 0.7f, 1.2f};
-                p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_spec"), kSpec[g_specular]);
+                p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_spec"), lighting_math::kSpecScale[size_t(g_specular)]);
             }
         }
         p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_vignette"), g_vignette ? 0.55f : 0.0f);
@@ -2311,18 +2418,28 @@ unsigned long long light_id(const float* p, unsigned kind, float grid) {
 // Panel glows are found while a frame is drawn (they are drawn after the solid scene), so they light the
 // next frame: by then their position is known at its start and they can have a shadow map like the
 // other lights.
-std::vector<Light> g_glow_lights;  // from the last frame, world space
+struct GlowTrack {
+    Light light;
+    float weight = 0.0f;
+    bool seen = false;
+};
+std::vector<GlowTrack> g_glow_tracks;  // persistent panel lights with smooth fade-in/out
+std::vector<Light> g_glow_lights;      // active panel lights for the next frame, world space
+u32 g_glow_ms = 0;
 
 void glow_frame_end() {
+    const u32 now = SDL_GetTicks();
+    const float dt_ms = g_glow_ms && now >= g_glow_ms && now - g_glow_ms < 500 ? float(now - g_glow_ms) : 16.0f;
+    g_glow_ms = now;
     if (g_pglow_w > 1e-5f) {
         float mx = std::max(g_pglow_col[0], std::max(g_pglow_col[1], g_pglow_col[2]));
         std::lock_guard lk(g_cross_thread_mutex);
         for (int r = 0; r < 3; r++) g_pglow_out[r] = g_pglow_pos[r] / g_pglow_w, g_pglow_out[3 + r] = mx > 1e-5f ? g_pglow_col[r] / mx : 1.0f;
-        g_pglow_ms = SDL_GetTicks();
+        g_pglow_ms = now;
     }
     g_pglow_w = 0;
     for (int r = 0; r < 3; r++) g_pglow_pos[r] = g_pglow_col[r] = 0;
-    g_glow_lights.clear();
+    for (GlowTrack& tr : g_glow_tracks) tr.seen = false;
     for (const Glow& g : g_glows) {
         float mx = std::max(g.color[0], std::max(g.color[1], g.color[2]));
         if (mx < 1e-4f) continue;
@@ -2333,8 +2450,31 @@ void glow_frame_end() {
         l.id = light_id(l.wpos, 3, 0.5f);
         l.radius = std::clamp(1.6f + g.size * 2.0f, 2.0f, 5.0f);
         l.glow = 1;
-        g_glow_lights.push_back(l);
+        GlowTrack* hit = nullptr;
+        for (GlowTrack& tr : g_glow_tracks) {
+            if (tr.light.id == l.id) {
+                hit = &tr;
+                break;
+            }
+        }
+        if (hit) {
+            hit->light = l;
+            hit->seen = true;
+        } else if (g_glow_tracks.size() < 48) {
+            g_glow_tracks.push_back({l, 0.0f, true});
+        }
     }
+    g_glow_lights.clear();
+    for (GlowTrack& tr : g_glow_tracks) {
+        tr.weight = lighting_math::fade_step(tr.weight, tr.seen ? 1.0f : 0.0f, dt_ms, lighting_math::kGlowFadeInMs, lighting_math::kGlowFadeOutMs);
+        if (tr.weight > 0.002f) {
+            Light l = tr.light;
+            for (int r = 0; r < 3; r++) l.color[r] *= tr.weight;
+            g_glow_lights.push_back(l);
+        }
+    }
+    g_glow_tracks.erase(std::remove_if(g_glow_tracks.begin(), g_glow_tracks.end(), [](const GlowTrack& tr) { return !tr.seen && tr.weight <= 0.002f; }),
+                        g_glow_tracks.end());
     static int logn = 0;
     if (g_shadow_debug && !g_glows.empty() && (logn++ % 120) == 0) {
         const Glow& g = g_glows[0];
@@ -2578,6 +2718,7 @@ struct Lamp {
     float n;         // weight of the sums above = bright area, in square metres
     float nrm[3];
     u64 base;        // the mesh it was found in
+    u32 born_ms = 0; // discovery timestamp for smooth fade-in
 };
 std::vector<Lamp> g_lamps;                // of this level, world space
 std::unordered_map<u64, char> g_lamp_done;  // meshes examined (by vertex data and place)
@@ -2685,7 +2826,7 @@ void lamp_scan(u32 lo, u32 n) {
                         }
                     }
                     if (!hit) {
-                        found.push_back({{0, 0, 0}, {0, 0, 0}, 0, {cx / nl, cy / nl, cz / nl}, mesh_key});
+                        found.push_back({{0, 0, 0}, {0, 0, 0}, 0, {cx / nl, cy / nl, cz / nl}, mesh_key, 0});
                         hit = &found.back();
                     }
                     for (int r = 0; r < 3; r++) hit->p[r] += pos[r] * wa, hit->c[r] += c[r] * wa;
@@ -2698,6 +2839,7 @@ void lamp_scan(u32 lo, u32 n) {
         return;
     }
     int taken = 0;
+    const u32 now_ms = SDL_GetTicks();
     for (const Lamp& f : found) {
         if (f.n < kLampMinArea || f.n > kLampMaxArea) continue;
         // (one fixture can span two meshes: joined with what is already known there)
@@ -2713,7 +2855,9 @@ void lamp_scan(u32 lo, u32 n) {
             for (int r = 0; r < 3; r++) hit->p[r] += f.p[r], hit->c[r] += f.c[r];
             hit->n += f.n;
         } else {
-            g_lamps.push_back(f);
+            Lamp nf = f;
+            nf.born_ms = now_ms;
+            g_lamps.push_back(nf);
         }
         taken++;
     }
@@ -2801,6 +2945,7 @@ void setup_frame_lights() {
     {
         // fixtures found in the level's geometry, where the lockdown meshes do not already give one
         size_t known = fx.size();
+        const u32 now_ms = SDL_GetTicks();
         for (const Lamp& lm : g_lamps) {
             float p[3] = {lm.p[0] / float(lm.n), lm.p[1] / float(lm.n), lm.p[2] / float(lm.n)};
             float d2 = (p[0] - eye[0]) * (p[0] - eye[0]) + (p[1] - eye[1]) * (p[1] - eye[1]) + (p[2] - eye[2]) * (p[2] - eye[2]);
@@ -2812,7 +2957,8 @@ void setup_frame_lights() {
             Light l{};
             // (a door-side lamp of a few centimetres gives less light, and reaches less far, than a long strip)
             const float size = std::clamp(std::sqrt(lm.n / 0.08f), 0.55f, 1.25f);
-            float k = std::clamp((34.0f - std::sqrt(d2)) / 2.0f, 0.0f, 1.0f) * 0.42f * size;
+            const float fade_in = lm.born_ms ? std::clamp(float(now_ms - lm.born_ms) / lighting_math::kLampFadeInMs, 0.0f, 1.0f) : 1.0f;
+            float k = std::clamp((34.0f - std::sqrt(d2)) / 2.0f, 0.0f, 1.0f) * 0.42f * size * fade_in;
             // (red only when the game itself is in lockdown: its own lockdown level, not what is on screen)
             const float lock = lights::lockdown_level(), red[3] = {0.95f, 0.10f, 0.07f};
             for (int r = 0; r < 3; r++) {
@@ -2833,8 +2979,8 @@ void setup_frame_lights() {
     for (Light& l : fx) {
         if (strips >= 96) break;  // (nearest first; the rest of the 128 stay free for flashes and glows)
         for (int r = 0; r < 3; r++) l.pos[r] = g_view.m[r] * l.wpos[0] + g_view.m[4 + r] * l.wpos[1] + g_view.m[8 + r] * l.wpos[2] + g_view.m[12 + r];
-        float depth = -l.pos[2], rr = l.radius;
-        if (depth < -rr || std::fabs(l.pos[0]) * px > depth + rr * (px + 1.0f) || std::fabs(l.pos[1]) * py > depth + rr * (py + 1.0f)) continue;
+        const float ffade = lighting_math::frustum_fade(l.pos[0], l.pos[1], l.pos[2], l.radius, px, py);
+        if (ffade <= 0.001f) continue;
         strips++;
         // Which way the lamp faces: along its plane's normal, on the side the player is on when it is first
         // met up close (lamps face the room). Decided once, then it never changes.
@@ -2854,6 +3000,15 @@ void setup_frame_lights() {
                     if (tl < 12.0f && std::fabs(d) > 0.2f) g_facing[l.id] = {l.wdir[0], l.wdir[1], l.wdir[2]};
                 }
             }
+        }
+        // Push lighting position slightly off the wall along the room-facing normal so fast movement
+        // never slips a flush wall strip behind its own surface plane and flips dot(n, l) off.
+        const float ppos[3] = {l.wpos[0] + l.wdir[0] * lighting_math::kFixtureWallPush,
+                               l.wpos[1] + l.wdir[1] * lighting_math::kFixtureWallPush,
+                               l.wpos[2] + l.wdir[2] * lighting_math::kFixtureWallPush};
+        for (int r = 0; r < 3; r++) {
+            l.pos[r] = g_view.m[r] * ppos[0] + g_view.m[4 + r] * ppos[1] + g_view.m[8 + r] * ppos[2] + g_view.m[12 + r];
+            l.color[r] *= ffade;
         }
         g_spots.push_back(l);
     }
@@ -3656,7 +3811,11 @@ void apply_scene_change() {
     g_casters.clear();
     g_casters_now.clear();
     g_glows.clear();
+    g_glow_tracks.clear();
     g_glow_lights.clear();
+    g_glow_ms = 0;
+    g_av_smooth_valid = false;
+    g_av_smooth_ms = 0;
     g_spots.clear();
     g_frame_lights.clear();
     g_pglow_w = 0;

@@ -76,7 +76,7 @@ with no lights: scene ambient x vertex colour. The native shader implements that
   player pushes the shadow away from itself and adds to its strength (eased over ~120 ms); with no
   light near, a faint shadow falls almost straight down. The option level scales the strength. Only with the gameplay camera.
   Dev: `shadows N debug` tints shadowed pixels red and logs the caster count.
-- **Light shadows** (`light_shadows`, default 1): every light that stays in the world (fixtures, lamps,
+- **Light shadows** (`light_shadows`, default 0): every light that stays in the world (fixtures, lamps,
   panel glows, fans, beacons) has an identity, a fixed position and a fixed facing. A lamp looks out
   toward the open space around it (found once by casting rays through the still scene) and covers 150
   degrees; spotlights look along their cone. The **still scene** is kept in world space: every mesh that
