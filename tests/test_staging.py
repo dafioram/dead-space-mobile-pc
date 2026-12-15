@@ -201,7 +201,7 @@ class StagingTests(unittest.TestCase):
         self.assertFalse((self.output / "licenses/xbyak.txt").exists())
         info = (self.output / "BUILD_INFO.txt").read_text(encoding="utf-8")
         self.assertIn("macOS Apple Silicon (arm64)", info)
-        self.assertIn("Legacy renderer only", info)
+        self.assertIn("OpenGL 4.1 Core Profile", info)
 
     def test_macos_wrong_macho_rejected(self):
         cases = [

@@ -101,8 +101,9 @@ SDL2 is bundled inside `lib/` next to `deadspace`.
    ./deadspace                               # subsequent runs
    ```
 
-macOS builds currently use the **Legacy renderer only** (macOS caps OpenGL Compatibility contexts at 2.1;
-full resolution, MSAA, HD texture packs, controls, and audio work normally). See
+macOS builds use **OpenGL 4.1 Core Profile** with the **Native renderer** enabled by default (bloom,
+ambient occlusion, dynamic lights, shadows, MSAA, HD texture packs, controls, and audio). Press `F8` or
+use **Options > Graphics** to switch live between **Native** and **Legacy** pass-through mode. See
 [MACOS_PLAYTEST.md](MACOS_PLAYTEST.md) for macOS-specific details and troubleshooting.
 
 ## Saves and backups

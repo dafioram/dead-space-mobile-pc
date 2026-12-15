@@ -1,7 +1,8 @@
 # macOS Apple Silicon Guide
 
-> **Legacy renderer only.**
-> This build runs natively on Apple Silicon Macs (play-tested start to finish in Legacy mode).
+> **OpenGL 4.1 Core Profile (Native renderer default).**
+> This build runs natively on Apple Silicon Macs with the Native renderer enabled by default, plus a live
+> Legacy pass-through toggle (`F8` or **Options > Graphics**).
 > Feedback and `deadspace.log` reports are welcome on GitHub Issues.
 
 ## Requirements
@@ -34,11 +35,11 @@ block it until you clear the download quarantine attribute.
 
 ## Current macOS notes & limitations
 
-- **Legacy renderer only:** macOS caps OpenGL Compatibility contexts at OpenGL 2.1, so the **Native** renderer
-  (bloom, ambient occlusion, dynamic lights, shadows) is intentionally locked off in this build (`F8`,
-  **Options > Graphics**, and `renderer = native` in `port_settings.ini` stay in **Legacy** mode).
-  Full resolution, MSAA, HD texture packs, Modern controls, and audio remain available.
-  A future release will add an OpenGL Core Profile backend to unlock the Native renderer on macOS.
+- **Native renderer (OpenGL 4.1 Core Profile):** Runs with the **Native** renderer by default (bloom,
+  ambient occlusion, sharpening, dynamic lights, shadows, anisotropic filtering, MSAA, and HD texture packs).
+  Because macOS caps OpenGL at 4.1 (without `GL_ARB_clip_control`), standard-Z depth is used automatically
+  instead of reversed-Z. Press `F8` or change **Renderer** in **Options > Graphics** to switch live between
+  **Native** and shader-backed **Legacy** pass-through mode.
 - **Logging:** `deadspace.log` (written beside `deadspace`) records startup, display, input, audio, and
   save/load information. Pass `--verbose` (or `-v`) if you need full debug diagnostics for a bug report.
 - **Saves and settings** live in `userdata/` beside `deadspace`. Use `--no-save` if you want a disposable
@@ -54,7 +55,7 @@ If you are helping playtest this build, the most valuable checks are:
 4. **Controllers:** Do Xbox / DualSense / DualShock 4 controllers work over USB and Bluetooth (including PlayStation labels and light bar)?
 5. **Audio:** Do music, sound effects, and dialogue play cleanly without crackling or dropouts?
 6. **Saves & reloads:** Do automatic checkpoints, manual save stations, quitting, and reloading work across restarts?
-7. **Performance & MSAA:** Does 60 FPS hold at default resolution? Does changing MSAA in **Options > Graphics** work cleanly?
+7. **Performance, Native effects & MSAA:** Does 60 FPS hold at default resolution with Native effects (AO, bloom, dynamic lights, shadows)? Does live `F8` / **Options > Graphics** toggling between Native and Legacy and changing MSAA work cleanly with zero `glGetError()` warnings in `deadspace.log`?
 
 ## Reporting results
 

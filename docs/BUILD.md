@@ -86,7 +86,7 @@ To bundle non-system dylibs (SDL2 / `sdl2-compat` + SDL3) into a portable `lib/`
 python3 tools/bundle_macos_dylibs.py --binary build/deadspace --lib-dir build/macos-libs --license-dir build/macos-licenses
 ```
 
-Intel Macs and Rosetta 2 are not supported, and macOS builds currently use the Legacy renderer only. See [MACOS_PLAYTEST.md](MACOS_PLAYTEST.md) for macOS runtime notes.
+Intel Macs and Rosetta 2 are not supported, and macOS builds use OpenGL 4.1 Core Profile (Native renderer default). See [MACOS_PLAYTEST.md](MACOS_PLAYTEST.md) for macOS runtime notes.
 
 ## Asset-free test-only build
 

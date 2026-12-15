@@ -172,7 +172,7 @@ def main():
     build_kind = (f"Tag: {args.release_tag}\nRelease build" if args.release_tag else "Development build")
     if args.platform == "macos-arm64":
         runtime_note = (
-            "macOS Apple Silicon (arm64) build: Legacy renderer only (Native renderer disabled), "
+            "macOS Apple Silicon (arm64) build: OpenGL 4.1 Core Profile (Native renderer default; live Legacy toggle via F8 or Options), "
             "supports 16384-byte host pages, bundles non-system dylibs in lib/ "
             "(ad-hoc signed; clear Gatekeeper quarantine with: xattr -dr com.apple.quarantine .). See docs/MACOS_PLAYTEST.md.\n"
         )
