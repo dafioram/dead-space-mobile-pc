@@ -2,6 +2,7 @@
 #include "host_file.h"
 #include "render/gl_caps.h"
 #include "render/lighting_math.h"
+#include "render/stream_ring.h"
 #include "render/vertex_prep.h"
 
 #include <SDL.h>
@@ -50,6 +51,22 @@ PFNGLBINDVERTEXARRAYPROC p_glBindVertexArray;
 PFNGLGENBUFFERSPROC p_glGenBuffers;
 PFNGLBINDBUFFERPROC p_glBindBuffer;
 PFNGLBUFFERDATAPROC p_glBufferData;
+PFNGLBUFFERSUBDATAPROC p_glBufferSubData;
+typedef void*(APIENTRY* PFN_MapBufferRange)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
+typedef GLboolean(APIENTRY* PFN_UnmapBuffer)(GLenum);
+PFN_MapBufferRange p_glMapBufferRange;
+PFN_UnmapBuffer p_glUnmapBuffer;
+typedef void* GLsyncPtr;
+typedef GLsyncPtr(APIENTRY* PFN_FenceSync)(GLenum, GLbitfield);
+typedef GLenum(APIENTRY* PFN_ClientWaitSync)(GLsyncPtr, GLbitfield, unsigned long long);
+typedef void(APIENTRY* PFN_DeleteSync)(GLsyncPtr);
+PFN_FenceSync p_glFenceSync;
+PFN_ClientWaitSync p_glClientWaitSync;
+PFN_DeleteSync p_glDeleteSync;
+constexpr GLbitfield k_MAP_WRITE_BIT = 0x0002u, k_MAP_UNSYNCHRONIZED_BIT = 0x0020u;
+constexpr GLenum k_SYNC_GPU_COMMANDS_COMPLETE = 0x9117u;
+constexpr GLbitfield k_SYNC_FLUSH_COMMANDS_BIT = 0x00000001u;
+constexpr GLenum k_ALREADY_SIGNALED = 0x911Au, k_CONDITION_SATISFIED = 0x911Cu, k_WAIT_FAILED = 0x911Du;
 PFNGLENABLEVERTEXATTRIBARRAYPROC p_glEnableVertexAttribArray;
 PFNGLDISABLEVERTEXATTRIBARRAYPROC p_glDisableVertexAttribArray;
 PFNGLVERTEXATTRIBPOINTERPROC p_glVertexAttribPointer;
@@ -141,6 +158,15 @@ bool g_trace_draws = false, g_trace_next = false;
 
 // ---------------------------------------------------------------- shader
 GLuint g_prog = 0, g_vao = 0, g_vbo = 0, g_ibo = 0;
+stream_ring::Ring g_vbo_ring(16 * 1024 * 1024, 64);
+stream_ring::Ring g_ibo_ring(4 * 1024 * 1024, 16);
+bool g_sync_ok = false;
+constexpr int kMaxFramesInFlight = 2;
+GLsyncPtr g_frame_fences[kMaxFramesInFlight] = {};
+int g_frame_fence_idx = 0;
+bool g_clip_zero_to_one = false;
+bool g_gbuf_ok = false;          // the second color target can be used
+int g_default_fbo_drawbufs = 1;  // 1 = [C0], 2 = [C0,C1], 3 = [C0,C1,C2], 4 = [C0,NONE,C2]
 GLint u_mvp, u_texmat0, u_tex0, u_use_tex0, u_use_vcolor, u_color, u_fog, u_fog_color, u_fog_range, u_alpha, u_debug;
 std::unordered_map<GLuint, int> g_tex_kind;  // texture -> 1 RGB(A), 2 ALPHA, 3 LUMINANCE, 4 LUMINANCE_ALPHA
 std::unordered_map<GLuint, GLuint> g_spec_tex;  // diffuse GL texture -> companion luminance specular map texture
@@ -394,7 +420,7 @@ Mat4 g_view;  // world -> eye (shadow_frame)
 std::vector<u16> g_idx;
 float g_up_eye[3] = {0, 1, 0};
 int g_caster_draws = 0;
-void shadow_pass(GLenum mode, GLsizei count);
+void shadow_pass(GLenum mode, GLsizei count, const void* idx_ptr);
 void beacon_lights();
 void glow_frame_end();
 // ---- shadow maps of the lights fixed at the start of a frame (alarm spotlights, strip lights)
@@ -483,7 +509,7 @@ float g_cam_target[3] = {0, 0, 0};
 void setup_frame_lights();
 void assign_tiles();
 unsigned long long light_id(const float* p, unsigned kind, float grid);
-void tile_pass(GLenum mode, GLsizei count);
+void tile_pass(GLenum mode, GLsizei count, const void* idx_ptr);
 bool g_normals_cleared = false, g_normals_debug = false;
 PFNGLDRAWBUFFERSPROC p_glDrawBuffers;
 PFNGLCLEARBUFFERFVPROC p_glClearBufferfv;
@@ -542,6 +568,48 @@ void tint_vote(float weight) {
     for (int k = 0; k < 3; k++) g_tint_now[k] = g_tint_votes[top].c[k];
 }
 
+void set_clip_zero_to_one(bool z01) {
+    if (!g_clip_ok || g_clip_zero_to_one == z01) return;
+    p_glClipControl(k_LOWER_LEFT, z01 ? k_ZERO_TO_ONE : k_NEGATIVE_ONE_TO_ONE);
+    g_clip_zero_to_one = z01;
+}
+
+// Updates GL_DRAW_BUFFERS on hle::g_default_fbo only when the target mask actually changes.
+// Caller must ensure hle::g_default_fbo is currently bound as GL_DRAW_FRAMEBUFFER.
+void set_default_draw_buffers(int mode) {
+    if (!g_gbuf_ok || !p_glDrawBuffers || g_default_fbo_drawbufs == mode) return;
+    static const GLenum kAll[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT0 + 1, GL_COLOR_ATTACHMENT0 + 2};
+    static const GLenum kVeil[3] = {GL_COLOR_ATTACHMENT0, GL_NONE, GL_COLOR_ATTACHMENT0 + 2};
+    if (mode == 3) p_glDrawBuffers(3, kAll);
+    else if (mode == 2) p_glDrawBuffers(2, kAll);
+    else if (mode == 4) p_glDrawBuffers(3, kVeil);
+    else p_glDrawBuffers(1, kAll);
+    g_default_fbo_drawbufs = mode;
+}
+
+bool stream_upload(GLenum target, GLuint buf, stream_ring::Ring& ring, const void* data, size_t bytes, size_t& out_offset) {
+    const stream_ring::Allocation alloc = ring.allocate(bytes);
+    out_offset = alloc.offset;
+    p_glBindBuffer(target, buf);
+    if (alloc.orphan) {
+        p_glBufferData(target, GLsizeiptr(alloc.capacity), nullptr, GL_STREAM_DRAW);
+    }
+    if (p_glMapBufferRange && p_glUnmapBuffer) {
+        void* dst = p_glMapBufferRange(target, GLintptr(alloc.offset), GLsizeiptr(bytes), k_MAP_WRITE_BIT | k_MAP_UNSYNCHRONIZED_BIT);
+        if (!dst) return false;
+        std::memcpy(dst, data, bytes);
+        p_glUnmapBuffer(target);
+        return true;
+    }
+    if (p_glBufferSubData) {
+        p_glBufferSubData(target, GLintptr(alloc.offset), GLsizeiptr(bytes), data);
+        return true;
+    }
+    p_glBufferData(target, GLsizeiptr(bytes), data, GL_STREAM_DRAW);
+    out_offset = 0;
+    return true;
+}
+
 void apply_state() {
     // depth / blend / cull / scissor / masks: plain GL state, same enums as the game used
     auto en = [](GLenum cap, bool on) { on ? glEnable(cap) : glDisable(cap); };
@@ -549,7 +617,7 @@ void apply_state() {
     bool revz = use_revz();
     glDepthFunc(revz ? flip_depth_func(g_st.depth_func) : g_st.depth_func);
     glDepthMask(g_st.depth_write);
-    if (g_clip_ok) p_glClipControl(k_LOWER_LEFT, revz ? k_ZERO_TO_ONE : k_NEGATIVE_ONE_TO_ONE);
+    set_clip_zero_to_one(revz);
     p_glUniform1i(u_revz, revz ? 1 : 0);
     en(GL_BLEND, g_st.blend);
     glBlendFunc(g_st.blend_src, g_st.blend_dst);
@@ -686,23 +754,20 @@ void apply_state() {
 }
 
 void upload_and_draw(GLenum mode, const std::vector<u16>& idx) {
+    if (g_context_lost || g_verts.empty() || idx.empty()) return;
     p_glBindVertexArray(g_vao);
-    p_glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
-    p_glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(g_verts.size() * sizeof(float)), g_verts.data(), GL_STREAM_DRAW);
+    size_t voff = 0, ioff = 0;
+    if (!stream_upload(GL_ARRAY_BUFFER, g_vbo, g_vbo_ring, g_verts.data(), g_verts.size() * sizeof(float), voff) ||
+        !stream_upload(GL_ELEMENT_ARRAY_BUFFER, g_ibo, g_ibo_ring, idx.data(), idx.size() * sizeof(u16), ioff)) {
+        p_glBindVertexArray(0);
+        p_glBindBuffer(GL_ARRAY_BUFFER, 0);
+        return;
+    }
     const GLsizei st = kStride * sizeof(float);
-    p_glEnableVertexAttribArray(AT_POS);
-    p_glVertexAttribPointer(AT_POS, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(0));
-    p_glEnableVertexAttribArray(AT_COLOR);
-    p_glVertexAttribPointer(AT_COLOR, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(4 * sizeof(float)));
-    p_glEnableVertexAttribArray(AT_TEX0);
-    p_glVertexAttribPointer(AT_TEX0, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(8 * sizeof(float)));
-    p_glEnableVertexAttribArray(AT_NRM);
-    p_glVertexAttribPointer(AT_NRM, 3, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(12 * sizeof(float)));
-    p_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_ibo);
-    p_glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(idx.size() * 2), idx.data(), GL_STREAM_DRAW);
-    static const GLenum kBoth[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT0 + 1};
-    static const GLenum kAll[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT0 + 1, GL_COLOR_ATTACHMENT0 + 2};
-    static const GLenum kVeil[3] = {GL_COLOR_ATTACHMENT0, GL_NONE, GL_COLOR_ATTACHMENT0 + 2};
+    p_glVertexAttribPointer(AT_POS, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 0));
+    p_glVertexAttribPointer(AT_COLOR, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 4 * sizeof(float)));
+    p_glVertexAttribPointer(AT_TEX0, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 8 * sizeof(float)));
+    p_glVertexAttribPointer(AT_NRM, 3, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 12 * sizeof(float)));
     static GLint u_veilmode = -2, u_scened = -1, u_veilz = -1;
     if (u_veilmode == -2) {
         u_veilmode = p_glGetUniformLocation(g_prog, "u_veilmode");
@@ -713,21 +778,24 @@ void upload_and_draw(GLenum mode, const std::vector<u16>& idx) {
     const int veil_mode = g_veil_draw && g_veil_depth ? g_veil_mode : 0;
     p_glUniform1i(u_veilmode, veil_mode);
     if (veil_mode == 1) p_glUniform4fv(u_veilz, 1, g_veilz);
-    if (g_gbuf_draw) p_glDrawBuffers(hle::g_veil_target ? 3 : 2, hle::g_veil_target ? kAll : kBoth);
-    else if (g_veil_draw) p_glDrawBuffers(3, kVeil);
-    glDrawElements(mode, GLsizei(idx.size()), GL_UNSIGNED_SHORT, nullptr);
-    if (g_gbuf_draw || g_veil_draw) p_glDrawBuffers(1, kBoth);
-    if (g_shadow_draw) shadow_pass(mode, GLsizei(idx.size()));
-    if (g_gbuf_draw && g_ntiles > 0 && mode == GL_TRIANGLES) tile_pass(mode, GLsizei(idx.size()));
+    if (g_gbuf_draw) set_default_draw_buffers(hle::g_veil_target ? 3 : 2);
+    else if (g_veil_draw) set_default_draw_buffers(4);
+    else if (g_default_fbo_drawbufs != 1) {
+        GLint fb = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
+        if (GLuint(fb) == hle::g_default_fbo) set_default_draw_buffers(1);
+    }
+    const void* idx_ptr = reinterpret_cast<const void*>(ioff);
+    glDrawElements(mode, GLsizei(idx.size()), GL_UNSIGNED_SHORT, idx_ptr);
+    if (g_shadow_draw) shadow_pass(mode, GLsizei(idx.size()), idx_ptr);
+    if (g_gbuf_draw && g_ntiles > 0 && mode == GL_TRIANGLES) tile_pass(mode, GLsizei(idx.size()), idx_ptr);
     if (g_samplers_ok) {
         p_glBindSampler(0, 0);
         p_glBindSampler(4, 0);
     }
-    if (g_clip_ok) p_glClipControl(k_LOWER_LEFT, k_NEGATIVE_ONE_TO_ONE);
     p_glActiveTexture(GL_TEXTURE0 + g_legacy_unit);
     p_glBindVertexArray(0);
     p_glBindBuffer(GL_ARRAY_BUFFER, 0);
-    p_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 }
 
 // ---------------------------------------------------------------- post-processing
@@ -750,7 +818,6 @@ std::mutex g_cross_thread_mutex;  // guards g_spots_prev, g_pglow_out, g_pglow_m
 std::atomic<bool> g_scene_dirty{false};
 std::vector<Light> g_spots_prev;  // last frame's g_spots (debug view)
 std::vector<Light> g_frame_lights, g_spots;  // g_spots: spotlights found while drawing this frame
-bool g_gbuf_ok = false;  // the second color target can be used
 bool g_ao_debug = false, g_have_world_proj = false;
 Mat4 g_world_proj;  // projection of the frame's 3D scene (for ambient occlusion)
 bool g_seen_world = false, g_post_done = false;
@@ -1331,6 +1398,8 @@ bool make_target(Target& t, int w, int h, GLint fmt = GL_RGBA8) {
     return p_glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
 }
 
+void cache_post_uniforms();
+
 // Creates the programs and render targets (framebuffer / texture bindings are left changed).
 bool post_init() {
     if (g_post_state != 0) return g_post_state > 0;
@@ -1479,18 +1548,104 @@ bool post_init() {
     p_glBindVertexArray(0);
     p_glBindBuffer(GL_ARRAY_BUFFER, 0);
     g_post_state = 1;
+    cache_post_uniforms();
     LOGI("post-processing: ready (%dx%d)", w, h);
     return true;
 }
 
-void post_pass(GLuint prog, const Target& dst, GLuint src, float ux, float uy, const char* uname) {
+struct PostUniforms {
+    GLint bright_src = -1, bright_px = -1;
+    GLint down_src = -1, down_px = -1;
+    GLint avg_src = -1, avg_px = -1;
+    GLint blur_src = -1, blur_dir = -1;
+    GLint aoblur_src = -1, aoblur_dir = -1;
+    GLint avgsmooth_prev = -1, avgsmooth_cur = -1, avgsmooth_alpha = -1;
+    GLint ao_depth = -1, ao_nrm = -1, ao_have_nrm = -1, ao_invp = -1, ao_p = -1, ao_px = -1, ao_revz = -1, ao_n = -1,
+          ao_radius = -1, ao_gain = -1;
+    GLint fin_tex[14] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    GLint fin_veilon = -1, fin_specmap_on = -1, fin_px = -1, fin_sharp = -1, fin_bloom = -1, fin_aos = -1,
+          fin_aodebug = -1, fin_nl = -1, fin_tint = -1, fin_env = -1, fin_shs = -1, fin_shmat = -1, fin_upe = -1,
+          fin_shrange = -1, fin_shsoft = -1, fin_shdebug = -1, fin_invp = -1, fin_revz = -1, fin_lpos = -1,
+          fin_lcol = -1, fin_ldir = -1, fin_lx = -1, fin_lg = -1, fin_gobo_range = -1, fin_fanshade = -1,
+          fin_lshade = -1, fin_gobo_rect = -1, fin_waxis[3] = {-1, -1, -1}, fin_tdebug = -1, fin_tm = -1,
+          fin_lgain = -1, fin_proj = -1, fin_lsh = -1, fin_spec = -1, fin_vignette = -1, fin_nrmdebug = -1;
+} g_post_u;
+
+void cache_post_uniforms() {
+    auto loc = [](GLuint prog, const char* name) { return prog ? p_glGetUniformLocation(prog, name) : -1; };
+    g_post_u.bright_src = loc(g_p_bright, "u_src");
+    g_post_u.bright_px = loc(g_p_bright, "u_px");
+    g_post_u.down_src = loc(g_p_down, "u_src");
+    g_post_u.down_px = loc(g_p_down, "u_px");
+    g_post_u.avg_src = loc(g_p_avg, "u_src");
+    g_post_u.avg_px = loc(g_p_avg, "u_px");
+    g_post_u.blur_src = loc(g_p_blur, "u_src");
+    g_post_u.blur_dir = loc(g_p_blur, "u_dir");
+    g_post_u.aoblur_src = loc(g_p_aoblur, "u_src");
+    g_post_u.aoblur_dir = loc(g_p_aoblur, "u_dir");
+    g_post_u.avgsmooth_prev = loc(g_p_avgsmooth, "u_prev");
+    g_post_u.avgsmooth_cur = loc(g_p_avgsmooth, "u_cur");
+    g_post_u.avgsmooth_alpha = loc(g_p_avgsmooth, "u_alpha");
+    g_post_u.ao_depth = loc(g_p_ao, "u_depth");
+    g_post_u.ao_nrm = loc(g_p_ao, "u_nrm");
+    g_post_u.ao_have_nrm = loc(g_p_ao, "u_have_nrm");
+    g_post_u.ao_invp = loc(g_p_ao, "u_invp");
+    g_post_u.ao_p = loc(g_p_ao, "u_p");
+    g_post_u.ao_px = loc(g_p_ao, "u_px");
+    g_post_u.ao_revz = loc(g_p_ao, "u_revz");
+    g_post_u.ao_n = loc(g_p_ao, "u_n");
+    g_post_u.ao_radius = loc(g_p_ao, "u_radius");
+    g_post_u.ao_gain = loc(g_p_ao, "u_gain");
+    static const char* kFinTexNames[14] = {"u_scene", "u_b1", "u_b2", "u_b3", "u_ao", "u_nrm", "u_depth",
+                                           "u_shmap", "u_atlas", "u_gobo", "u_veil", "u_batlas", "u_bmat", "u_avg"};
+    for (int i = 0; i < 14; i++) g_post_u.fin_tex[i] = loc(g_p_final, kFinTexNames[i]);
+    g_post_u.fin_veilon = loc(g_p_final, "u_veilon");
+    g_post_u.fin_specmap_on = loc(g_p_final, "u_specmap_on");
+    g_post_u.fin_px = loc(g_p_final, "u_px");
+    g_post_u.fin_sharp = loc(g_p_final, "u_sharp");
+    g_post_u.fin_bloom = loc(g_p_final, "u_bloom");
+    g_post_u.fin_aos = loc(g_p_final, "u_aos");
+    g_post_u.fin_aodebug = loc(g_p_final, "u_aodebug");
+    g_post_u.fin_nl = loc(g_p_final, "u_nl");
+    g_post_u.fin_tint = loc(g_p_final, "u_tint");
+    g_post_u.fin_env = loc(g_p_final, "u_env");
+    g_post_u.fin_shs = loc(g_p_final, "u_shs");
+    g_post_u.fin_shmat = loc(g_p_final, "u_shmat");
+    g_post_u.fin_upe = loc(g_p_final, "u_upe");
+    g_post_u.fin_shrange = loc(g_p_final, "u_shrange");
+    g_post_u.fin_shsoft = loc(g_p_final, "u_shsoft");
+    g_post_u.fin_shdebug = loc(g_p_final, "u_shdebug");
+    g_post_u.fin_invp = loc(g_p_final, "u_invp");
+    g_post_u.fin_revz = loc(g_p_final, "u_revz");
+    g_post_u.fin_lpos = loc(g_p_final, "u_lpos");
+    g_post_u.fin_lcol = loc(g_p_final, "u_lcol");
+    g_post_u.fin_ldir = loc(g_p_final, "u_ldir");
+    g_post_u.fin_lx = loc(g_p_final, "u_lx");
+    g_post_u.fin_lg = loc(g_p_final, "u_lg");
+    g_post_u.fin_gobo_range = loc(g_p_final, "u_gobo_range");
+    g_post_u.fin_fanshade = loc(g_p_final, "u_fanshade");
+    g_post_u.fin_lshade = loc(g_p_final, "u_lshade");
+    g_post_u.fin_gobo_rect = loc(g_p_final, "u_gobo_rect");
+    static const char* kAxisNames[3] = {"u_wx", "u_wy", "u_wz"};
+    for (int k = 0; k < 3; k++) g_post_u.fin_waxis[k] = loc(g_p_final, kAxisNames[k]);
+    g_post_u.fin_tdebug = loc(g_p_final, "u_tdebug");
+    g_post_u.fin_tm = loc(g_p_final, "u_tm");
+    g_post_u.fin_lgain = loc(g_p_final, "u_lgain");
+    g_post_u.fin_proj = loc(g_p_final, "u_proj");
+    g_post_u.fin_lsh = loc(g_p_final, "u_lsh");
+    g_post_u.fin_spec = loc(g_p_final, "u_spec");
+    g_post_u.fin_vignette = loc(g_p_final, "u_vignette");
+    g_post_u.fin_nrmdebug = loc(g_p_final, "u_nrmdebug");
+}
+
+void post_pass(GLuint prog, const Target& dst, GLuint src, float ux, float uy, GLint u_src, GLint u_param) {
     p_glBindFramebuffer(GL_FRAMEBUFFER, dst.fbo);
     glViewport(0, 0, dst.w, dst.h);
     p_glUseProgram(prog);
     p_glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, src);
-    p_glUniform1i(p_glGetUniformLocation(prog, "u_src"), 0);
-    p_glUniform2f(p_glGetUniformLocation(prog, uname), ux, uy);
+    p_glUniform1i(u_src, 0);
+    p_glUniform2f(u_param, ux, uy);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
@@ -1585,6 +1740,7 @@ void do_reload_shaders() {
         *p.prog = prog;  // (the old program is left to the driver: a handful per session)
         ok_count++;
     }
+    cache_post_uniforms();
     if (g_reload_done) g_reload_done("shaders: " + std::to_string(ok_count) + " of 8 post shaders reloaded" + result);
 }
 
@@ -1608,6 +1764,8 @@ void run_post() {
         glDisable(GL_POLYGON_OFFSET_FILL);
         glDepthMask(GL_FALSE);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        set_clip_zero_to_one(false);
+        set_default_draw_buffers(1);
         if (g_samplers_ok)
             for (int u = 0; u < 14; u++) p_glBindSampler(GLuint(u), 0);
         // scene copy (resolves MSAA)
@@ -1641,7 +1799,7 @@ void run_post() {
         {  // full-frame box-averaged scene brightness, temporally smoothed to prevent sprint pumping
             GLuint src_tex = g_scene.tex;
             for (Target& to : g_av) {
-                post_pass(g_p_avg, to, src_tex, 1.0f / float(to.w), 1.0f / float(to.h), "u_px");
+                post_pass(g_p_avg, to, src_tex, 1.0f / float(to.w), 1.0f / float(to.h), g_post_u.avg_src, g_post_u.avg_px);
                 src_tex = to.tex;
             }
             const u32 now = SDL_GetTicks();
@@ -1655,12 +1813,12 @@ void run_post() {
             p_glUseProgram(g_p_avgsmooth);
             p_glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, g_av_smooth[prev_idx].tex);
-            p_glUniform1i(p_glGetUniformLocation(g_p_avgsmooth, "u_prev"), 0);
+            p_glUniform1i(g_post_u.avgsmooth_prev, 0);
             p_glActiveTexture(GL_TEXTURE0 + 1);
             glBindTexture(GL_TEXTURE_2D, g_av[3].tex);
-            p_glUniform1i(p_glGetUniformLocation(g_p_avgsmooth, "u_cur"), 1);
+            p_glUniform1i(g_post_u.avgsmooth_cur, 1);
             p_glActiveTexture(GL_TEXTURE0);
-            p_glUniform1f(p_glGetUniformLocation(g_p_avgsmooth, "u_alpha"), alpha);
+            p_glUniform1f(g_post_u.avgsmooth_alpha, alpha);
             glDrawArrays(GL_TRIANGLES, 0, 3);
             g_av_smooth_idx = next_idx;
             g_av_smooth_valid = true;
@@ -1680,50 +1838,50 @@ void run_post() {
             p_glUseProgram(g_p_ao);
             p_glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, g_scene_depth);
-            p_glUniform1i(p_glGetUniformLocation(g_p_ao, "u_depth"), 0);
+            p_glUniform1i(g_post_u.ao_depth, 0);
             p_glActiveTexture(GL_TEXTURE0 + 1);
             glBindTexture(GL_TEXTURE_2D, g_nrm.tex);
             p_glActiveTexture(GL_TEXTURE0);
-            p_glUniform1i(p_glGetUniformLocation(g_p_ao, "u_nrm"), 1);
-            p_glUniform1i(p_glGetUniformLocation(g_p_ao, "u_have_nrm"), have_nrm ? 1 : 0);
-            p_glUniformMatrix4fv(p_glGetUniformLocation(g_p_ao, "u_invp"), 1, GL_FALSE, inv_proj.m);
-            p_glUniformMatrix4fv(p_glGetUniformLocation(g_p_ao, "u_p"), 1, GL_FALSE, g_world_proj.m);
-            p_glUniform2f(p_glGetUniformLocation(g_p_ao, "u_px"), 1.0f / g_aoa.w, 1.0f / g_aoa.h);
-            p_glUniform1i(p_glGetUniformLocation(g_p_ao, "u_revz"), use_revz() ? 1 : 0);
-            p_glUniform1i(p_glGetUniformLocation(g_p_ao, "u_n"), kAoSamples[g_ao]);
-            p_glUniform1f(p_glGetUniformLocation(g_p_ao, "u_radius"), g_ao_radius > 0 ? g_ao_radius : kAoRadius[g_ao]);
-            p_glUniform1f(p_glGetUniformLocation(g_p_ao, "u_gain"), g_ao_gain);
+            p_glUniform1i(g_post_u.ao_nrm, 1);
+            p_glUniform1i(g_post_u.ao_have_nrm, have_nrm ? 1 : 0);
+            p_glUniformMatrix4fv(g_post_u.ao_invp, 1, GL_FALSE, inv_proj.m);
+            p_glUniformMatrix4fv(g_post_u.ao_p, 1, GL_FALSE, g_world_proj.m);
+            p_glUniform2f(g_post_u.ao_px, 1.0f / g_aoa.w, 1.0f / g_aoa.h);
+            p_glUniform1i(g_post_u.ao_revz, use_revz() ? 1 : 0);
+            p_glUniform1i(g_post_u.ao_n, kAoSamples[g_ao]);
+            p_glUniform1f(g_post_u.ao_radius, g_ao_radius > 0 ? g_ao_radius : kAoRadius[g_ao]);
+            p_glUniform1f(g_post_u.ao_gain, g_ao_gain);
             glDrawArrays(GL_TRIANGLES, 0, 3);
-            post_pass(g_p_aoblur, g_aob, g_aoa.tex, 1.0f / g_aoa.w, 0.0f, "u_dir");
-            post_pass(g_p_aoblur, g_aoa, g_aob.tex, 0.0f, 1.0f / g_aoa.h, "u_dir");
+            post_pass(g_p_aoblur, g_aob, g_aoa.tex, 1.0f / g_aoa.w, 0.0f, g_post_u.aoblur_src, g_post_u.aoblur_dir);
+            post_pass(g_p_aoblur, g_aoa, g_aob.tex, 0.0f, 1.0f / g_aoa.h, g_post_u.aoblur_src, g_post_u.aoblur_dir);
         }
         if (g_bloom > 0) {
-            post_pass(g_p_bright, g_ba[0], g_scene.tex, 1.0f / g_scene.w, 1.0f / g_scene.h, "u_px");
+            post_pass(g_p_bright, g_ba[0], g_scene.tex, 1.0f / g_scene.w, 1.0f / g_scene.h, g_post_u.bright_src, g_post_u.bright_px);
             for (int i = 0; i < 3; i++) {
-                if (i > 0) post_pass(g_p_down, g_ba[i], g_ba[i - 1].tex, 1.0f / g_ba[i - 1].w, 1.0f / g_ba[i - 1].h, "u_px");
-                post_pass(g_p_blur, g_bb[i], g_ba[i].tex, 1.0f / g_ba[i].w, 0.0f, "u_dir");
-                post_pass(g_p_blur, g_ba[i], g_bb[i].tex, 0.0f, 1.0f / g_ba[i].h, "u_dir");
+                if (i > 0) post_pass(g_p_down, g_ba[i], g_ba[i - 1].tex, 1.0f / g_ba[i - 1].w, 1.0f / g_ba[i - 1].h, g_post_u.down_src, g_post_u.down_px);
+                post_pass(g_p_blur, g_bb[i], g_ba[i].tex, 1.0f / g_ba[i].w, 0.0f, g_post_u.blur_src, g_post_u.blur_dir);
+                post_pass(g_p_blur, g_ba[i], g_bb[i].tex, 0.0f, 1.0f / g_ba[i].h, g_post_u.blur_src, g_post_u.blur_dir);
             }
         }
         // composite back into the game framebuffer
         static const float kSharp[4] = {0.0f, 0.12f, 0.25f, 0.45f}, kBloom[4] = {0.0f, 0.20f, 0.40f, 0.65f};
         p_glBindFramebuffer(GL_FRAMEBUFFER, hle::g_default_fbo);
+        set_default_draw_buffers(1);
         glViewport(0, 0, g_scene.w, g_scene.h);
         p_glUseProgram(g_p_final);
-        const char* names[14] = {"u_scene", "u_b1", "u_b2", "u_b3", "u_ao", "u_nrm", "u_depth", "u_shmap", "u_atlas", "u_gobo", "u_veil", "u_batlas", "u_bmat", "u_avg"};
         const GLuint texs[14] = {g_scene.tex, g_ba[0].tex, g_ba[1].tex, g_ba[2].tex, g_aoa.tex, g_nrm.tex, g_scene_depth, g_shmap, g_atlas, g_gobo_tex, g_veil.tex, g_satlas, g_bmat_tex, g_av_smooth[g_av_smooth_idx].tex};
-        p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_veilon"), have_nrm && hle::g_veil_target && g_veil_draws > 0 && g_veil_on ? 1 : 0);
-        p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_specmap_on"), have_nrm && hle::g_veil_target && g_specmap_draws > 0 ? 1 : 0);
+        p_glUniform1i(g_post_u.fin_veilon, have_nrm && hle::g_veil_target && g_veil_draws > 0 && g_veil_on ? 1 : 0);
+        p_glUniform1i(g_post_u.fin_specmap_on, have_nrm && hle::g_veil_target && g_specmap_draws > 0 ? 1 : 0);
         for (int u = 0; u < 14; u++) {
             p_glActiveTexture(GL_TEXTURE0 + u);
             glBindTexture(GL_TEXTURE_2D, texs[u]);
-            p_glUniform1i(p_glGetUniformLocation(g_p_final, names[u]), u);
+            p_glUniform1i(g_post_u.fin_tex[u], u);
         }
-        p_glUniform2f(p_glGetUniformLocation(g_p_final, "u_px"), 1.0f / g_scene.w, 1.0f / g_scene.h);
-        p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_sharp"), kSharp[g_sharpen]);
-        p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_bloom"), kBloom[g_bloom]);
-        p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_aos"), ao ? kAoStrength[g_ao] : 0.0f);
-        p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_aodebug"), g_ao_debug ? 1 : 0);
+        p_glUniform2f(g_post_u.fin_px, 1.0f / g_scene.w, 1.0f / g_scene.h);
+        p_glUniform1f(g_post_u.fin_sharp, kSharp[g_sharpen]);
+        p_glUniform1f(g_post_u.fin_bloom, kBloom[g_bloom]);
+        p_glUniform1f(g_post_u.fin_aos, ao ? kAoStrength[g_ao] : 0.0f);
+        p_glUniform1i(g_post_u.fin_aodebug, g_ao_debug ? 1 : 0);
         {
             static const float kLightGain[4] = {0.0f, 0.6f, 1.0f, 1.5f};
             int nl = int(g_frame_lights.size());
@@ -1737,57 +1895,53 @@ void run_post() {
                 lc[i * 4] = l.color[0], lc[i * 4 + 1] = l.color[1], lc[i * 4 + 2] = l.color[2], lc[i * 4 + 3] = l.bake >= 0 || l.tile >= 0 ? float(l.bake + 1) + 256.0f * float(l.tile + 1)  // kept map, live tile
                                 : l.id && g_light_shadows ? -1.0f : 0.0f;  // a fixed light without a map casts no shadow; 0: a passing light
             }
-            p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_nl"), nl);
+            p_glUniform1i(g_post_u.fin_nl, nl);
             {  // this frame's world tint (the world has been drawn by now)
                 const float t4[4] = {g_tint_seen ? g_tint_now[0] : 1.0f, g_tint_seen ? g_tint_now[1] : 1.0f, g_tint_seen ? g_tint_now[2] : 1.0f, 1.0f};
-                p_glUniform4fv(p_glGetUniformLocation(g_p_final, "u_tint"), 1, t4);
+                p_glUniform4fv(g_post_u.fin_tint, 1, t4);
             }
-            p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_env"), g_lights > 0 && have_nrm ? kEnv[g_env_light] : 1.0f);
+            p_glUniform1f(g_post_u.fin_env, g_lights > 0 && have_nrm ? kEnv[g_env_light] : 1.0f);
             static const float kShadow[4] = {0.0f, 0.4f, 0.6f, 0.8f};  // at full light; scaled by g_shadow_opacity
-            p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_shs"), shadows ? std::min(0.85f, kShadow[g_shadows] * g_shadow_opacity) : 0.0f);
+            p_glUniform1f(g_post_u.fin_shs, shadows ? std::min(0.85f, kShadow[g_shadows] * g_shadow_opacity) : 0.0f);
             if (shadows) {
-                p_glUniformMatrix4fv(p_glGetUniformLocation(g_p_final, "u_shmat"), 1, GL_FALSE, g_light_from_eye.m);
-                { const float up4[4] = {g_up_eye[0], g_up_eye[1], g_up_eye[2], 0.0f}; p_glUniform4fv(p_glGetUniformLocation(g_p_final, "u_upe"), 1, up4); }
-                p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_shrange"), kShadowTop + kShadowBottom);
-                p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_shsoft"), 0.045f / (2.0f * kShadowHalf));
-                p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_shdebug"), g_shadow_debug ? 1 : 0);
+                p_glUniformMatrix4fv(g_post_u.fin_shmat, 1, GL_FALSE, g_light_from_eye.m);
+                { const float up4[4] = {g_up_eye[0], g_up_eye[1], g_up_eye[2], 0.0f}; p_glUniform4fv(g_post_u.fin_upe, 1, up4); }
+                p_glUniform1f(g_post_u.fin_shrange, kShadowTop + kShadowBottom);
+                p_glUniform1f(g_post_u.fin_shsoft, 0.045f / (2.0f * kShadowHalf));
+                p_glUniform1i(g_post_u.fin_shdebug, g_shadow_debug ? 1 : 0);
             }
             if (nl || shadows) {
-                p_glUniformMatrix4fv(p_glGetUniformLocation(g_p_final, "u_invp"), 1, GL_FALSE, inv_proj.m);
-                p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_revz"), use_revz() ? 1 : 0);
+                p_glUniformMatrix4fv(g_post_u.fin_invp, 1, GL_FALSE, inv_proj.m);
+                p_glUniform1i(g_post_u.fin_revz, use_revz() ? 1 : 0);
             }
             if (nl) {
-                p_glUniform4fv(p_glGetUniformLocation(g_p_final, "u_lpos"), nl, lp);
-                p_glUniform4fv(p_glGetUniformLocation(g_p_final, "u_lcol"), nl, lc);
-                p_glUniform4fv(p_glGetUniformLocation(g_p_final, "u_ldir"), nl, ld);
-                p_glUniform4fv(p_glGetUniformLocation(g_p_final, "u_lx"), nl, lx);
-                p_glUniform4fv(p_glGetUniformLocation(g_p_final, "u_lg"), nl, lg);
-                p_glUniform2f(p_glGetUniformLocation(g_p_final, "u_gobo_range"), g_gobo_lo, g_gobo_hi);
-                p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_fanshade"), g_fanshade);
-                p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_lshade"), g_ntiles > 0 ? g_lshade : 0.0f);
-                p_glUniform4fv(p_glGetUniformLocation(g_p_final, "u_gobo_rect"), 1, g_gobo_rect);
+                p_glUniform4fv(g_post_u.fin_lpos, nl, lp);
+                p_glUniform4fv(g_post_u.fin_lcol, nl, lc);
+                p_glUniform4fv(g_post_u.fin_ldir, nl, ld);
+                p_glUniform4fv(g_post_u.fin_lx, nl, lx);
+                p_glUniform4fv(g_post_u.fin_lg, nl, lg);
+                p_glUniform2f(g_post_u.fin_gobo_range, g_gobo_lo, g_gobo_hi);
+                p_glUniform1f(g_post_u.fin_fanshade, g_fanshade);
+                p_glUniform1f(g_post_u.fin_lshade, g_ntiles > 0 ? g_lshade : 0.0f);
+                p_glUniform4fv(g_post_u.fin_gobo_rect, 1, g_gobo_rect);
                 {
                     const float* vm = g_view.m;
                     const float ax[9] = {vm[0], vm[1], vm[2], vm[4], vm[5], vm[6], vm[8], vm[9], vm[10]};
-                    static const char* an[3] = {"u_wx", "u_wy", "u_wz"};
                     for (int k = 0; k < 3; k++) {
                         const float a4[4] = {ax[k * 3], ax[k * 3 + 1], ax[k * 3 + 2], 0};
-                        GLint loc = p_glGetUniformLocation(g_p_final, an[k]);
-                        if (loc >= 0) p_glUniform3fv_(loc, a4);
+                        if (g_post_u.fin_waxis[k] >= 0) p_glUniform3fv_(g_post_u.fin_waxis[k], a4);
                     }
                 }
-                p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_tdebug"), g_tile_debug <= g_ntiles ? g_tile_debug : 0);
-                if (g_ntiles > 0) p_glUniformMatrix4fv(p_glGetUniformLocation(g_p_final, "u_tm"), g_ntiles, GL_FALSE, g_tile_from_eye[0].m);
-                p_glUniformMatrix4fv(p_glGetUniformLocation(g_p_final, "u_invp"), 1, GL_FALSE, inv_proj.m);
-                p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_revz"), use_revz() ? 1 : 0);
-                p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_lgain"), kLightGain[g_lights]);
-                p_glUniformMatrix4fv(p_glGetUniformLocation(g_p_final, "u_proj"), 1, GL_FALSE, g_world_proj.m);
-                p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_lsh"), g_light_shadows ? 1 : 0);
-                p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_spec"), lighting_math::kSpecScale[size_t(g_specular)]);
+                p_glUniform1i(g_post_u.fin_tdebug, g_tile_debug <= g_ntiles ? g_tile_debug : 0);
+                if (g_ntiles > 0) p_glUniformMatrix4fv(g_post_u.fin_tm, g_ntiles, GL_FALSE, g_tile_from_eye[0].m);
+                p_glUniform1f(g_post_u.fin_lgain, kLightGain[g_lights]);
+                p_glUniformMatrix4fv(g_post_u.fin_proj, 1, GL_FALSE, g_world_proj.m);
+                p_glUniform1i(g_post_u.fin_lsh, g_light_shadows ? 1 : 0);
+                p_glUniform1f(g_post_u.fin_spec, lighting_math::kSpecScale[size_t(g_specular)]);
             }
         }
-        p_glUniform1f(p_glGetUniformLocation(g_p_final, "u_vignette"), g_vignette ? 0.55f : 0.0f);
-        p_glUniform1i(p_glGetUniformLocation(g_p_final, "u_nrmdebug"), g_normals_debug && have_nrm ? 1 : 0);
+        p_glUniform1f(g_post_u.fin_vignette, g_vignette ? 0.55f : 0.0f);
+        p_glUniform1i(g_post_u.fin_nrmdebug, g_normals_debug && have_nrm ? 1 : 0);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         p_glBindVertexArray(0);
         p_glUseProgram(0);
@@ -3249,7 +3403,7 @@ void assign_tiles() {
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
-    if (g_clip_ok) p_glClipControl(k_LOWER_LEFT, k_NEGATIVE_ONE_TO_ONE);
+    set_clip_zero_to_one(false);
     p_glUseProgram(g_p_depth);
     static const float one = 1.0f;
     glEnable(GL_SCISSOR_TEST);
@@ -3329,7 +3483,7 @@ void assign_tiles() {
 
 // Draws the mesh that upload_and_draw has just drawn into the shadow maps of the lights it can block:
 // only what moves, or what is not part of the kept still scene yet.
-void tile_pass(GLenum mode, GLsizei count) {
+void tile_pass(GLenum mode, GLsizei count, const void* idx_ptr) {
     if (!g_mesh_moves && g_mesh_cached) return;
     GLint fb = 0, vp[4];
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
@@ -3342,7 +3496,7 @@ void tile_pass(GLenum mode, GLsizei count) {
     glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
     glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-    if (g_clip_ok) p_glClipControl(k_LOWER_LEFT, k_NEGATIVE_ONE_TO_ONE);
+    set_clip_zero_to_one(false);
     p_glUniform1i(u_revz, 0);
     p_glUniform1i(u_gbuf, 0);
     p_glUniform1i(u_fog, 0);
@@ -3352,7 +3506,7 @@ void tile_pass(GLenum mode, GLsizei count) {
         glViewport((t % 4) * g_tile_size, (t / 4) * g_tile_size, g_tile_size, g_tile_size);
         Mat4 m = g_tile_from_eye[t] * g_mv.top();
         p_glUniformMatrix4fv(u_mvp, 1, GL_FALSE, m.m);
-        glDrawElements(mode, count, GL_UNSIGNED_SHORT, nullptr);
+        glDrawElements(mode, count, GL_UNSIGNED_SHORT, idx_ptr);
         g_tile_draws++;
     }
     p_glBindFramebuffer(GL_FRAMEBUFFER, GLuint(fb));
@@ -3361,7 +3515,7 @@ void tile_pass(GLenum mode, GLsizei count) {
 }
 
 // Second draw of the mesh that upload_and_draw has just drawn, into the shadow map.
-void shadow_pass(GLenum mode, GLsizei count) {
+void shadow_pass(GLenum mode, GLsizei count, const void* idx_ptr) {
     GLint fb = 0, vp[4];
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
     glGetIntegerv(GL_VIEWPORT, vp);
@@ -3374,7 +3528,7 @@ void shadow_pass(GLenum mode, GLsizei count) {
     glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
     glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-    if (g_clip_ok) p_glClipControl(k_LOWER_LEFT, k_NEGATIVE_ONE_TO_ONE);
+    set_clip_zero_to_one(false);
     if (!g_shadow_cleared) {
         g_shadow_cleared = true;
         static const float one = 1.0f;
@@ -3385,7 +3539,7 @@ void shadow_pass(GLenum mode, GLsizei count) {
     p_glUniform1i(u_revz, 0);
     p_glUniform1i(u_gbuf, 0);
     p_glUniform1i(u_fog, 0);
-    glDrawElements(mode, count, GL_UNSIGNED_SHORT, nullptr);
+    glDrawElements(mode, count, GL_UNSIGNED_SHORT, idx_ptr);
     g_caster_draws++;
     p_glBindFramebuffer(GL_FRAMEBUFFER, GLuint(fb));
     glViewport(vp[0], vp[1], vp[2], vp[3]);
@@ -3443,6 +3597,9 @@ bool init() {
     ok &= load(p_glGenBuffers, "glGenBuffers");
     ok &= load(p_glBindBuffer, "glBindBuffer");
     ok &= load(p_glBufferData, "glBufferData");
+    p_glBufferSubData = reinterpret_cast<PFNGLBUFFERSUBDATAPROC>(SDL_GL_GetProcAddress("glBufferSubData"));
+    p_glMapBufferRange = reinterpret_cast<PFN_MapBufferRange>(SDL_GL_GetProcAddress("glMapBufferRange"));
+    p_glUnmapBuffer = reinterpret_cast<PFN_UnmapBuffer>(SDL_GL_GetProcAddress("glUnmapBuffer"));
     ok &= load(p_glEnableVertexAttribArray, "glEnableVertexAttribArray");
     ok &= load(p_glDisableVertexAttribArray, "glDisableVertexAttribArray");
     ok &= load(p_glVertexAttribPointer, "glVertexAttribPointer");
@@ -3470,6 +3627,13 @@ bool init() {
     p_glClipControl = reinterpret_cast<PFNGLCLIPCONTROLPROC>(SDL_GL_GetProcAddress("glClipControl"));
     caps_in.have_clip_proc = p_glClipControl != nullptr;
     caps_in.ext_clip_control = SDL_GL_ExtensionSupported("GL_ARB_clip_control") == SDL_TRUE;
+
+    p_glFenceSync = reinterpret_cast<PFN_FenceSync>(SDL_GL_GetProcAddress("glFenceSync"));
+    p_glClientWaitSync = reinterpret_cast<PFN_ClientWaitSync>(SDL_GL_GetProcAddress("glClientWaitSync"));
+    p_glDeleteSync = reinterpret_cast<PFN_DeleteSync>(SDL_GL_GetProcAddress("glDeleteSync"));
+    const bool ext_sync = SDL_GL_ExtensionSupported("GL_ARB_sync") == SDL_TRUE;
+    g_sync_ok = p_glFenceSync && p_glClientWaitSync && p_glDeleteSync &&
+                (gl_caps::version_at_least(caps_in.gl_major, caps_in.gl_minor, 3, 2) || ext_sync);
 
     caps_in.ext_aniso = SDL_GL_ExtensionSupported("GL_ARB_texture_filter_anisotropic") == SDL_TRUE ||
                         SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic") == SDL_TRUE;
@@ -3549,11 +3713,23 @@ bool init() {
     p_glGenVertexArrays(1, &g_vao);
     p_glGenBuffers(1, &g_vbo);
     p_glGenBuffers(1, &g_ibo);
+    p_glBindVertexArray(g_vao);
+    p_glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
+    p_glEnableVertexAttribArray(AT_POS);
+    p_glEnableVertexAttribArray(AT_COLOR);
+    p_glEnableVertexAttribArray(AT_TEX0);
+    p_glEnableVertexAttribArray(AT_NRM);
+    p_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_ibo);
+    p_glBindVertexArray(0);
+    p_glBindBuffer(GL_ARRAY_BUFFER, 0);
+    g_vbo_ring.reset();
+    g_ibo_ring.reset();
     g_available = true;
-    LOGI("native renderer: ready (GL %d.%d; max_tex=%d; shadow=%d tile=%d bake=%d; anisotropic filtering up to %dx%s; reversed-Z %s; gbuf=%s)",
+    LOGI("native renderer: ready (GL %d.%d; max_tex=%d; shadow=%d tile=%d bake=%d; anisotropic filtering up to %dx%s; reversed-Z %s; gbuf=%s; stream=%s; sync=%s)",
          caps_in.gl_major, caps_in.gl_minor, g_max_tex_size, g_shadow_size, g_tile_size, g_bake_size, g_max_aniso,
          g_samplers_ok ? "" : " - no sampler objects", g_clip_ok ? "available" : "unavailable",
-         g_gbuf_ok ? "on" : "off");
+         g_gbuf_ok ? "on" : "off", (p_glMapBufferRange && p_glUnmapBuffer) ? "ring-map" : (p_glBufferSubData ? "ring-subdata" : "bufferdata"),
+         g_sync_ok ? "fence" : "none");
     return true;
 }
 
@@ -3561,6 +3737,10 @@ bool available() { return g_available; }
 void set_enabled(bool on) {
     bool was = g_enabled;
     g_enabled = on && g_available;
+    if (was && !g_enabled) {
+        set_clip_zero_to_one(false);
+        reset_draw_buffers();
+    }
     if (was != g_enabled) LOGI("renderer: %s", g_enabled ? "native" : "legacy");
 }
 bool enabled() { return g_enabled; }
@@ -3920,6 +4100,7 @@ void draw_elements(GLenum mode, int count, GLenum type, const void* indices) {
                 p_glClearBufferfv(GL_COLOR, 2, zero);
             }
             p_glDrawBuffers(1, both);
+            g_default_fbo_drawbufs = 1;
         }
         if (mode == GL_TRIANGLES) build_normals(g_idx, hi - lo + 1);
         if (g_lights > 0) shadow_frame();  // (fixes this frame's lights and their shadow tiles on the first scene draw)
@@ -4074,6 +4255,8 @@ void end_frame() {
     g_trace_draws = false;
     if (!g_enabled) return;
     if (g_seen_world && !g_post_done && post_wanted()) run_post();  // a frame without HUD draws
+    set_clip_zero_to_one(false);
+    reset_draw_buffers();
     static bool reported = false;
     static bool reported_lost = false;
     GLenum e = glGetError();
@@ -4084,7 +4267,7 @@ void end_frame() {
                 reported_lost = true;
                 LOGE("native renderer: GL_CONTEXT_LOST (0x%x) — GPU driver reset/TDR "
                      "(lights=%zu ntiles=%d specmaps=%d veil=%d ao=%d bloom=%d shadows=%d lcfg=%d); "
-                     "post-processing disabled until restart",
+                     "native draws and post-processing disabled until restart",
                      e, g_frame_lights.size(), g_ntiles, g_specmap_draws, g_veil_draws, g_ao, g_bloom, g_shadows, g_lights);
             }
         } else if (!reported) {
@@ -4095,6 +4278,170 @@ void end_frame() {
         drain_gl_errors();
     }
 }
+
+void reset_draw_buffers() {
+    if (!g_gbuf_ok || !p_glDrawBuffers || g_default_fbo_drawbufs == 1) return;
+    GLint fb = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
+    if (GLuint(fb) == hle::g_default_fbo) set_default_draw_buffers(1);
+}
+
+void frame_sync() {
+    if (!g_sync_ok) return;
+    if (g_context_lost) {
+        for (GLsyncPtr& f : g_frame_fences) {
+            if (f) {
+                p_glDeleteSync(f);
+                f = nullptr;
+            }
+        }
+        return;
+    }
+    GLsyncPtr& slot = g_frame_fences[g_frame_fence_idx];
+    if (slot) {
+        // Cap in-flight GPU work to kMaxFramesInFlight frames so uncapped/high-FPS CPU
+        // submission cannot back up the Windows WDDM queue past the 2s TDR timeout.
+        GLenum res = k_ALREADY_SIGNALED;
+        for (int tries = 0; tries < 15; tries++) {
+            res = p_glClientWaitSync(slot, k_SYNC_FLUSH_COMMANDS_BIT, 100000000ULL);
+            if (res == k_ALREADY_SIGNALED || res == k_CONDITION_SATISFIED || res == k_WAIT_FAILED) break;
+        }
+        if (res == k_WAIT_FAILED) {
+            GLenum e = glGetError();
+            if (gl_caps::is_context_lost(e)) {
+                g_context_lost = true;
+                LOGE("native renderer: GL_CONTEXT_LOST during frame_sync wait — GPU driver reset/TDR");
+            }
+            drain_gl_errors();
+        }
+        p_glDeleteSync(slot);
+        slot = nullptr;
+    }
+    if (!g_context_lost) {
+        slot = p_glFenceSync(k_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        g_frame_fence_idx = (g_frame_fence_idx + 1) % kMaxFramesInFlight;
+    }
+}
+
+bool draw_overlay(const OverlayRect* rects, size_t nrects, const OverlayLine* lines, size_t nlines, int rw, int rh) {
+    if (!g_available || !g_enabled || g_context_lost || !g_prog || rw <= 0 || rh <= 0) return false;
+    if (nrects == 0 && nlines == 0) return true;
+    GLint prev_fb = 0, prev_vp[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fb);
+    glGetIntegerv(GL_VIEWPORT, prev_vp);
+    if (p_glBindFramebuffer) p_glBindFramebuffer(GL_FRAMEBUFFER, hle::g_default_fbo);
+    set_default_draw_buffers(1);
+    set_clip_zero_to_one(false);
+    glViewport(0, 0, rw, rh);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_FALSE);
+
+    Mat4 ortho{};
+    ortho.m[0] = 2.0f / float(rw);
+    ortho.m[5] = -2.0f / float(rh);
+    ortho.m[10] = -1.0f;
+    ortho.m[12] = -1.0f;
+    ortho.m[13] = 1.0f;
+    ortho.m[15] = 1.0f;
+    const Mat4 ident = Mat4::identity();
+    static const float kNormIdent[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+
+    p_glUseProgram(g_prog);
+    p_glUniformMatrix4fv(u_mvp, 1, GL_FALSE, ortho.m);
+    p_glUniformMatrix4fv(u_mv, 1, GL_FALSE, ident.m);
+    if (p_glUniformMatrix3fv) p_glUniformMatrix3fv(u_nmat, 1, GL_FALSE, kNormIdent);
+    p_glUniformMatrix4fv(u_texmat0, 1, GL_FALSE, ident.m);
+    p_glUniform1i(u_gbuf, 0);
+    p_glUniform1i(u_revz, 0);
+    p_glUniform1i(u_use_tex0, 0);
+    p_glUniform1i(u_use_vcolor, 1);
+    p_glUniform1i(u_fog, 0);
+    p_glUniform2f(u_alpha, 0.0f, 0.0f);
+    p_glUniform1i(u_debug, 0);
+    static GLint u_ov_lit = -2, u_ov_vc = -1, u_ov_veil = -1;
+    if (u_ov_lit == -2) {
+        u_ov_lit = p_glGetUniformLocation(g_prog, "u_lit");
+        u_ov_vc = p_glGetUniformLocation(g_prog, "u_vcdebug");
+        u_ov_veil = p_glGetUniformLocation(g_prog, "u_veilmode");
+    }
+    if (u_ov_lit >= 0) p_glUniform1i(u_ov_lit, 0);
+    if (u_ov_vc >= 0) p_glUniform1i(u_ov_vc, 0);
+    if (u_ov_veil >= 0) p_glUniform1i(u_ov_veil, 0);
+
+    auto push_v = [](std::vector<float>& out, float x, float y, unsigned rgba) {
+        const float r = float((rgba >> 24) & 0xffu) / 255.0f;
+        const float g = float((rgba >> 16) & 0xffu) / 255.0f;
+        const float b = float((rgba >> 8) & 0xffu) / 255.0f;
+        const float a = float(rgba & 0xffu) / 255.0f;
+        const float v[kStride] = {x, y, 0.0f, 1.0f, r, g, b, a, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f};
+        out.insert(out.end(), v, v + kStride);
+    };
+
+    p_glBindVertexArray(g_vao);
+    const GLsizei st = kStride * sizeof(float);
+    if (nrects > 0) {
+        g_verts.clear();
+        g_verts.reserve(nrects * 6 * kStride);
+        for (size_t i = 0; i < nrects; i++) {
+            const OverlayRect& r = rects[i];
+            const float x0 = r.x, y0 = r.y, x1 = r.x + r.w, y1 = r.y + r.h;
+            push_v(g_verts, x0, y0, r.rgba);
+            push_v(g_verts, x1, y0, r.rgba);
+            push_v(g_verts, x1, y1, r.rgba);
+            push_v(g_verts, x0, y0, r.rgba);
+            push_v(g_verts, x1, y1, r.rgba);
+            push_v(g_verts, x0, y1, r.rgba);
+        }
+        size_t voff = 0;
+        if (stream_upload(GL_ARRAY_BUFFER, g_vbo, g_vbo_ring, g_verts.data(), g_verts.size() * sizeof(float), voff)) {
+            p_glVertexAttribPointer(AT_POS, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 0));
+            p_glVertexAttribPointer(AT_COLOR, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 4 * sizeof(float)));
+            p_glVertexAttribPointer(AT_TEX0, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 8 * sizeof(float)));
+            p_glVertexAttribPointer(AT_NRM, 3, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 12 * sizeof(float)));
+            glDrawArrays(GL_TRIANGLES, 0, GLsizei(nrects * 6));
+        }
+    }
+    if (nlines > 0) {
+        g_verts.clear();
+        g_verts.reserve(nlines * 2 * kStride);
+        for (size_t i = 0; i < nlines; i++) {
+            const OverlayLine& l = lines[i];
+            push_v(g_verts, l.x0, l.y0, l.rgba);
+            push_v(g_verts, l.x1, l.y1, l.rgba);
+        }
+        size_t voff = 0;
+        if (stream_upload(GL_ARRAY_BUFFER, g_vbo, g_vbo_ring, g_verts.data(), g_verts.size() * sizeof(float), voff)) {
+            glLineWidth(float(std::max(2, rh / 360)));
+            p_glVertexAttribPointer(AT_POS, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 0));
+            p_glVertexAttribPointer(AT_COLOR, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 4 * sizeof(float)));
+            p_glVertexAttribPointer(AT_TEX0, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 8 * sizeof(float)));
+            p_glVertexAttribPointer(AT_NRM, 3, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 12 * sizeof(float)));
+            glDrawArrays(GL_LINES, 0, GLsizei(nlines * 2));
+        }
+    }
+    p_glBindVertexArray(0);
+    p_glBindBuffer(GL_ARRAY_BUFFER, 0);
+    p_glUseProgram(0);
+    if (p_glBindFramebuffer) p_glBindFramebuffer(GL_FRAMEBUFFER, GLuint(prev_fb));
+    glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
+    auto en = [](GLenum cap, bool on) { on ? glEnable(cap) : glDisable(cap); };
+    en(GL_DEPTH_TEST, g_st.depth_test);
+    en(GL_SCISSOR_TEST, g_st.scissor_on);
+    en(GL_CULL_FACE, g_st.cull);
+    en(GL_POLYGON_OFFSET_FILL, g_st.poly_offset);
+    en(GL_BLEND, g_st.blend);
+    glBlendFunc(g_st.blend_src, g_st.blend_dst);
+    glColorMask(g_st.mask[0], g_st.mask[1], g_st.mask[2], g_st.mask[3]);
+    glDepthMask(g_st.depth_write);
+    return true;
+}
+
 void trace_next_frame() { g_trace_next = true; }
 
 }  // namespace render

@@ -152,6 +152,20 @@ void draw_arrays(GLenum mode, int first, int count);
 // Per-frame hooks
 void begin_frame();
 void end_frame();
-void trace_next_frame();  // debug: log every native draw of the next frame
+void frame_sync();          // caps CPU->GPU frames-in-flight via glFenceSync after swap
+void reset_draw_buffers();  // restores default FBO draw buffers to COLOR_ATTACHMENT0 before clears/legacy ops
+void trace_next_frame();    // debug: log every native draw of the next frame
+
+struct OverlayRect {
+    float x, y, w, h;
+    unsigned rgba;
+};
+struct OverlayLine {
+    float x0, y0, x1, y1;
+    unsigned rgba;
+};
+// Draws host UI overlays (FPS counter, console, prompts) using the native shader + streaming ring
+// instead of glPushAttrib(GL_ALL_ATTRIB_BITS) / immediate-mode glBegin. Returns false if unavailable.
+bool draw_overlay(const OverlayRect* rects, size_t nrects, const OverlayLine* lines, size_t nlines, int rw, int rh);
 
 }  // namespace render
