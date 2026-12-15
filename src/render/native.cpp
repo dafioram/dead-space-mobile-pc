@@ -1,5 +1,6 @@
 #include "render/native.h"
 #include "host_file.h"
+#include "render/ao_math.h"
 #include "render/gl_caps.h"
 #include "render/lighting_math.h"
 #include "render/stream_ring.h"
@@ -943,19 +944,22 @@ vec4 vpos(vec2 t) {  // xyz = view-space position, w = view distance
     return vec4(p.xyz / p.w, abs(1.0 / p.w));
 }
 void main() {
-    vec4 c = vpos(uv);
+    // Sample the exact full-res even pixel (2*ax, 2*ay) corresponding to this half-res
+    // texel so depth and normals never interpolate across silhouettes or 2x2 boundaries.
+    vec2 base_uv = min((floor(gl_FragCoord.xy) * 2.0 + 0.5) * u_px, vec2(1.0) - 0.5 * u_px);
+    vec4 c = vpos(base_uv);
     float f = clamp(c.w / 64.0, 0.0, 1.0) * 255.0;
     vec2 packed_distance = vec2(floor(f) / 255.0, fract(f));
     if (c.w > 60.0) { frag = vec4(1.0, packed_distance, 1.0); return; }
     vec3 p = c.xyz;
-    vec3 xa = vpos(uv + vec2(u_px.x, 0.0)).xyz - p, xb = p - vpos(uv - vec2(u_px.x, 0.0)).xyz;
-    vec3 ya = vpos(uv + vec2(0.0, u_px.y)).xyz - p, yb = p - vpos(uv - vec2(0.0, u_px.y)).xyz;
+    vec3 xa = vpos(base_uv + vec2(u_px.x, 0.0)).xyz - p, xb = p - vpos(base_uv - vec2(u_px.x, 0.0)).xyz;
+    vec3 ya = vpos(base_uv + vec2(0.0, u_px.y)).xyz - p, yb = p - vpos(base_uv - vec2(0.0, u_px.y)).xyz;
     vec3 dx = dot(xa, xa) < dot(xb, xb) ? xa : xb, dy = dot(ya, ya) < dot(yb, yb) ? ya : yb;
     vec3 raw_n = cross(dx, dy);
     float n2 = dot(raw_n, raw_n);
     vec3 n = n2 > 1e-12 ? raw_n * inversesqrt(n2) : vec3(0.0, 0.0, 1.0);
     if (dot(n, p) > 0.0) n = -n;
-    vec4 gn = texture(u_nrm, uv);  // normals recorded by the scene's opaque draws, where there are any
+    vec4 gn = texture(u_nrm, base_uv);  // normals recorded by the scene's opaque draws, where there are any
     if (u_have_nrm != 0 && gn.a > 0.5) {
         vec3 gnv = gn.xyz * 2.0 - 1.0;
         float gn2 = dot(gnv, gnv);
@@ -968,14 +972,14 @@ void main() {
     for (int i = 0; i < nsamples; i++) {
         float t = (float(i) + 0.5) / float(nsamples), a = ang + float(i) * 2.3999632;
         vec2 o = pj * (vec2(cos(a), sin(a)) * (sqrt(t) * u_radius)) / max(c.w, 1e-4);
-        vec3 v = vpos(uv + o).xyz - p;
+        vec3 v = vpos(base_uv + o).xyz - p;
         float vv = dot(v, v);
         sum += max(0.0, dot(v, n) - bias - 0.15 * sqrt(vv)) / (vv + 0.0001) * max(0.0, 1.0 - vv / max(r2, 1e-6));
     }
     frag = vec4(clamp(1.0 - sum * u_radius * u_gain / float(nsamples), 0.0, 1.0), packed_distance, 1.0);
 }
 )";
-// 9-tap blur that does not cross depth edges
+// 5-tap half-res bilateral blur that does not cross depth edges (+/-2 half-res px = +/-4 full-res px)
 const char* kAoBlurFS = R"(#version 130
 uniform sampler2D u_src;
 uniform vec2 u_dir;
@@ -983,13 +987,17 @@ in vec2 uv;
 out vec4 frag;
 float dist(vec4 s) { return (s.g * 255.0 + s.b) * (64.0 / 255.0); }
 void main() {
-    vec4 c = texture(u_src, uv);
-    float d0 = dist(c), sum = c.r * 0.2270270270, wsum = 0.2270270270;
-    float gw[4] = float[4](0.1945945946, 0.1216216216, 0.0540540541, 0.0162162162);
-    for (int i = 1; i <= 4; i++) {
+    ivec2 sz = textureSize(u_src, 0);
+    ivec2 p = clamp(ivec2(gl_FragCoord.xy), ivec2(0), sz - ivec2(1));
+    ivec2 step_i = ivec2(u_dir.x > 0.0 ? 1 : 0, u_dir.y > 0.0 ? 1 : 0);
+    vec4 c = texelFetch(u_src, p, 0);
+    float d0 = dist(c), sum = c.r * 0.3191489, wsum = 0.3191489;
+    float gw[2] = float[2](0.2319149, 0.1085106);
+    float tol = 0.04 + 0.03 * d0;
+    for (int i = 1; i <= 2; i++) {
         for (int s = -1; s <= 1; s += 2) {
-            vec4 t = texture(u_src, uv + u_dir * float(i * s));
-            float w = gw[i - 1] * max(0.0, 1.0 - abs(dist(t) - d0) / (0.04 + 0.03 * d0));
+            vec4 t = texelFetch(u_src, clamp(p + step_i * (i * s), ivec2(0), sz - ivec2(1)), 0);
+            float w = gw[i - 1] * max(0.0, 1.0 - abs(dist(t) - d0) / tol);
             sum += t.r * w;
             wsum += w;
         }
@@ -1095,6 +1103,30 @@ float bake_light(int b, int t, vec3 p, vec3 n, vec3 ldn) {
     }
     float edge = smoothstep(0.98, 0.75, max(abs(s.x), abs(s.y)));
     return mix(1.0, lit, edge * strength);
+}
+float ao_dist(vec4 s) { return (s.g * 255.0 + s.b) * (64.0 / 255.0); }
+float sample_ao_bilateral(float d_full) {
+    if (d_full > 60.0) return 1.0;
+    ivec2 sz = textureSize(u_ao, 0);
+    vec2 ao_pos = (gl_FragCoord.xy - 0.5) * 0.5;
+    ivec2 i0 = clamp(ivec2(floor(ao_pos)), ivec2(0), sz - ivec2(1));
+    ivec2 i1 = min(i0 + ivec2(1), sz - ivec2(1));
+    vec2 f = clamp(ao_pos - vec2(i0), 0.0, 1.0);
+    vec4 s00 = texelFetch(u_ao, ivec2(i0.x, i0.y), 0);
+    vec4 s10 = texelFetch(u_ao, ivec2(i1.x, i0.y), 0);
+    vec4 s01 = texelFetch(u_ao, ivec2(i0.x, i1.y), 0);
+    vec4 s11 = texelFetch(u_ao, ivec2(i1.x, i1.y), 0);
+    float inv_tol = 1.0 / (0.06 + 0.03 * d_full);
+    float d00 = min(abs(ao_dist(s00) - d_full) * inv_tol, 64.0);
+    float d10 = min(abs(ao_dist(s10) - d_full) * inv_tol, 64.0);
+    float d01 = min(abs(ao_dist(s01) - d_full) * inv_tol, 64.0);
+    float d11 = min(abs(ao_dist(s11) - d_full) * inv_tol, 64.0);
+    float w00 = (1.0 - f.x) * (1.0 - f.y) / (1.0 + 16.0 * d00 * d00);
+    float w10 = f.x * (1.0 - f.y) / (1.0 + 16.0 * d10 * d10);
+    float w01 = (1.0 - f.x) * f.y / (1.0 + 16.0 * d01 * d01);
+    float w11 = f.x * f.y / (1.0 + 16.0 * d11 * d11);
+    float wsum = w00 + w10 + w01 + w11;
+    return wsum > 1e-12 ? (s00.r * w00 + s10.r * w10 + s01.r * w01 + s11.r * w11) / wsum : s00.r;
 }
 void main() {
     vec3 c = texture(u_scene, uv).rgb;
@@ -1329,11 +1361,16 @@ void main() {
         }
     }
     if (u_aos > 0.0) {
+        float d_ao_raw = texture(u_depth, uv).r;
+        float clip_z_ao = u_revz != 0 ? 1.0 - 2.0 * d_ao_raw : 2.0 * d_ao_raw - 1.0;
+        float inv_w_ao = dot(vec4(uv * 2.0 - 1.0, clip_z_ao, 1.0), vec4(u_invp[0].w, u_invp[1].w, u_invp[2].w, u_invp[3].w));
+        float d_full_ao = abs(inv_w_ao) > 1e-6 ? abs(1.0 / inv_w_ao) : 1000.0;
+        float ao_val = sample_ao_bilateral(d_full_ao);
         // bright pixels (lights, glows, light shafts) are left alone
         float l = max(c.r, max(c.g, c.b));
-        float a = clamp(mix(1.0, texture(u_ao, uv).r, u_aos * (1.0 - smoothstep(0.55, 0.95, l / clamp(max(u_tint.r, max(u_tint.g, u_tint.b)), 0.02, 1.0)))), 0.0, 1.0);
+        float a = clamp(mix(1.0, ao_val, u_aos * (1.0 - smoothstep(0.55, 0.95, l / clamp(max(u_tint.r, max(u_tint.g, u_tint.b)), 0.02, 1.0)))), 0.0, 1.0);
         c *= a;
-        if (u_aodebug != 0) c = vec3(clamp(mix(1.0, texture(u_ao, uv).r, u_aos), 0.0, 1.0));
+        if (u_aodebug != 0) c = vec3(clamp(mix(1.0, ao_val, u_aos), 0.0, 1.0));
     }
     // Fog drawn over the scene is not a surface: what the lights, shadows and occlusion did to the pixel
     // belongs to the wall behind it, so it applies only to the share of the pixel that the fog leaves
@@ -1430,8 +1467,9 @@ bool post_init() {
         ok &= make_target(g_ba[i], w >> (i + 1), h >> (i + 1));
         ok &= make_target(g_bb[i], w >> (i + 1), h >> (i + 1));
     }
-    ok &= make_target(g_aoa, w, h);
-    ok &= make_target(g_aob, w, h);
+    const int ao_w = ao_math::half_res_dim(w), ao_h = ao_math::half_res_dim(h);
+    ok &= make_target(g_aoa, ao_w, ao_h);
+    ok &= make_target(g_aob, ao_w, ao_h);
     ok &= make_target(g_nrm, w, h, 0x8059 /*RGB10_A2*/);
     ok &= make_target(g_veil, w, h);
     ok &= make_target(g_av[0], 64, 64) && make_target(g_av[1], 16, 16) && make_target(g_av[2], 4, 4) && make_target(g_av[3], 1, 1);
@@ -1549,7 +1587,7 @@ bool post_init() {
     p_glBindBuffer(GL_ARRAY_BUFFER, 0);
     g_post_state = 1;
     cache_post_uniforms();
-    LOGI("post-processing: ready (%dx%d)", w, h);
+    LOGI("post-processing: ready (%dx%d; ao=%dx%d)", w, h, ao_w, ao_h);
     return true;
 }
 
@@ -1846,7 +1884,7 @@ void run_post() {
             p_glUniform1i(g_post_u.ao_have_nrm, have_nrm ? 1 : 0);
             p_glUniformMatrix4fv(g_post_u.ao_invp, 1, GL_FALSE, inv_proj.m);
             p_glUniformMatrix4fv(g_post_u.ao_p, 1, GL_FALSE, g_world_proj.m);
-            p_glUniform2f(g_post_u.ao_px, 1.0f / g_aoa.w, 1.0f / g_aoa.h);
+            p_glUniform2f(g_post_u.ao_px, 1.0f / float(g_scene.w), 1.0f / float(g_scene.h));
             p_glUniform1i(g_post_u.ao_revz, use_revz() ? 1 : 0);
             p_glUniform1i(g_post_u.ao_n, kAoSamples[g_ao]);
             p_glUniform1f(g_post_u.ao_radius, g_ao_radius > 0 ? g_ao_radius : kAoRadius[g_ao]);
@@ -1910,7 +1948,7 @@ void run_post() {
                 p_glUniform1f(g_post_u.fin_shsoft, 0.045f / (2.0f * kShadowHalf));
                 p_glUniform1i(g_post_u.fin_shdebug, g_shadow_debug ? 1 : 0);
             }
-            if (nl || shadows) {
+            if (nl || shadows || ao) {
                 p_glUniformMatrix4fv(g_post_u.fin_invp, 1, GL_FALSE, inv_proj.m);
                 p_glUniform1i(g_post_u.fin_revz, use_revz() ? 1 : 0);
             }
