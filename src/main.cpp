@@ -35,6 +35,7 @@
 #include "unlock_hard.h"
 #include "console.h"
 #include "devmode.h"
+#include "frame_pacer.h"
 #include "input.h"
 #include "input_policy.h"
 #include "lights.h"
@@ -550,6 +551,13 @@ int main(int argc, char** argv) {
     }
     SDL_GL_SetSwapInterval(settings::get_int("vsync", 1) ? 1 : 0);
     host_diagnostics::display(win);
+    auto query_refresh_hz = [](SDL_Window* w) -> int {
+        const int idx = SDL_GetWindowDisplayIndex(w);
+        SDL_DisplayMode mode{};
+        return (idx >= 0 && SDL_GetCurrentDisplayMode(idx, &mode) == 0 && mode.refresh_rate > 0) ? mode.refresh_rate : 0;
+    };
+    int display_refresh_hz = query_refresh_hz(win);
+    frame_pacer::SoftwarePacer sw_pacer;
     hle::gles_init_host();
     {
         auto drain_err = []() {
@@ -694,6 +702,21 @@ int main(int argc, char** argv) {
                 patches::options_wheel(e.wheel.y);
                 continue;
             }  // scrolls an options page
+            if (e.type == SDL_WINDOWEVENT &&
+                (e.window.event == SDL_WINDOWEVENT_MOVED ||
+                 e.window.event == SDL_WINDOWEVENT_RESIZED ||
+                 e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+                 e.window.event == SDL_WINDOWEVENT_RESTORED ||
+                 e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED
+#ifdef SDL_WINDOWEVENT_DISPLAY_CHANGED
+                 || e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED
+#endif
+                 )) {
+                display_refresh_hz = query_refresh_hz(win);
+            }
+#ifdef SDL_DISPLAYEVENT
+            if (e.type == SDL_DISPLAYEVENT) display_refresh_hz = query_refresh_hz(win);
+#endif
             if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) menu_nav::hide();
             if (input::event(e, win)) continue;
             if (menu_nav::event(e, input::controls_active())) continue;
@@ -872,18 +895,41 @@ int main(int argc, char** argv) {
         if (exit_frame && frames >= exit_frame) g_quit = true;
 
         const int fps_limit = fps_arg >= 0 ? fps_arg : settings::get_int("fps_limit", 60);  // 0 = unlimited
-        if (fps_limit > 0 && !input::fast_forwarding() && !dev::turbo()) {  // the game was built for phone frame rates
-            static u64 next_tick = SDL_GetPerformanceCounter();
-            const u64 freq = SDL_GetPerformanceFrequency();
-            next_tick += freq / u64(fps_limit);
-            u64 now = SDL_GetPerformanceCounter();
-            if (now < next_tick) {
-                u64 ms = (next_tick - now) * 1000 / freq;
-                if (ms > 1) SDL_Delay(u32(ms - 1));
-                while (SDL_GetPerformanceCounter() < next_tick) {}
-            } else if (now - next_tick > freq / u64(fps_limit)) {
-                next_tick = now;  // more than a frame behind: resync instead of running fast to catch up
+        const int swap_interval = SDL_GL_GetSwapInterval();
+        const bool ff_or_turbo = input::fast_forwarding() || dev::turbo() != 0;
+        const frame_pacer::PolicyInput pace_in{
+            fps_limit,
+            swap_interval,
+            display_refresh_hz,
+            input::fast_forwarding(),
+            dev::turbo() != 0,
+        };
+        const bool sw_pace = frame_pacer::should_software_pace(pace_in);
+        if (!ff_or_turbo) {
+            static bool pace_logged = false;
+            static bool last_sw_pace = false;
+            static int last_fps_limit = -1, last_swap = -99, last_hz = -1;
+            if (!pace_logged || sw_pace != last_sw_pace || fps_limit != last_fps_limit ||
+                swap_interval != last_swap || display_refresh_hz != last_hz) {
+                pace_logged = true;
+                last_sw_pace = sw_pace;
+                last_fps_limit = fps_limit;
+                last_swap = swap_interval;
+                last_hz = display_refresh_hz;
+                LOGI("frame pacing: mode=%s fps_limit=%d swap_interval=%d refresh_hz=%d",
+                     sw_pace ? "software" : (swap_interval != 0 ? "vsync" : "uncapped"),
+                     fps_limit, swap_interval, display_refresh_hz);
             }
+        }
+        if (sw_pace) {  // the game was built for phone frame rates
+            const u64 freq = SDL_GetPerformanceFrequency();
+            const auto plan = sw_pacer.step(SDL_GetPerformanceCounter(), freq, fps_limit);
+            if (plan.should_wait) {
+                if (plan.sleep_ms > 0) SDL_Delay(plan.sleep_ms);
+                while (SDL_GetPerformanceCounter() < plan.target_tick) {}
+            }
+        } else {
+            sw_pacer.reset();
         }
     }
 

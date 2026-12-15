@@ -44,8 +44,9 @@ with no lights: scene ambient x vertex colour. The native shader implements that
   (lights, glowing suit parts, screens) are blurred at 1/2, 1/4 and 1/8 resolution and added back.
   Sharpening: an unsharp mask limited to the local brightness range, so it adds no halos.
 - **Ambient occlusion** (`ambient_occlusion`, 0-3, default 1 = Low): soft shading in corners, recesses
-  and where characters' parts overlap, computed from depth and the port's reconstructed normals
-  when available. The HUD is untouched; bright pixels (lights, glows) are left alone.
+  and where characters' parts overlap, computed at half resolution from full-resolution depth and the
+  port's reconstructed normals, smoothed with a depth-aware blur and bilaterally upsampled back to
+  scene resolution. The HUD is untouched; bright pixels (lights, glows) are left alone.
   Higher levels use more samples, a larger radius and more darkening.
 - **Reconstructed normals**: the game draws without surface normals, so the native renderer builds
   them. Per draw, face normals are averaged per vertex (vertices at the same position share one, so

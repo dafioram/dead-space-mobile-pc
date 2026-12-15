@@ -229,6 +229,16 @@ target_include_directories(stream_ring_tests PRIVATE ../src)
 add_test(NAME stream_ring COMMAND stream_ring_tests)
 set_tests_properties(stream_ring PROPERTIES TIMEOUT 60)
 
+add_executable(frame_pacer_tests frame_pacer_tests.cpp)
+target_include_directories(frame_pacer_tests PRIVATE ../src)
+add_test(NAME frame_pacer COMMAND frame_pacer_tests)
+set_tests_properties(frame_pacer PROPERTIES TIMEOUT 60)
+
+add_executable(ao_math_tests ao_math_tests.cpp)
+target_include_directories(ao_math_tests PRIVATE ../src)
+add_test(NAME ao_math COMMAND ao_math_tests)
+set_tests_properties(ao_math PROPERTIES TIMEOUT 60)
+
 if (DEADSPACE_BUILD_APP)
     add_executable(jit_execution_tests jit_execution_tests.cpp ../src/cpu.cpp ../src/memory.cpp ../src/log.cpp)
     target_include_directories(jit_execution_tests PRIVATE ../src)
