@@ -838,7 +838,7 @@ bool g_av_smooth_valid = false;
 u32 g_av_smooth_ms = 0;
 Target g_nrm;                       // surface normals of the scene (resolved copy)
 constexpr int kShadowSize = 2048;
-constexpr float kShadowHalf = 8.0f, kShadowTop = 3.5f, kShadowBottom = 3.5f;  // metres around the camera target
+constexpr float kShadowHalf = 10.0f, kShadowTop = 3.5f, kShadowBottom = 3.5f;  // metres around the camera target
 float g_shadow_lean[2] = {0.12f, 0.08f};  // the floor shadow light's lean off vertical (x, z per metre of height)
 float g_shadow_opacity = 0.35f;           // and its strength; both follow the nearby lights (shadow_frame)
 GLuint g_shmap = 0, g_shfbo = 0;
