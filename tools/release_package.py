@@ -105,9 +105,10 @@ def verify_stage(stage, platform, commit, tag):
         raise ValueError("incomplete release staging")
     verify_linux_elf(paths[binary], platform)
     verify_macos_macho(paths[binary], platform, expected_filetype=MACHO_MH_EXECUTE)
-    # Older release tags do not contain these explicitly allowlisted guides.
-    optional_docs = {"CREDITS.md", "docs/debug_menu.md", "docs/APK_IMPORT.md", "docs/ANDROID_ASSET_SUPPORT.md",
-                     "docs/RENDERING.md", "docs/NATIVE_PREPARATION.md", "docs/MACOS_PLAYTEST.md"}
+    # Older release tags do not contain these explicitly allowlisted guides/manifests.
+    optional_docs = {"CREDITS.md", "recomplauncher.json", "docs/debug_menu.md", "docs/APK_IMPORT.md",
+                     "docs/ANDROID_ASSET_SUPPORT.md", "docs/RENDERING.md", "docs/NATIVE_PREPARATION.md",
+                     "docs/MACOS_PLAYTEST.md"}
     def allowed_macos_dylib(name):
         if platform != "macos-arm64":
             return False

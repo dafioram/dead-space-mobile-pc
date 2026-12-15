@@ -108,6 +108,9 @@ def main():
     credits_file = root / "CREDITS.md"
     if credits_file.exists():
         files[credits_file] = "CREDITS.md"
+    recomp_manifest = root / "recomplauncher.json"
+    if recomp_manifest.exists():
+        files[recomp_manifest] = "recomplauncher.json"
     debug_guide = root / "docs" / "debug_menu.md"
     if debug_guide.exists():
         files[debug_guide] = "docs/debug_menu.md"

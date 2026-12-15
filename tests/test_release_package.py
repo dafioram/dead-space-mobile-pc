@@ -87,6 +87,7 @@ class ReleaseTests(unittest.TestCase):
     def test_optional_debug_guide_does_not_relax_other_docs(self):
         self.populate()
         (self.stage / "CREDITS.md").write_text("synthetic credits", encoding="utf-8")
+        (self.stage / "recomplauncher.json").write_text('{"format": 1}\n', encoding="utf-8")
         (self.stage / "docs").mkdir()
         (self.stage / "docs/debug_menu.md").write_text("synthetic guide", encoding="utf-8")
         self.checksums()
