@@ -61,7 +61,7 @@ For portable Linux ARM64 (`aarch64`) builds targeting generic ARMv8-A hosts, pas
 Native Apple Silicon (`arm64`, macOS 15+) builds require Xcode Command Line Tools and Homebrew:
 
 ```sh
-brew install cmake ninja sdl2 boost
+brew install cmake ninja sdl2
 ```
 
 Configure, build, and test:
