@@ -110,8 +110,8 @@ keyboard, mouse and controller bindings, or [docs/CONTROLS.md](docs/CONTROLS.md)
 ## Common options
 
 `--apk FILE`, `--game-dir DIR`, `--windowed`, `--width W --height H`, `--fps N`, `--msaa N`,
-`--data DIR`, `--no-save`, `--unlock-hard`, `--log FILE`, `--verbose`. Run `deadspace --help` for the
-full list.
+`--data DIR`, `--no-save`, `--unlock-hard`, `--log FILE`, `--verbose`. See
+[docs/cli_options.md](docs/cli_options.md) or run `deadspace --help` for the full list.
 
 ## Troubleshooting
 
@@ -136,7 +136,8 @@ and ARM64 Debian (including software Mesa `llvmpipe` on Android).
 - [Controls configuration and input internals](docs/CONTROLS.md)
 - [Rendering: renderers, performance and Native effects](docs/RENDERING.md), [Native preparation](docs/NATIVE_PREPARATION.md)
 - [Texture packs and modding guide (PNG & HD KTX1)](docs/TEXTURE_PACKS.md)
-- [Debug views, console, command line and developer interface](docs/debug_menu.md)
+- [Command-line options](docs/cli_options.md)
+- [Debug views, console and developer interface](docs/debug_menu.md)
 - [APK import and isolated tests](docs/APK_IMPORT.md), [APK inventory](docs/ANDROID_ASSET_SUPPORT.md)
 - [Save/load reliability](docs/SAVE_LOAD_RELIABILITY.md), [save file format](docs/SAVE_FORMAT.md)
 - [Audio and subtitles](docs/AUDIO_SUBTITLES.md)

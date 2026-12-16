@@ -1,6 +1,6 @@
 # Installation, saves and requirements
 
-Detailed install notes. The short version is in the [README](../README.md). Building from source is in [BUILD.md](BUILD.md).
+Detailed install notes. The short version is in the [README](../README.md). Command-line flags are listed in [cli_options.md](cli_options.md); building from source is in [BUILD.md](BUILD.md).
 
 ## Installing (Windows)
 
@@ -118,7 +118,7 @@ portable folder does not migrate an existing profile.
 - Normal saving uses checked per-file atomic replacement and previous-file `.bak` backups. Backups are
   not a coordinated whole-profile backup and are not restored automatically.
 - `--no-save` plays on a temporary copy and discards progress on exit. **Omit it when you want to keep
-  progress.** See [Debug controls and save protection](debug_menu.md).
+  progress.** See [Command-line options (`--no-save`)](cli_options.md#disposable-sessions---no-save).
 - Do not run multiple builds against the same profile, including older builds that do not respect
   the profile lock.
 

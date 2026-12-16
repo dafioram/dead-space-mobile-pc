@@ -1,0 +1,173 @@
+# Command-line options
+
+Complete reference for all command-line flags accepted by `deadspace` (`deadspace.exe` on Windows).
+Run `deadspace --help` (or `-h`) at any time to print the built-in summary for your executable and exit without side effects.
+
+```text
+Usage: deadspace [options]
+```
+
+> **Renderer selection** (`Legacy` vs. `Native`) is not a command-line flag — switch live with `F8` or in **Options > Graphics** (saved in `userdata/port_settings.ini`). See [RENDERING.md](RENDERING.md).
+
+## Common examples
+
+```powershell
+# First run: import an ARM32 Android APK into gamedata/ beside the executable and play
+.\deadspace.exe --apk "D:\Games\game.apk"
+
+# Extract/verify an APK into an isolated folder without launching the game
+.\deadspace.exe --apk "D:\Games\game.apk" --game-dir "D:\DSM\test-A\gamedata" --import-only
+
+# Play using an isolated game folder and isolated saves/settings
+.\deadspace.exe --game-dir "D:\DSM\test-A\gamedata" --data "D:\DSM\test-A\userdata"
+
+# Disposable playtest session: leaves original saves and port_settings.ini untouched
+.\deadspace.exe --data "D:\DSM\userdata" --no-save
+
+# Windowed 720p, unlocked frame rate, MSAA off
+.\deadspace.exe --windowed --width 1280 --height 720 --fps 0 --msaa 0
+
+# Launch directly into iPad Survival Mode arena 1 (requires prior --ipa import)
+.\deadspace.exe --survival 1
+```
+
+---
+
+## Help
+
+| Flag | Description |
+| --- | --- |
+| `-h`, `--help` | Print built-in CLI help to stdout and exit with code `0`. Takes precedence over all other flags and performs no imports, SDL init, profile access, logging, or dumps. |
+
+---
+
+## Game files, imports & profiles
+
+| Flag | Description |
+| --- | --- |
+| `--apk FILE` | Import a supported ARM32 Android APK (original layouts A–D, legacy ETC2, or Reanimated nested ARM32 with optional HD KTX1 packs). Without `--game-dir`, imports into `gamedata/` beside the executable and starts the game. Cannot be mixed with `--assets` or `--lib`. Details: [APK_IMPORT.md](APK_IMPORT.md). |
+| `--ipa FILE` | Import optional iOS/iPad assets into `<game-dir>/ios_assets/` (iPad 2 HD diffuse and Native specular textures, FSB4 audio banks, and iPad Survival Mode arenas; no Mach-O binaries are executed). Cannot be mixed with `--assets` or `--lib`. See [TEXTURE_PACKS.md](TEXTURE_PACKS.md). |
+| `--game-dir DIR` | Game-data root (`assets/` + `libDeadSpace.so`) to import into or reuse. Default: `gamedata/` beside the executable. Disables fallback to another installation's files, cannot be mixed with `--assets` or `--lib`, and does not change `--data`. |
+| `--import-only` | With `--apk` and/or `--ipa` and an explicit `--game-dir`, extract and verify assets then exit **before** SDL, profile, log, or crash-handler initialization. Only `--apk`, `--ipa`, `--game-dir`, and `-v`/`--verbose` are accepted in this mode. See [Import-only mode](#import-only-mode) and [APK_IMPORT.md](APK_IMPORT.md). |
+| `--assets DIR` | Use an explicit extracted assets directory (default: `gamedata/assets/`). Cannot be mixed with `--apk`, `--ipa`, or `--game-dir`. |
+| `--lib FILE` | Use an explicit matching `libDeadSpace.so` (default: `gamedata/libDeadSpace.so`). Cannot be mixed with `--apk`, `--ipa`, or `--game-dir`. |
+| `--data DIR` | Select the whole userdata root containing saves (`settings.sb`, `AchievementsSave.sb`, `NN_LevelSave.sb`, `NN_CheckpointSave.sb`) and `port_settings.ini`. Default: `userdata/` beside the executable. Do not point `--data` at a nested save subdirectory. |
+| `--no-save` | Run on a private temporary copy of the userdata root so original saves and `port_settings.ini` are never modified. Progress and settings changes are discarded on exit. See [Disposable sessions (`--no-save`)](#disposable-sessions---no-save). |
+| `--unlock-hard` | Unlock Hard difficulty in `settings.sb` via `Settings::unlockHard()` right after settings load (no-op if already unlocked; respects `--no-save`). |
+| `--survival N` | Launch directly into iPad Survival Mode arena `N` (`1` Miner Threat, `2` Boom Room, `3` Waterworks, `4` No Pressure; requires `--ipa` assets). Campaign saves are protected; press `F4` or use `/survival` in-game to switch arenas. Invalid values exit with code `2`. |
+
+---
+
+## Display, graphics & audio
+
+| Flag | Description |
+| --- | --- |
+| `--width W` | Render/window width in pixels (positive integer; invalid values exit with code `2`). Default: desktop width. |
+| `--height H` | Render/window height in pixels (positive integer; invalid values exit with code `2`). Default: desktop height. |
+| `--windowed` | Start in a resizable window instead of borderless fullscreen. |
+| `--fullscreen` | Start in borderless fullscreen. This is now the default; kept for compatibility (logs an informational note). |
+| `--fps N` | Override the frame rate cap for this run (`0` = unlimited). Does not change the saved Frame Rate Limit setting. |
+| `--msaa N` | Override anti-aliasing sample count (`0`, `2`, `4`, or `8`). |
+| `--native-prep MODE` | Select Native renderer CPU vertex/normal preparation mode: `optimized` (default) or `reference`. Startup-only; does not select the Native renderer or affect Legacy. Invalid modes exit with code `2`. Details: [NATIVE_PREPARATION.md](NATIVE_PREPARATION.md). |
+| `--atc-textures` | Force original-APK ATC texture decoding instead of ETC2. Normally auto-detected via `gamedata/atc_textures` during APK import; see [APK_IMPORT.md](APK_IMPORT.md#texture-format-notes). |
+| `--legacy-audio` | Fall back to the legacy guest `EAAudioCore` audio engine instead of the default host SDL2 mixer. Details: [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#host-audio-backend-default). |
+| `--native-audio` | Explicitly request the default host SDL2 audio mixer (accepted as a no-op). |
+
+---
+
+## Logging & tracing
+
+| Flag | Description |
+| --- | --- |
+| `-v`, `--verbose` | Enable verbose debug logging (also accepted in `--import-only` mode). |
+| `--log FILE` | Write the main log to `FILE` (default: `deadspace.log` beside the executable). |
+| `--trace-input` | Log native player and HUD input events. |
+| `--trace-jni` | Log JNI lookups and Java method calls. |
+| `--gltrace FRAME` | Log host OpenGL calls for displayed frame number `FRAME`. |
+
+---
+
+## Developer options: gameplay, automation & capture
+
+These flags are intended for testing, diagnosis, and automation rather than ordinary play. Always pair state-altering flags with `--no-save` (or a dedicated test `--data` directory).
+
+| Flag | Description |
+| --- | --- |
+| `--dev DIR` | Enable the file-based developer command interface (`DIR/cmd.txt` input, `DIR/out.txt` output). Full command reference and `tools/dev.py` workflow: [debug_menu.md](debug_menu.md#file-based-developer-interface-advanced). |
+| `--level MAP` | Override the next loaded map ID (e.g. `01_gov_02`; not a save editor). Playable map IDs are listed in [debug_menu.md](debug_menu.md#playable-level-ids). |
+| `--teleport CLASS[:x;y;z]` | Relocate near the first matching guest object class with an optional `;`-separated offset (default `0;0;1.5`). Quote the argument in shells, e.g. `--teleport "Store:0;0;1.5"`. |
+| `--give-weapons` | Grant weapons on the first gameplay frame. |
+| `--input SCRIPT` | Run a frame-driven keyboard/mouse input script. Enables test mode and bypasses window-focus checks — do not use for normal manual play. See [Scripted input & capture formats](#scripted-input--capture-formats). |
+| `--taps SCRIPT` | Run a frame-driven touch/swipe input script. See [Scripted input & capture formats](#scripted-input--capture-formats). |
+| `--exit-frame N` | Exit cleanly after `N` displayed frames. |
+| `--shots FRAMES` | Capture comma-separated displayed frame numbers (e.g. `--shots 120,240,360`). |
+| `--shot-dir DIR` | Output directory for scripted screenshots (default: `shots/` beside the executable). |
+
+---
+
+## Developer options: dumps & crash testing
+
+| Flag | Description |
+| --- | --- |
+| `--dump-audio FILE` | Dump streamed game audio (from both guest JNI audio and native host audio) to `FILE`. |
+| `--dump-textures DIR` | Dump raw level-0 compressed texture payloads (`.bin`) to `DIR`. |
+| `--dump-textures-png` | Decode and dump loaded textures (`8x8` or larger) as 8-bit RGBA PNGs into `mods/textures/_dump/`. Full texture pack workflow: [TEXTURE_PACKS.md](TEXTURE_PACKS.md). |
+| `--crash-test` | Intentionally trigger a crash to test crash/minidump reporting. Never use as a troubleshooting toggle during a playthrough. |
+
+---
+
+## Detailed CLI behavior
+
+### Argument validation & exit codes
+
+- **Early validation failures** (exit code `2`, before SDL/profile/log startup):
+  - Mixing `--apk`, `--ipa`, or `--game-dir` with `--assets` or `--lib`, or omitting their required value.
+  - Non-positive or non-integer values for `--width` or `--height`.
+  - Invalid values for `--native-prep` (must be `optimized` or `reference`) or `--survival` (must be `1`–`4`).
+  - Unsupported flag combinations in `--import-only` mode.
+- **Unknown flags** are ignored and logged as warnings (`ignoring unknown CLI argument: ...`) in `deadspace.log`. On macOS, LaunchServices `-psn_*` arguments are silently ignored.
+
+### Import-only mode
+
+`--import-only` is designed for scripts, launchers, and isolated APK testing (see [APK_IMPORT.md](APK_IMPORT.md)):
+
+- Requires `--apk` and/or `--ipa` **and** an explicit `--game-dir`.
+- Only `--apk`, `--ipa`, `--game-dir`, `--import-only`, and `-v`/`--verbose` are accepted; any other flag exits with code `2`.
+- Runs before SDL, game, profile, default log, or crash-handler initialization. Redirect stdout/stderr to save diagnostics.
+- **Exit codes:** `0` success (or byte-identical existing data reused), `1` import failure, `2` invalid arguments.
+
+### Disposable sessions (`--no-save`)
+
+`--no-save` **copies the whole userdata root into a private temporary session** (`deadspace-nosave-*` in the OS temporary folder; the active path is logged). The game and port settings both use that copy, leaving original saves, profiles, and `port_settings.ini` untouched.
+
+- Autosaving, checkpoint reloads, and settings changes work normally **inside the temporary copy** during the run. Relaunch with `--no-save` to start from the unchanged original saves again; omit `--no-save` for persistent progress.
+- This is not a write-rejection mode: no native save errors are fabricated, and per-file `.bak` backups created inside the copy are disposable.
+- Close other game instances before starting if you need a consistent copy; `--no-save` cannot stop another process from writing to the original folder.
+- Symlinks, Windows reparse points/junctions, and special files in the source userdata root are rejected rather than risking writes back to real saves. Hard-linked files are copied as independent bytes. If copying fails, startup aborts rather than falling back to the writable original.
+- Cleanup on exit is best-effort. A crash or locked file can leave a private `deadspace-nosave-*` directory in the OS temp folder; remove only that session folder when no game process is using it.
+- **Scope boundary:** `--no-save` protects writes through the userdata root only — not explicit output paths requested via `--log`, `--dump-audio`, `--dump-textures`, `--dump-textures-png`, or `--apk`/`--ipa`, nor helper scripts that delete a folder before launch (such as `tools/dev.py start --fresh` or `tools/devfresh.sh`).
+
+### Scripted input & capture formats
+
+- **`--input SCRIPT`**: comma-separated `FRAME:NAME:VALUE` entries:
+  - Keyboard: `NAME` is an SDL key name (e.g. `W`, `E`, `Left Shift`), `VALUE` is `1` (down) or `0` (up).
+  - Mouse buttons: `LMB`, `RMB`, or `MMB` with `1` (down) or `0` (up).
+  - Relative mouse motion: `MOUSE` with `dx;dy` (integers, e.g. `120:MOUSE:40;-10`).
+  - Mouse wheel: `WHEEL` with integer delta (e.g. `120:WHEEL:1`).
+- **`--taps SCRIPT`**: comma-separated `FRAME:X:Y[:HOLD[:DX:DY]]` entries in game screen coordinates. `HOLD` defaults to `4` frames; optional `DX:DY` specifies swipe delta.
+- **`--teleport CLASS[:x;y;z]`**: teleports near the first instance of `CLASS` with offset `(x, y, z)` (default `0;0;1.5`). Quote the argument so `;` is not interpreted by your shell.
+
+---
+
+## Related guides
+
+| Topic | Document |
+| --- | --- |
+| `--dev` file-command interface, in-game `/commands`, debug overlays & playable map IDs | [docs/debug_menu.md](debug_menu.md) |
+| APK layouts, `--import-only` policy & `tools/prepare_apk_test.py` | [docs/APK_IMPORT.md](APK_IMPORT.md) |
+| `--dump-textures-png`, PNG/KTX1 packs & `--ipa` HD/specular precedence | [docs/TEXTURE_PACKS.md](TEXTURE_PACKS.md) |
+| `--native-prep` vertex/normal preparation & validation | [docs/NATIVE_PREPARATION.md](NATIVE_PREPARATION.md) |
+| `--legacy-audio` / host SDL2 mixer & subtitle formats | [docs/AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md) |
+| Save/load reliability, profile locks & recovery | [docs/SAVE_LOAD_RELIABILITY.md](SAVE_LOAD_RELIABILITY.md) |
+| Renderers, graphics options & performance tuning | [docs/RENDERING.md](RENDERING.md) |
+| `port_settings.ini` options & input internals | [docs/CONTROLS.md](CONTROLS.md) |

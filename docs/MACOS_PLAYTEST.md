@@ -31,7 +31,7 @@ block it until you clear the download quarantine attribute.
    ```sh
    ./deadspace
    ```
-   Optional flags: `./deadspace --windowed`, `./deadspace --width 1280 --height 720`, `./deadspace --msaa 0`, `./deadspace --no-save`. Run `./deadspace --help` for the full list.
+   Optional flags: `./deadspace --windowed`, `./deadspace --width 1280 --height 720`, `./deadspace --msaa 0`, `./deadspace --no-save`. See [cli_options.md](cli_options.md) or run `./deadspace --help` for the full list.
 
 ## Current macOS notes & limitations
 

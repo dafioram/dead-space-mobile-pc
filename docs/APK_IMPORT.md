@@ -56,17 +56,12 @@ and the game then uses the ATC decoder; `--atc-textures` forces it.
 .\deadspace.exe --game-dir "D:\DSM-tests\A\gamedata" --data "D:\DSM-tests\A\userdata" --log "D:\DSM-tests\A\deadspace.log"
 ```
 
-`--import-only` requires both `--apk` and an explicit `--game-dir`; only those
-options and `--verbose` are accepted. Redirect stdout/stderr if an import log is
-wanted. Exit codes: 0 success/reuse, 1 import failure, 2 invalid arguments.
-`--help` still wins without side effects.
-
-Normal `--apk` imports and then starts the game, just as before. Without
-`--game-dir`, its destination remains `gamedata` beside the executable. An explicit
-`--game-dir` disables fallback to another installation's files and cannot be mixed
-with `--assets`/`--lib`. It does **not** change the default profile location: use
-`--data` too. Append `--no-save` for disposable progress/settings; omit it to test
-persistence in the new isolated profile. No original profile is copied by import.
+`--import-only` requires `--apk` and/or `--ipa` plus an explicit `--game-dir`
+(exit codes: `0` success/reuse, `1` failure, `2` invalid arguments). Normal
+`--apk` imports into `gamedata/` (or `--game-dir`) and launches the game; pass
+`--data` to isolate profiles, and `--no-save` only if you want disposable
+progress. For full CLI rules and flag combinations, see
+[cli_options.md](cli_options.md).
 
 For each case to also isolate executable-relative logs/crash reports/mods:
 

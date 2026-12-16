@@ -2,8 +2,9 @@
 
 There is no separate port debug-menu screen. There are three interfaces:
 keyboard shortcuts, the in-game slash-command console, and an opt-in file-based
-developer interface. `deadspace --help` (or `-h`) lists all command-line flags
-supported by that executable and exits without loading assets, SDL or the game.
+developer interface (`--dev DIR`). For the complete list of command-line flags
+and `--no-save` behavior, see [cli_options.md](cli_options.md) or run
+`deadspace --help`.
 
 ## Protect your saves first
 
@@ -11,41 +12,11 @@ supported by that executable and exits without loading assets, SDL or the game.
 .\deadspace.exe --data "D:\DSM\userdata" --no-save
 ```
 
-`--no-save` **copies the whole userdata root into a private temporary session**.
-The game and port settings both use the copy; original save files, profiles and
-`port_settings.ini` are not updated by this run. Do not point `--data` at a nested
-save subdirectory. No original folder is created if it does not exist.
-
-- Autosaving and checkpoint reload work normally **inside the temporary copy**.
-  A checkpoint can therefore advance during this run. Relaunch with `--no-save`
-  to start from the unchanged original save again.
-- This is not a write-rejection mode or an option to force every Continue action
-  to reread the original checkpoint. No native save errors are fabricated.
-- It is opt-in for each launch; omit it for normal persistent progress. Settings
-  changes in a no-save session are temporary too. Per-file backups created inside
-  the copy are disposable; this is not a permanent backup of your originals.
-- Close other game instances while starting it if you need a consistent copy.
-  It cannot stop another process from writing your originals.
-- Symlinks, Windows reparse points/junctions and special files in the source are
-  rejected, rather than risking a copy that still refers to real saves. Hard-linked
-  files are copied as independent bytes. Copy failure aborts startup: there is no
-  fallback to the writable original.
-- Scratch directories are named `deadspace-nosave-*` in the OS temporary folder
-  (the active path is logged). Cleanup is best-effort. A crash or locked file can
-  leave private copied saves there; remove only that session directory when no
-  game process is using it. Originals remain protected even if cleanup fails.
-- This protects game/settings writes through the userdata root, not arbitrary
-  output paths you explicitly supply for logs, audio, texture dumps or APK
-  imports. Avoid placing those outputs in your original userdata folder.
-
-To keep assets elsewhere as well:
-
-```powershell
-.\deadspace.exe --assets "D:\DSM\gamedata\assets" --lib "D:\DSM\gamedata\libDeadSpace.so" --data "D:\DSM\userdata" --no-save
-```
-
-Use matching assets/library from your own APK. `--apk FILE` still imports beside
-the executable; it is not an alternate import-destination option.
+`--no-save` runs on a disposable temporary copy of the userdata root so original
+saves, profiles and `port_settings.ini` are left untouched (autosaves work inside
+the temporary copy and are discarded on exit). See
+[Disposable sessions (`--no-save`)](cli_options.md#disposable-sessions---no-save)
+for full details, edge cases, and explicit `--assets`/`--lib` overrides.
 
 ### Save/load diagnostics
 
@@ -188,21 +159,10 @@ experimental developer `kill_broken` helper remains unsafe and separate.
 
 ## Command-line diagnostics
 
-See `--help` for argument formats and all flags. Useful starting points:
-
-- `--verbose` / `-v`, `--log FILE`, `--trace-input`.
-- Some playtest builds also have `--trace-grapple`: native grapple transitions,
-  cleanup, requested hits and sampled HP changes. Check that build's help.
-  A requested hit is not proof of HP loss; this trace does not suppress damage.
-- `--level MAP`, `--give-weapons`, `--teleport 'CLASS:x;y;z'` alter gameplay.
-- `--input SCRIPT`, `--taps SCRIPT`, `--exit-frame N`, `--shots FRAMES`,
-  `--shot-dir DIR` automate bounded tests. `--input` also bypasses window-focus
-  requirements for scripted input; do not use it for ordinary manual play.
-- `--gltrace FRAME`, `--dump-audio FILE`, `--dump-textures DIR`,
-  `--dump-textures-png` can generate large/private outputs (see
-  [TEXTURE_PACKS.md](TEXTURE_PACKS.md) for texture dumping and pack creation).
-- `--crash-test` deliberately crashes. Never use it as a troubleshooting toggle
-  while expecting to continue a playthrough.
+All logging, tracing, scripted-input, dump, and crash-test flags (`--verbose`,
+`--log`, `--trace-input`, `--trace-jni`, `--gltrace`, `--level`, `--teleport`,
+`--give-weapons`, `--input`, `--taps`, `--exit-frame`, `--shots`, `--dump-*`,
+`--crash-test`) are documented in [cli_options.md](cli_options.md).
 
 ## File-based developer interface (advanced)
 

@@ -1,10 +1,11 @@
 # Development and private game data
 
-For console commands, debug keys, command-line help and disposable `--no-save`
-sessions, see `debug_menu.md` alongside this file in the source documentation
-(included as `docs/debug_menu.md` in portable packages). No-save sessions protect the
-userdata source, but cannot protect it from a helper that deletes it before
-launch, such as `tools/dev.py start --fresh`.
+For command-line flags and disposable `--no-save` sessions, see
+[cli_options.md](cli_options.md); for console commands, debug keys and the `--dev`
+interface, see [debug_menu.md](debug_menu.md) (included as `docs/debug_menu.md` in
+portable packages). No-save sessions protect the userdata source, but cannot
+protect it from a helper that deletes it before launch, such as
+`tools/dev.py start --fresh`.
 
 ## Never commit or distribute game data
 
