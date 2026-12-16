@@ -60,7 +60,10 @@ All four files use the same container as `layouts.xml.sb`; `tools/sbin.py` docum
   (1, 7, 8, ... 12 entries). The game reallocated the object each time a statistic was first recorded and never
   compacted the file. The order of the newest keys is the order they first happened. The level and checkpoint saves and the
   settings are compacted (`SaveGame::compact`).
-- `AchievementsSave.sb` also has 66 objects nothing points to: 3 per level entry, 22 entries.
+- `AchievementsSave.sb` also has 66 objects nothing points to: 3 per level entry, 22 entries. This is a retail bug in
+  `AchievementData::saveData` (`0x1fe600`): its nested `level` (`0..21`) / `difficulty` (`0..3`) loop writes all 4
+  `{level, difficulty, complete}` objects into the same array slot `levelCompletes[level]` instead of appending,
+  overwriting `difficulty` `0`, `1`, and `2` with `3` (`DIFF_NIGHT`) and leaving `22 × 3 = 66` orphaned objects behind.
 
 `extra` (the last u16 of every field definition, here and in the layout FIEL chunk) is 0 in every entry seen. Its
 purpose is **unknown**.
@@ -103,8 +106,13 @@ Names are exactly as stored. Meanings are what the key name and the game's own f
   and arrays `enemyKills`, `enemyHits`, `enemyStomps`, `enemyDecapitations` (9 slots, indexed by the game's `EnemyType`)
   and `weaponHits`, `weaponKills` (7 slots, `WeaponType`). The register calls are `AchievementData::registerKill`,
   `registerHit`, `registerStompKill`, `registerDecapitation`, ... **Unknown:** which index is which enemy or weapon.
-- `levelCompletes`: 22 records `{level, difficulty, complete}` (`markLevelCompleted(int, int)`); `difficulty` is 3 in every
-  record seen (**unknown:** a sentinel for "never completed" or a difficulty value).
+- `levelCompletes`: in memory (`AchievementData::loadAchievementList`, `0x203090`), a `22 × 4` boolean table sized to
+  `MapIndexData` (17 campaign maps `0..16` plus 5 non-campaign entries) by the 4 `SaveGame::Difficulty` indices
+  (`0=NORMAL`, `1=HARD`, `2=SOFT`, `3=DIFF_NIGHT`), updated by `markLevelCompleted(level, difficulty)`. On disk, the
+  retail `AchievementData::saveData` bug above overwrites each `levelCompletes[level]` slot with each difficulty in
+  turn, leaving 22 referenced records all with `difficulty = 3` (`DIFF_NIGHT`) and 66 unreferenced objects for
+  difficulties `0..2`. Unlocked achievements are unaffected across restarts because they evaluate while the table is
+  in memory and persist separately in `achievementCompletes`.
 - `achievementCompletes`: 40 records `{name, complete}` (`markAchievementCompleted`).
 
 **settings.sb**: `brightness`, `sfx_volume`, `music_volume`, `sensitivity` (floats), `language`, `profile_index`,
@@ -119,7 +127,7 @@ Launching the port with `--unlock-hard` invokes the game's own `Settings::unlock
 ## Still open
 
 1. `extra`; types 1-4, 7, 8, 11, 12, 18-20; whether 6 is really unsigned (edit a value above 2^31 and look at what the game does).
-2. The enum values behind `state`, objective states, `tutorial_flags`, `savetype`, `levelCompletes[].difficulty`, and the achievement index tables
+2. The enum values behind `state`, objective states, `tutorial_flags`, `savetype`, and the achievement index tables
    (`EnemyType`, `WeaponType`). Two ways in: diff a save after one deliberate change, or read the game's own strings
    (`AchievementData::loadAchievementList`, the actor-record functions).
 3. What the game does with slots 01 and 02, with a missing key, and with a type it does not expect.
