@@ -60,7 +60,7 @@ constexpr u32 kLayerDifficultyWidgetHandlerOffset = 0x4c;
 
 struct SetDifficultyFrame {
     u32 widget_handler = 0;
-    int difficulty = -1;
+    Difficulty difficulty = Difficulty::None;
     u32 saved_lr = 0;
 };
 
@@ -142,8 +142,9 @@ std::string read_guest_wstring(u32 str_addr) {
 }
 
 void ensure_guest_scratch() {
-    if (!g_w_diff_night) g_w_diff_night = guest::wstring(std::string(kNightmareStringId));
-    if (!g_w_nightmare_fallback) g_w_nightmare_fallback = guest::wstring("Nightmare");
+    if (!g_w_diff_night) g_w_diff_night = guest::wstring(std::string(game::difficulty_string_id(Difficulty::Nightmare)));
+    if (!g_w_nightmare_fallback)
+        g_w_nightmare_fallback = guest::wstring(std::string(game::difficulty_label(Difficulty::Nightmare)));
     if (!g_w_btn_nightmare) g_w_btn_nightmare = guest::wstring(std::string(kNightmareButtonId));
     if (!g_w_btn_ok) g_w_btn_ok = guest::wstring(std::string(kOkButtonId));
     if (!g_text_sret_buf) g_text_sret_buf = mem::data_alloc(20, 4);
@@ -231,11 +232,13 @@ void on_main_menu_string_id_event(cpu::Ctx& c) {
     const u32 settings = cpu::call(g_fn_settings_inst, {});
     const u32 prof_sp = settings ? cpu::call(g_fn_settings_cur_profile, {settings}) : 0;
     const u32 save_game = (prof_sp && mem::range_mapped(prof_sp, 4)) ? mem::r32(prof_sp) : 0;
-    const int cur_diff = save_game ? static_cast<int>(cpu::call(g_fn_savegame_get_diff, {save_game})) : -1;
+    const Difficulty cur_diff =
+        save_game ? game::difficulty_from_int(static_cast<int>(cpu::call(g_fn_savegame_get_diff, {save_game})))
+                  : Difficulty::None;
 
     switch (decide_main_menu_click(state, ev_id, cur_diff)) {
         case ClickAction::SelectNightmare:
-            cpu::call(g_fn_main_menu_set_diff, {menu, static_cast<u32>(Difficulty::Nightmare)});
+            cpu::call(g_fn_main_menu_set_diff, {menu, game::difficulty_index(Difficulty::Nightmare)});
             cpu::skip_function(c, 1);
             break;
         case ClickAction::ConfirmSelection:
@@ -258,14 +261,14 @@ void on_main_menu_string_id_event(cpu::Ctx& c) {
 // Hooks 3 & 4: Keep BTN_NIGHTMARE's selected visual state synced in both difficulty layers.
 void on_main_menu_set_difficulty_enter(cpu::Ctx& c) {
     const u32 menu = c.reg(0);
-    const int diff = static_cast<int>(c.reg(1));
+    const Difficulty diff = game::difficulty_from_int(static_cast<int>(c.reg(1)));
     g_set_diff_frames.push_back({menu ? menu + kMainMenuWidgetHandlerOffset : 0u, diff, c.lr()});
     c.set_reg(14, g_set_diff_return_stub);
 }
 
 void on_layer_difficulty_set_difficulty_enter(cpu::Ctx& c) {
     const u32 layer = c.reg(0);
-    const int diff = static_cast<int>(c.reg(1));
+    const Difficulty diff = game::difficulty_from_int(static_cast<int>(c.reg(1)));
     g_set_diff_frames.push_back({layer ? layer + kLayerDifficultyWidgetHandlerOffset : 0u, diff, c.lr()});
     c.set_reg(14, g_set_diff_return_stub);
 }
@@ -302,7 +305,7 @@ void on_profile_visuals_return(cpu::Ctx& c) {
 
     if (frame.button && mem::range_mapped(frame.button + 0xec, 0xa8)) {
         const bool active = mem::r8(frame.button + 0x188) != 0;
-        const int diff = static_cast<int>(mem::r32(frame.button + 0x18c));
+        const Difficulty diff = game::difficulty_from_int(static_cast<int>(mem::r32(frame.button + 0x18c)));
         if (should_override_profile_label(active, diff)) {
             const u32 t0 = mem::r32(frame.button + 0xec);
             const u32 t1 = mem::r32(frame.button + 0x134);
@@ -326,8 +329,8 @@ void on_profile_visuals_return(cpu::Ctx& c) {
 void on_level_complete_execute_enter(cpu::Ctx& c) {
     const u32 logic = c.reg(0);
     if (!logic || !mem::range_mapped(logic, 0x14)) return;
-    const int req_diff = static_cast<int>(mem::r32(logic + 0x10));
-    if (req_diff != static_cast<int>(Difficulty::Hard)) return;
+    const Difficulty req_diff = game::difficulty_from_int(static_cast<int>(mem::r32(logic + 0x10)));
+    if (req_diff != Difficulty::Hard) return;
 
     const u32 ach_data = mem::r32(logic + 0x04);
     const u32 level_idx = mem::r32(logic + 0x0c);
@@ -336,13 +339,15 @@ void on_level_complete_execute_enter(cpu::Ctx& c) {
     if (!table || !mem::range_mapped(table + level_idx * 16, 8)) return;
     const u32 row_begin = mem::r32(table + level_idx * 16);
     const u32 row_end = mem::r32(table + level_idx * 16 + 4);
-    if (!row_begin || row_end < row_begin + 4 || !mem::range_mapped(row_begin, 4)) return;
+    if (!row_begin || row_end < row_begin + game::kDifficultyCount ||
+        !mem::range_mapped(row_begin, game::kDifficultyCount))
+        return;
 
-    const bool hard_done = mem::r8(row_begin + static_cast<u32>(Difficulty::Hard)) != 0;
-    const bool nightmare_done = mem::r8(row_begin + static_cast<u32>(Difficulty::Nightmare)) != 0;
+    const bool hard_done = mem::r8(row_begin + game::difficulty_index(Difficulty::Hard)) != 0;
+    const bool nightmare_done = mem::r8(row_begin + game::difficulty_index(Difficulty::Nightmare)) != 0;
     if (!should_satisfy_hard_achievement(req_diff, hard_done, nightmare_done)) return;
 
-    mem::w32(logic + 0x10, static_cast<u32>(Difficulty::Nightmare));
+    mem::w32(logic + 0x10, game::difficulty_index(Difficulty::Nightmare));
     g_level_complete_frames.push_back({logic, c.lr()});
     c.set_reg(14, g_level_complete_return_stub);
 }
@@ -357,7 +362,7 @@ void on_level_complete_execute_return(cpu::Ctx& c) {
     const u32 ret = c.reg(0);
 
     if (frame.logic && mem::range_mapped(frame.logic + 0x10, 4))
-        mem::w32(frame.logic + 0x10, static_cast<u32>(Difficulty::Hard));
+        mem::w32(frame.logic + 0x10, game::difficulty_index(Difficulty::Hard));
 
     c.ret(ret);
     c.set_reg(14, frame.saved_lr);
