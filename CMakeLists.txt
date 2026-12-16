@@ -61,6 +61,7 @@ add_executable(deadspace
     src/sound_base_patch.cpp
     src/survival_mode.cpp
     src/unlock_hard.cpp
+    src/nightmare_mode.cpp
     src/rig_credits.cpp
     src/rig_credits_layout.cpp
     src/input.cpp

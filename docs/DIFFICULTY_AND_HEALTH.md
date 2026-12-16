@@ -15,12 +15,15 @@ mechanics reverse-engineered from `libDeadSpace.so` (`GameConstants` singleton a
 | `0` | `NORMAL` | Medium | `1.00×` (unscaled fallthrough) | Enabled |
 | `1` | `HARD` | Hard | `1.75×` (`GameConstants +0xf4`) | Enabled |
 | `2` | `SOFT` | Easy | `0.25×` (`GameConstants +0xf0`) | Enabled |
-| `3` | `DIFF_NIGHT` | Nightmare (unexposed in retail menu) | `1.75×` (`GameConstants +0xf4`) | **Disabled** |
+| `3` | `DIFF_NIGHT` | Nightmare (unlocked with Hard) | `1.75×` (`GameConstants +0xf4`) | **Disabled** |
 
 Any out-of-range value formats as `UNKNOWN`.
 
-`DIFF_NIGHT` (`"Nightmare"` in `published/stringdata/en-us/deadspace.bin`) is present in the binary and wired into
-runtime logic, though not selectable in the retail `LayerDifficulty` menu.
+`DIFF_NIGHT` (`"Nightmare"` in `published/stringdata/en-us/deadspace.bin`) is present in the Android binary and wired
+into runtime logic, saves, and New Game+ (`UNLOCK_NEWGAME+_NIGHTMARE`), though hidden by the retail main menu. The PC
+port exposes `BTN_NIGHTMARE` in `UI_DIFFICULTY` alongside Hard once Hard is unlocked (campaign completion or
+`--unlock-hard`), populates Nightmare profile slot labels in `ProfileButton::setVisuals`, and allows Nightmare
+completion to satisfy `COMPLETE_GAME_HARD` (see `src/nightmare_mode.cpp`).
 
 ### Other difficulty-dependent callers
 

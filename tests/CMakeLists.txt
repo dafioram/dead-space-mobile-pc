@@ -249,6 +249,11 @@ target_include_directories(core_profile_tests PRIVATE ../src)
 add_test(NAME core_profile COMMAND core_profile_tests)
 set_tests_properties(core_profile PROPERTIES TIMEOUT 60)
 
+add_executable(nightmare_mode_tests nightmare_mode_tests.cpp)
+target_include_directories(nightmare_mode_tests PRIVATE ../src)
+add_test(NAME nightmare_mode COMMAND nightmare_mode_tests)
+set_tests_properties(nightmare_mode PROPERTIES TIMEOUT 60)
+
 if (DEADSPACE_BUILD_APP)
     add_executable(jit_execution_tests jit_execution_tests.cpp ../src/cpu.cpp ../src/memory.cpp ../src/log.cpp)
     target_include_directories(jit_execution_tests PRIVATE ../src)
