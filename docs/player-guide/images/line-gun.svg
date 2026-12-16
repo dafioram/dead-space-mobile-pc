@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 100" fill="#38bdf8" aria-hidden="true">
+  <!-- Long heavy mining chassis with horizontal cooling slots, structural seam, and rear grip -->
+  <path fill-rule="evenodd" d="M18 32 L28 22 L174 22 L174 62 L166 66 L76 66 L72 58 L60 88 L26 88 L36 56 L18 50 Z M44 54 L70 54 L66 67 L42 67 Z M52 30 L96 30 L96 36 L52 36 Z M52 41 L96 41 L96 47 L52 47 Z M108 30 L164 30 L164 37 L108 37 Z M108 43 L156 43 L156 49 L108 49 Z" />
+  <!-- Forward under-barrel grip & energy cell -->
+  <path d="M112 68 L156 68 L150 82 L116 82 Z" />
+  <!-- Wide vertical bracketed dual-emitter muzzle frame -->
+  <path fill-rule="evenodd" d="M178 12 L222 12 L226 18 L226 29 L196 29 L196 61 L226 61 L226 72 L222 78 L178 78 Z M184 22 L190 22 L190 68 L184 68 Z" />
+  <!-- Dual emitter nubs facing forward -->
+  <rect x="202" y="34" width="16" height="6" rx="1" />
+  <rect x="202" y="50" width="16" height="6" rx="1" />
+</svg>

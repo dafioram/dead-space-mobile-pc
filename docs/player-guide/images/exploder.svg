@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" fill="#0c6e8c" aria-hidden="true">
+  <!-- Forward-striding hunched body pulling a stretched arm back to drag a heavy ground-hugging explosive sac -->
+  <path fill-rule="evenodd" d="M92 22 C96 14 106 13 113 18 C116 20 118 23 117 26 L124 28 L116 32 L122 36 L112 36 L114 42 L134 49 L146 61 L142 64 L137 59 L140 67 L135 66 L128 55 L112 52 L109 73 L125 89 L134 113 L123 113 L116 93 L103 82 L96 82 L91 96 L87 113 L77 113 L81 93 L88 76 L87 53 L65 79 C71 89 71 103 63 110 C59 113 53 113 47 113 L28 113 C18 113 12 105 12 93 C12 79 22 67 37 65 C46 64 53 67 58 72 L85 37 C86 30 88 25 92 22 Z M93 47 L105 46 L104 50 L93 51 Z M93 56 L104 55 L103 59 L93 60 Z M41 74 L45 84 L55 80 L49 89 L58 94 L48 96 L50 106 L41 99 L33 106 L34 96 L24 94 L33 89 L28 79 L37 84 Z" />
+  <!-- Volatile inner spark core inside the explosive starburst -->
+  <circle cx="41" cy="91" r="3" />
+  <!-- Radiating volatility / detonation flare sparks around the dragged sac -->
+  <path d="M37 60 L38 49 L42 60 Z M20 67 L11 58 L24 63 Z M9 84 L1 82 L9 89 Z M11 102 L3 107 L13 106 Z M53 63 L56 52 L58 64 Z" />
+</svg>

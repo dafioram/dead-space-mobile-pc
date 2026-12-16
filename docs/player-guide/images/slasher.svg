@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" fill="#0c6e8c" aria-hidden="true">
+  <!-- Main hunched torso, snarling tilted head, twin curved scythe blades, and charging legs -->
+  <path fill-rule="evenodd" d="M77 16 C84 15 89 19 89 26 L93 29 L87 33 L91 36 C103 33 114 28 124 20 C134 12 142 9 149 11 C146 21 139 30 128 38 C117 45 106 49 95 50 L93 66 L108 82 L117 113 L107 114 L98 88 L82 74 L74 74 L58 90 L48 114 L38 113 L48 84 L64 66 L62 49 C50 47 38 41 28 31 C19 22 14 14 13 8 C22 10 31 15 41 24 C49 31 57 35 66 36 L67 28 C67 21 71 17 77 16 Z M73 44 L84 44 L82 48 L75 48 Z M72 52 L85 52 L83 56 L74 56 Z M74 60 L83 60 L82 64 L75 64 Z" />
+  <!-- Secondary vestigial grasping arms jutting from mid-torso -->
+  <path d="M64 56 L47 64 L41 74 L46 76 L52 69 L65 63 Z" />
+  <path d="M93 56 L112 63 L118 73 L113 75 L107 68 L92 63 Z" />
+</svg>

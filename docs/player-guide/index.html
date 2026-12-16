@@ -270,6 +270,36 @@ summary .meta.badge-ios{
 .body ul.bullets{margin:.5rem 0 .25rem;padding-left:1.2rem}
 .body ul.bullets li{margin:.35rem 0}
 
+/* Weapon & enemy SVG silhouettes inside their section cards */
+.card-art{
+  margin:.15rem 0 .75rem;
+  padding:.75rem 1rem;
+  background:var(--bg);
+  border:1px solid var(--line);
+  border-radius:.5rem;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+.card-art img{
+  display:block;
+  max-width:100%;
+  height:auto;
+}
+.card-art--weapon img{
+  width:min(100%,15rem);
+  max-height:6.25rem;
+  filter:brightness(.72) saturate(1.15);
+}
+.card-art--enemy img{
+  width:min(100%,10rem);
+  max-height:7.5rem;
+}
+@media (prefers-color-scheme:dark){
+  .card-art--weapon img{filter:none}
+  .card-art--enemy img{filter:brightness(1.75) saturate(1.1)}
+}
+
 /* Structured definition lists for Primary/Secondary modes and Save details */
 .dl-box{
   margin:.65rem 0 .4rem;
@@ -966,13 +996,13 @@ footer p{margin:.5rem 0}
     <ul class="cards" id="saving-list">
       <li class="card" data-kind="saving">
         <details open>
-          <summary><span class="title-text">3 Save Slots &amp; 2 Save Files per Slot</span> <span class="meta">3 slots · 22 levels</span></summary>
+          <summary><span class="title-text">3 Save Slots &amp; 2 Save Files per Slot</span> <span class="meta">3 slots · 17 playable maps</span></summary>
           <div class="body">
             <p>Each of the <strong>3 independent save slots</strong> maintains two files:</p>
             <dl class="dl-box">
               <div class="dl-row">
                 <dt>Level Start Save</dt>
-                <dd>Created automatically at the beginning of each level (22 levels total).</dd>
+                <dd>Created automatically at the beginning of each level (17 playable maps total: 12 chapters and 5 tram segments).</dd>
               </div>
               <div class="dl-row">
                 <dt>Checkpoint Save</dt>
@@ -1175,6 +1205,9 @@ footer p{margin:.5rem 0}
         <details>
           <summary><span class="title-text">1. Plasma Saw</span> <span class="meta">Obtained 1st · Melee</span></summary>
           <div class="body">
+            <figure class="card-art card-art--weapon">
+              <img src="images/plasma-saw.svg" alt="Plasma Saw silhouette" width="240" height="100" loading="lazy">
+            </figure>
             <p>Melee cutting tool.</p>
             <dl class="dl-box">
               <div class="dl-row">
@@ -1194,6 +1227,9 @@ footer p{margin:.5rem 0}
         <details>
           <summary><span class="title-text">2. Plasma Cutter</span> <span class="meta">Obtained 2nd · Sidearm</span></summary>
           <div class="body">
+            <figure class="card-art card-art--weapon">
+              <img src="images/plasma-cutter.svg" alt="Plasma Cutter silhouette" width="240" height="100" loading="lazy">
+            </figure>
             <p>Precision mining sidearm and reliable all-around dismemberment tool.</p>
             <ul class="specs">
               <li class="spec-tag">Ammo: Plasma Energy</li>
@@ -1216,6 +1252,9 @@ footer p{margin:.5rem 0}
         <details>
           <summary><span class="title-text">3. Ripper</span> <span class="meta">Obtained 3rd · Chapter 3</span></summary>
           <div class="body">
+            <figure class="card-art card-art--weapon">
+              <img src="images/ripper.svg" alt="Ripper silhouette" width="240" height="100" loading="lazy">
+            </figure>
             <p>Short-range saw blade launcher obtained in Chapter 3.</p>
             <ul class="specs">
               <li class="spec-tag">Ammo: Ripper Blades</li>
@@ -1239,6 +1278,9 @@ footer p{margin:.5rem 0}
         <details>
           <summary><span class="title-text">4. Line Gun</span> <span class="meta">Obtained 4th · Wide Beam</span></summary>
           <div class="body">
+            <figure class="card-art card-art--weapon">
+              <img src="images/line-gun.svg" alt="Line Gun silhouette" width="240" height="100" loading="lazy">
+            </figure>
             <p>Wide-beam heavy cutter.</p>
             <ul class="specs">
               <li class="spec-tag">Ammo: Line Racks</li>
@@ -1261,6 +1303,9 @@ footer p{margin:.5rem 0}
         <details>
           <summary><span class="title-text">5. Core Extractor</span> <span class="meta">Obtained 5th · Heavy</span></summary>
           <div class="body">
+            <figure class="card-art card-art--weapon">
+              <img src="images/core-extractor.svg" alt="Core Extractor silhouette" width="240" height="100" loading="lazy">
+            </figure>
             <p>Heavy mining beam weapon.</p>
             <ul class="specs">
               <li class="spec-tag">Ammo: Core Energy</li>
@@ -1283,12 +1328,15 @@ footer p{margin:.5rem 0}
         <details class="ios-only">
           <summary><span class="title-text">6. Heavy Pulse Rifle</span> <span class="meta badge-ios">iOS ONLY</span></summary>
           <div class="body">
+            <figure class="card-art card-art--weapon">
+              <img src="images/heavy-pulse-rifle.svg" alt="Heavy Pulse Rifle silhouette" width="240" height="100" loading="lazy">
+            </figure>
             <ul class="specs">
               <li class="spec-tag warn">iOS ONLY · Unavailable in the Android-based PC port</li>
-              <li class="spec-tag">Store unlock (iOS): 50,000 Credits</li>
+              <li class="spec-tag">Store unlock (iOS): 200,000 Credits</li>
               <li class="spec-tag">Ammo: Unlimited (overheat mechanic)</li>
             </ul>
-            <p><strong>Availability warning:</strong> Exclusive to the iOS version (Store unlock: 50,000 Credits on iOS) and unavailable in the Android-based PC port.</p>
+            <p><strong>Availability warning:</strong> Exclusive to the iOS version (Store unlock: 200,000 Credits on iOS) and unavailable in the Android-based PC port.</p>
             <p>Does not use ammo—instead, it has <strong>unlimited ammo</strong> governed by an <strong>overheating mechanism</strong>. Sustained fire builds heat and can overheat the rifle, rendering it unusable until it cools down.</p>
             <dl class="dl-box">
               <div class="dl-row">
@@ -1321,15 +1369,10 @@ footer p{margin:.5rem 0}
         <details>
           <summary><span class="title-text">Slasher</span> <span class="meta">Standard &amp; Enhanced</span></summary>
           <div class="body">
+            <figure class="card-art card-art--enemy">
+              <img src="images/slasher.svg" alt="Slasher silhouette" width="160" height="120" loading="lazy">
+            </figure>
             <p>Charges with twin arm blades and often plays dead until you approach. Sever its legs to cripple its rush, then cut off its arms.</p>
-          </div>
-        </details>
-      </li>
-      <li class="card" data-kind="enemy">
-        <details>
-          <summary><span class="title-text">Leaper</span> <span class="meta">Standard &amp; Enhanced</span></summary>
-          <div class="body">
-            <p>Fast, scorpion-tailed climber that lunges across corridors and Zero-G surfaces. Use Stasis if rushed and slice off its arms to immobilize it.</p>
           </div>
         </details>
       </li>
@@ -1337,15 +1380,10 @@ footer p{margin:.5rem 0}
         <details>
           <summary><span class="title-text">Lurker</span> <span class="meta">Standard &amp; Enhanced</span></summary>
           <div class="body">
+            <figure class="card-art card-art--enemy">
+              <img src="images/lurker.svg" alt="Lurker silhouette" width="160" height="120" loading="lazy">
+            </figure>
             <p>Crawls along walls and ceilings before deploying three barbed tentacles to fire quill volleys. Use horizontal shots to sever multiple tentacles at once.</p>
-          </div>
-        </details>
-      </li>
-      <li class="card" data-kind="enemy">
-        <details>
-          <summary><span class="title-text">Puker</span> <span class="meta">Ranged Acid</span></summary>
-          <div class="body">
-            <p>Spits corrosive bile that slows Vandal on impact and deals heavy close-range acid damage. Keep moving laterally, sever a leg to drop it, and finish off its arms.</p>
           </div>
         </details>
       </li>
@@ -1353,6 +1391,9 @@ footer p{margin:.5rem 0}
         <details>
           <summary><span class="title-text">Brute</span> <span class="meta">Armored Charger</span></summary>
           <div class="body">
+            <figure class="card-art card-art--enemy">
+              <img src="images/brute.svg" alt="Brute silhouette" width="160" height="120" loading="lazy">
+            </figure>
             <p>Heavily armored from the front. Freeze it with Stasis, flank behind it, and target its exposed <strong>hind legs</strong> rather than wasting ammo on its armored torso.</p>
           </div>
         </details>
@@ -1361,6 +1402,9 @@ footer p{margin:.5rem 0}
         <details>
           <summary><span class="title-text">Swarmers</span> <span class="meta">Pack / Ambush</span></summary>
           <div class="body">
+            <figure class="card-art card-art--enemy">
+              <img src="images/swarmers.svg" alt="Swarmers silhouette" width="160" height="120" loading="lazy">
+            </figure>
             <p>Small leaping Necromorphs that spill out of ruptured Pregnants or crates. Clear groups quickly with wide Line Gun beams, Ripper blades, or stomps.</p>
           </div>
         </details>
@@ -1369,6 +1413,9 @@ footer p{margin:.5rem 0}
         <details>
           <summary><span class="title-text">Exploder</span> <span class="meta">Explosive Sac</span></summary>
           <div class="body">
+            <figure class="card-art card-art--enemy">
+              <img src="images/exploder.svg" alt="Exploder silhouette" width="160" height="120" loading="lazy">
+            </figure>
             <p>Carries a volatile glowing pustule. Shoot the sac from a safe distance to detonate it (and nearby enemies), or sever its arm cleanly to hurl the sac with Kinesis.</p>
           </div>
         </details>
@@ -1377,6 +1424,9 @@ footer p{margin:.5rem 0}
         <details>
           <summary><span class="title-text">Pregnant</span> <span class="meta">Carrier</span></summary>
           <div class="body">
+            <figure class="card-art card-art--enemy">
+              <img src="images/pregnant.svg" alt="Pregnant silhouette" width="160" height="120" loading="lazy">
+            </figure>
             <p>Swollen Necromorph carrying Swarmers inside its abdomen. Aim strictly for its arms and legs so you do not rupture its stomach and release the Swarmers.</p>
           </div>
         </details>
@@ -1389,6 +1439,9 @@ footer p{margin:.5rem 0}
         <details>
           <summary><span class="title-text">The Boss</span> <span class="meta">Final Boss</span></summary>
           <div class="body">
+            <figure class="card-art card-art--enemy">
+              <img src="images/the-boss.svg" alt="The Boss silhouette" width="160" height="120" loading="lazy">
+            </figure>
             <p>Massive Necromorph encountered at the end of Chapter 12. Strafe to avoid its tongue lash and projectile volleys, clear summoned Necromorphs for breathing room, and concentrate fire on the glowing yellow weak points on its chest, suspending tentacles, and head.</p>
           </div>
         </details>

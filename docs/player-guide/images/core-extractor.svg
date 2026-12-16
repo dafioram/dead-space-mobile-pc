@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 100" fill="#38bdf8" aria-hidden="true">
+  <!-- Chunky rear power-cell stock with vertical ribbed vents, reinforced barrel, and dual handles -->
+  <path fill-rule="evenodd" d="M12 28 L20 22 L64 22 L70 18 L168 18 L172 24 L172 62 L166 66 L148 66 L142 88 L124 88 L128 66 L86 66 L76 90 L52 90 L60 64 L16 64 L12 58 Z M22 30 L28 30 L28 54 L22 54 Z M34 30 L40 30 L40 54 L34 54 Z M46 30 L52 30 L52 54 L46 54 Z M78 28 L158 28 L158 35 L78 35 Z M78 46 L158 46 L158 53 L78 53 Z" />
+  <!-- Top heat-sink fin accents -->
+  <rect x="82" y="13" width="12" height="4" rx="1" />
+  <rect x="100" y="13" width="12" height="4" rx="1" />
+  <rect x="118" y="13" width="12" height="4" rx="1" />
+  <rect x="136" y="13" width="12" height="4" rx="1" />
+  <!-- Flared multi-prong emitter nozzle with upper & lower stabilizer rails -->
+  <path d="M176 20 L216 12 L226 18 L224 28 L194 31 L176 31 Z" />
+  <path d="M176 36 L220 36 L224 43 L220 50 L176 50 Z" />
+  <path d="M176 55 L194 55 L224 58 L226 68 L216 74 L176 66 Z" />
+</svg>

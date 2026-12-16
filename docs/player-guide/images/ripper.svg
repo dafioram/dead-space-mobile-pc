@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 100" fill="#38bdf8" aria-hidden="true">
+  <!-- Boxy upper chassis with diagonal vent slits, seam cutout, and angled rear pistol grip -->
+  <path fill-rule="evenodd" d="M22 26 L32 18 L146 18 L146 54 L138 58 L64 58 L54 90 L22 90 L32 54 L22 48 Z M40 54 L62 54 L58 68 L36 68 Z M54 25 L62 25 L56 41 L48 41 Z M70 25 L78 25 L72 41 L64 41 Z M86 25 L94 25 L88 41 L80 41 Z M106 30 L138 30 L138 37 L106 37 Z" />
+  <!-- Underslung circular blade magazine housing with recessed hub cutout -->
+  <path fill-rule="evenodd" d="M70 59 L126 59 L126 68 C126 80 114 88 98 88 C82 88 70 80 70 68 Z M88 67 A10 10 0 1 0 108 67 A10 10 0 1 0 88 67 Z" />
+  <!-- Forward magnetic suspension emitter prongs -->
+  <path d="M150 22 L182 22 L186 27 L182 32 L150 32 Z" />
+  <path d="M150 44 L182 44 L186 49 L182 54 L150 54 Z" />
+  <!-- Floating notched circular saw blade with center arbor cutout -->
+  <path fill-rule="evenodd" d="M206 16 L211 23 L219 19 L219 28 L228 29 L223 36 L230 42 L222 47 L226 55 L217 55 L216 64 L209 59 L204 66 L199 59 L191 63 L191 54 L182 53 L187 46 L180 40 L188 35 L184 27 L193 27 L194 18 L201 23 Z M205 34 A7 7 0 1 0 205 48 A7 7 0 1 0 205 34 Z" />
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 100" fill="#38bdf8" aria-hidden="true">
+  <!-- Tactical stock with cutout, sloped boxy receiver, pistol grip, and trigger guard -->
+  <path fill-rule="evenodd" d="M12 30 L58 26 L66 20 L144 20 L144 56 L96 56 L90 70 L74 70 L66 88 L46 88 L56 58 L16 64 L12 56 Z M22 37 L52 35 L50 51 L22 54 Z M72 56 L92 56 L88 65 L70 65 Z M74 30 L132 30 L132 36 L74 36 Z" />
+  <!-- Top carry rail cutout -->
+  <path fill-rule="evenodd" d="M76 12 L118 12 L124 19 L72 19 Z M84 15 L110 15 L110 17 L84 17 Z" />
+  <!-- Heavily vented front barrel shroud & heavy main barrel -->
+  <path fill-rule="evenodd" d="M148 24 L204 24 L204 30 L228 30 L228 40 L204 40 L204 48 L148 48 Z M155 29 L161 29 L158 42 L152 42 Z M167 29 L173 29 L170 42 L164 42 Z M179 29 L185 29 L182 42 L176 42 Z M191 29 L197 29 L194 42 L188 42 Z" />
+  <!-- Underslung secondary launcher tube & foregrip junction -->
+  <path d="M114 58 L144 58 L144 51 L202 51 L206 56 L202 63 L138 63 L132 72 L114 72 Z" />
+</svg>

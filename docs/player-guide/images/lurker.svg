@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" fill="#0c6e8c" aria-hidden="true">
+  <!-- Quadrupedal crouched body, rounded head, and four scuttling limbs -->
+  <path fill-rule="evenodd" d="M58 68 C70 64 88 64 103 69 C110 65 119 67 123 73 C127 80 123 89 115 91 L109 91 L122 108 L130 111 L117 112 L103 94 L94 94 L102 111 L93 111 L85 93 L66 93 L58 111 L49 111 L56 91 L46 95 L38 111 L29 111 L39 88 L50 79 C50 73 53 70 58 68 Z M71 76 L91 76 L88 83 L73 83 Z" />
+  <!-- Rear tentacle arcing up-left with flared emitter head & quill -->
+  <path d="M66 67 C54 55 44 42 34 29 L26 32 L18 16 L35 23 L38 20 C49 33 61 48 73 64 Z" />
+  <!-- Center tentacle arching high overhead with flared emitter pod & quill -->
+  <path d="M76 66 C73 50 73 35 76 23 L70 21 L80 6 L90 21 L84 23 C81 36 82 50 85 66 Z" />
+  <!-- Front tentacle arcing up-right with flared emitter pod & quill -->
+  <path d="M87 67 C99 54 112 43 125 32 L122 26 L142 20 L132 37 L128 35 C115 47 104 58 94 69 Z" />
+</svg>

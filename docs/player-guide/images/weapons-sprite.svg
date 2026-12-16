@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="weapon-plasma-saw" viewBox="0 0 240 100">
+<!-- Overhand handle, armored motor body with angled vent cutouts, and rear grip/handguard -->
+  <path fill-rule="evenodd" d="M40 28 L48 13 L102 13 L112 27 L124 27 L124 68 L114 74 L56 74 L48 87 L18 87 L14 79 L24 42 L32 36 L40 36 Z M54 20 L96 20 L102 28 L48 28 Z M32 46 L50 46 L42 77 L24 77 Z M62 36 L69 36 L65 53 L58 53 Z M76 36 L83 36 L79 53 L72 53 Z M90 36 L97 36 L93 53 L86 53 Z" />
+  <!-- Curved trigger inside rear grip -->
+  <path d="M44 47 C43 53 40 56 37 58 L40 60 C44 57 47 53 47 47 Z" />
+  <!-- Forward saw blade bar with bold hooked saw teeth along top, rounded nose, and bottom edge -->
+  <path fill-rule="evenodd" d="M127 30 L133 30 L138 21 L140 30 L145 30 L150 21 L152 30 L157 30 L162 21 L164 30 L169 30 L174 21 L176 30 L181 30 L186 21 L188 30 L193 30 L198 21 L200 30 L205 30 L212 23 L212 32 L216 34 L225 30 L221 39 L223 43 L233 46 L224 50 L223 54 L230 61 L220 60 L216 63 L220 72 L210 66 L205 66 L200 75 L198 66 L193 66 L188 75 L186 66 L181 66 L176 75 L174 66 L169 66 L164 75 L162 66 L157 66 L152 75 L150 66 L145 66 L140 75 L138 66 L127 66 Z M140 41 L202 41 C208 41 212 44 212 48 C212 52 208 55 202 55 L140 55 Z" />
+  <!-- Emitter core nub inside central blade slot -->
+  <rect x="130" y="44" width="8" height="8" rx="1.5" />
+  </symbol>
+  <symbol id="weapon-plasma-cutter" viewBox="0 0 240 100">
+<!-- Main receiver, barrel shroud with cooling vents, under-barrel housing, trigger guard & grip -->
+  <path fill-rule="evenodd" d="M30 26 L40 16 L106 16 L112 20 L162 20 L162 54 L157 58 L118 58 L110 71 L78 71 L74 56 L61 88 L65 88 L63 95 L22 95 L24 88 L28 88 L39 54 L30 48 Z M82 54 L108 54 L103 65 L84 65 Z M116 26 L123 26 L120 35 L113 35 Z M129 26 L136 26 L133 35 L126 35 Z M142 26 L149 26 L146 35 L139 35 Z" />
+  <!-- Curved trigger inside guard cutout -->
+  <path d="M94 53 C93 58 90 61 87 63 L90 64 C94 62 97 58 97 53 Z" />
+  <!-- Rotating muzzle collar ring -->
+  <rect x="166" y="18" width="8" height="38" rx="1.5" />
+  <!-- Twin-pronged vertical emitter fork with central plasma recess -->
+  <path d="M178 18 L215 18 L223 24 L223 30 L195 30 L190 33 L190 41 L195 44 L223 44 L223 50 L215 56 L178 56 Z" />
+  </symbol>
+  <symbol id="weapon-ripper" viewBox="0 0 240 100">
+<!-- Boxy upper chassis with diagonal vent slits, seam cutout, and angled rear pistol grip -->
+  <path fill-rule="evenodd" d="M22 26 L32 18 L146 18 L146 54 L138 58 L64 58 L54 90 L22 90 L32 54 L22 48 Z M40 54 L62 54 L58 68 L36 68 Z M54 25 L62 25 L56 41 L48 41 Z M70 25 L78 25 L72 41 L64 41 Z M86 25 L94 25 L88 41 L80 41 Z M106 30 L138 30 L138 37 L106 37 Z" />
+  <!-- Underslung circular blade magazine housing with recessed hub cutout -->
+  <path fill-rule="evenodd" d="M70 59 L126 59 L126 68 C126 80 114 88 98 88 C82 88 70 80 70 68 Z M88 67 A10 10 0 1 0 108 67 A10 10 0 1 0 88 67 Z" />
+  <!-- Forward magnetic suspension emitter prongs -->
+  <path d="M150 22 L182 22 L186 27 L182 32 L150 32 Z" />
+  <path d="M150 44 L182 44 L186 49 L182 54 L150 54 Z" />
+  <!-- Floating notched circular saw blade with center arbor cutout -->
+  <path fill-rule="evenodd" d="M206 16 L211 23 L219 19 L219 28 L228 29 L223 36 L230 42 L222 47 L226 55 L217 55 L216 64 L209 59 L204 66 L199 59 L191 63 L191 54 L182 53 L187 46 L180 40 L188 35 L184 27 L193 27 L194 18 L201 23 Z M205 34 A7 7 0 1 0 205 48 A7 7 0 1 0 205 34 Z" />
+  </symbol>
+  <symbol id="weapon-line-gun" viewBox="0 0 240 100">
+<!-- Long heavy mining chassis with horizontal cooling slots, structural seam, and rear grip -->
+  <path fill-rule="evenodd" d="M18 32 L28 22 L174 22 L174 62 L166 66 L76 66 L72 58 L60 88 L26 88 L36 56 L18 50 Z M44 54 L70 54 L66 67 L42 67 Z M52 30 L96 30 L96 36 L52 36 Z M52 41 L96 41 L96 47 L52 47 Z M108 30 L164 30 L164 37 L108 37 Z M108 43 L156 43 L156 49 L108 49 Z" />
+  <!-- Forward under-barrel grip & energy cell -->
+  <path d="M112 68 L156 68 L150 82 L116 82 Z" />
+  <!-- Wide vertical bracketed dual-emitter muzzle frame -->
+  <path fill-rule="evenodd" d="M178 12 L222 12 L226 18 L226 29 L196 29 L196 61 L226 61 L226 72 L222 78 L178 78 Z M184 22 L190 22 L190 68 L184 68 Z" />
+  <!-- Dual emitter nubs facing forward -->
+  <rect x="202" y="34" width="16" height="6" rx="1" />
+  <rect x="202" y="50" width="16" height="6" rx="1" />
+  </symbol>
+  <symbol id="weapon-core-extractor" viewBox="0 0 240 100">
+<!-- Chunky rear power-cell stock with vertical ribbed vents, reinforced barrel, and dual handles -->
+  <path fill-rule="evenodd" d="M12 28 L20 22 L64 22 L70 18 L168 18 L172 24 L172 62 L166 66 L148 66 L142 88 L124 88 L128 66 L86 66 L76 90 L52 90 L60 64 L16 64 L12 58 Z M22 30 L28 30 L28 54 L22 54 Z M34 30 L40 30 L40 54 L34 54 Z M46 30 L52 30 L52 54 L46 54 Z M78 28 L158 28 L158 35 L78 35 Z M78 46 L158 46 L158 53 L78 53 Z" />
+  <!-- Top heat-sink fin accents -->
+  <rect x="82" y="13" width="12" height="4" rx="1" />
+  <rect x="100" y="13" width="12" height="4" rx="1" />
+  <rect x="118" y="13" width="12" height="4" rx="1" />
+  <rect x="136" y="13" width="12" height="4" rx="1" />
+  <!-- Flared multi-prong emitter nozzle with upper & lower stabilizer rails -->
+  <path d="M176 20 L216 12 L226 18 L224 28 L194 31 L176 31 Z" />
+  <path d="M176 36 L220 36 L224 43 L220 50 L176 50 Z" />
+  <path d="M176 55 L194 55 L224 58 L226 68 L216 74 L176 66 Z" />
+  </symbol>
+  <symbol id="weapon-heavy-pulse-rifle" viewBox="0 0 240 100">
+<!-- Tactical stock with cutout, sloped boxy receiver, pistol grip, and trigger guard -->
+  <path fill-rule="evenodd" d="M12 30 L58 26 L66 20 L144 20 L144 56 L96 56 L90 70 L74 70 L66 88 L46 88 L56 58 L16 64 L12 56 Z M22 37 L52 35 L50 51 L22 54 Z M72 56 L92 56 L88 65 L70 65 Z M74 30 L132 30 L132 36 L74 36 Z" />
+  <!-- Top carry rail cutout -->
+  <path fill-rule="evenodd" d="M76 12 L118 12 L124 19 L72 19 Z M84 15 L110 15 L110 17 L84 17 Z" />
+  <!-- Heavily vented front barrel shroud & heavy main barrel -->
+  <path fill-rule="evenodd" d="M148 24 L204 24 L204 30 L228 30 L228 40 L204 40 L204 48 L148 48 Z M155 29 L161 29 L158 42 L152 42 Z M167 29 L173 29 L170 42 L164 42 Z M179 29 L185 29 L182 42 L176 42 Z M191 29 L197 29 L194 42 L188 42 Z" />
+  <!-- Underslung secondary launcher tube & foregrip junction -->
+  <path d="M114 58 L144 58 L144 51 L202 51 L206 56 L202 63 L138 63 L132 72 L114 72 Z" />
+  </symbol>
+</svg>

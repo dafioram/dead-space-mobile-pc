@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 100" fill="#38bdf8" aria-hidden="true">
+  <!-- Main receiver, barrel shroud with cooling vents, under-barrel housing, trigger guard & grip -->
+  <path fill-rule="evenodd" d="M30 26 L40 16 L106 16 L112 20 L162 20 L162 54 L157 58 L118 58 L110 71 L78 71 L74 56 L61 88 L65 88 L63 95 L22 95 L24 88 L28 88 L39 54 L30 48 Z M82 54 L108 54 L103 65 L84 65 Z M116 26 L123 26 L120 35 L113 35 Z M129 26 L136 26 L133 35 L126 35 Z M142 26 L149 26 L146 35 L139 35 Z" />
+  <!-- Curved trigger inside guard cutout -->
+  <path d="M94 53 C93 58 90 61 87 63 L90 64 C94 62 97 58 97 53 Z" />
+  <!-- Rotating muzzle collar ring -->
+  <rect x="166" y="18" width="8" height="38" rx="1.5" />
+  <!-- Twin-pronged vertical emitter fork with central plasma recess -->
+  <path d="M178 18 L215 18 L223 24 L223 30 L195 30 L190 33 L190 41 L195 44 L223 44 L223 50 L215 56 L178 56 Z" />
+</svg>

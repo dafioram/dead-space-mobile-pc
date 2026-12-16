@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 100" fill="#38bdf8" aria-hidden="true">
+  <!-- Overhand handle, armored motor body with angled vent cutouts, and rear grip/handguard -->
+  <path fill-rule="evenodd" d="M40 28 L48 13 L102 13 L112 27 L124 27 L124 68 L114 74 L56 74 L48 87 L18 87 L14 79 L24 42 L32 36 L40 36 Z M54 20 L96 20 L102 28 L48 28 Z M32 46 L50 46 L42 77 L24 77 Z M62 36 L69 36 L65 53 L58 53 Z M76 36 L83 36 L79 53 L72 53 Z M90 36 L97 36 L93 53 L86 53 Z" />
+  <!-- Curved trigger inside rear grip -->
+  <path d="M44 47 C43 53 40 56 37 58 L40 60 C44 57 47 53 47 47 Z" />
+  <!-- Forward saw blade bar with bold hooked saw teeth along top, rounded nose, and bottom edge -->
+  <path fill-rule="evenodd" d="M127 30 L133 30 L138 21 L140 30 L145 30 L150 21 L152 30 L157 30 L162 21 L164 30 L169 30 L174 21 L176 30 L181 30 L186 21 L188 30 L193 30 L198 21 L200 30 L205 30 L212 23 L212 32 L216 34 L225 30 L221 39 L223 43 L233 46 L224 50 L223 54 L230 61 L220 60 L216 63 L220 72 L210 66 L205 66 L200 75 L198 66 L193 66 L188 75 L186 66 L181 66 L176 75 L174 66 L169 66 L164 75 L162 66 L157 66 L152 75 L150 66 L145 66 L140 75 L138 66 L127 66 Z M140 41 L202 41 C208 41 212 44 212 48 C212 52 208 55 202 55 L140 55 Z" />
+  <!-- Emitter core nub inside central blade slot -->
+  <rect x="130" y="44" width="8" height="8" rx="1.5" />
+</svg>

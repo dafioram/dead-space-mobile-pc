@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" fill="#0c6e8c" aria-hidden="true">
+  <!-- Colossal suspended central body, horned crest skull, gaping maw, four sweeping suspending tentacles & weak-point cutouts -->
+  <path fill-rule="evenodd" d="M80 10 L92 16 L97 29 L106 34 C118 29 131 20 144 10 L151 15 C140 29 128 39 114 46 L112 58 C126 60 139 67 151 82 L145 90 C133 78 122 72 108 71 L104 86 L111 102 L98 108 L90 95 L80 104 L70 95 L62 108 L49 102 L56 86 L52 71 C38 72 27 78 15 90 L9 82 C21 67 34 60 48 58 L46 46 C32 39 20 29 9 15 L16 10 C29 20 42 29 54 34 L63 29 L68 16 Z M80 20 C84 20 87 23 87 27 C87 30 84 33 80 33 C76 33 73 30 73 27 C73 23 76 20 80 20 Z M66 39 L94 39 L90 50 L70 50 Z M69 57 C74 57 77 60 77 65 C77 69 74 73 69 73 C65 73 62 69 62 65 C62 60 65 57 69 57 Z M91 57 C95 57 98 60 98 65 C98 69 95 73 91 73 C86 73 83 69 83 65 C83 60 86 57 91 57 Z M80 75 C84 75 87 78 87 82 C87 86 84 89 80 89 C76 89 73 86 73 82 C73 78 76 75 80 75 Z M34 26 C37 26 40 28 40 31 C40 34 37 37 34 37 C31 37 29 34 29 31 C29 28 31 26 34 26 Z M126 26 C129 26 131 28 131 31 C131 34 129 37 126 37 C123 37 120 34 120 31 C120 28 123 26 126 26 Z" />
+  <!-- Lashing whip tongue emerging from gaping central maw -->
+  <path d="M77 46 C77 52 84 55 88 53 C85 50 82 48 82 44 Z" />
+  <!-- Glowing weak-point core pips inside head, chest & tentacle nodes -->
+  <circle cx="80" cy="27" r="2.8" />
+  <circle cx="69" cy="65" r="3" />
+  <circle cx="91" cy="65" r="3" />
+  <circle cx="80" cy="82" r="2.8" />
+  <circle cx="34" cy="31" r="2.2" />
+  <circle cx="126" cy="31" r="2.2" />
+</svg>
