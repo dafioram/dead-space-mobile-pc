@@ -57,7 +57,7 @@
     },
     "macos": {
       "version": "15.0",
-      "graphics": { "opengl": "2.1" }
+      "graphics": { "opengl": "4.1" }
     }
   },
   "settings": [
