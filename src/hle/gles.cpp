@@ -1622,6 +1622,7 @@ void register_gles() {
     });
     reg("glTexSubImage2D", [](Ctx& c) {
         const GLuint tex = g_bound_tex[g_active_unit];
+        const GLenum target = c.arg(0);
         const GLint level = GLint(c.arg(1));
         auto it = g_tex.find(tex);
         if (it != g_tex.end() && it->second.replaced) {
@@ -1631,7 +1632,7 @@ void register_gles() {
                     GLint old_align = 4;
                     glGetIntegerv(GL_UNPACK_ALIGNMENT, &old_align);
                     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                    glTexImage2D(c.arg(0), 0, GL_RGBA8, ti.w, ti.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, ti.orig_rgba.data());
+                    glTexImage2D(target, 0, GL_RGBA8, ti.w, ti.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, ti.orig_rgba.data());
                     glPixelStorei(GL_UNPACK_ALIGNMENT, old_align);
                     render::texture_pixels(tex, ti.orig_rgba.data(), ti.w, ti.h);
                     ti.replaced = false;
@@ -1647,6 +1648,8 @@ void register_gles() {
         const GLenum fmt = c.arg(6), type = c.arg(7);
         const GLsizei sw = GLsizei(c.arg(4)), sh = GLsizei(c.arg(5));
         const void* src = hp(c.arg(8));
+        const bool regen_mips = g_core_profile && level == 0 && target == GL_TEXTURE_2D &&
+                                it != g_tex.end() && it->second.auto_mipmap && p_glGenerateMipmap;
         if (g_core_profile && render::core_profile::is_legacy_texture_format(fmt)) {
             if (!src || sw <= 0 || sh <= 0) return;
             GLint old_align = 4;
@@ -1655,13 +1658,17 @@ void register_gles() {
                 fmt, type, sw, sh, static_cast<const u8*>(src), old_align);
             if (!rgba.empty()) {
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                glTexSubImage2D(c.arg(0), level, GLint(c.arg(2)), GLint(c.arg(3)), sw, sh,
+                glTexSubImage2D(target, level, GLint(c.arg(2)), GLint(c.arg(3)), sw, sh,
                                 GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
                 glPixelStorei(GL_UNPACK_ALIGNMENT, old_align);
+                if (regen_mips)
+                    p_glGenerateMipmap(target);
             }
             return;
         }
-        glTexSubImage2D(c.arg(0), level, GLint(c.arg(2)), GLint(c.arg(3)), sw, sh, fmt, type, src);
+        glTexSubImage2D(target, level, GLint(c.arg(2)), GLint(c.arg(3)), sw, sh, fmt, type, src);
+        if (regen_mips)
+            p_glGenerateMipmap(target);
     });
     reg("glCompressedTexImage2D", [](Ctx& c) {
         GLenum target = c.arg(0), fmt = c.arg(2);
