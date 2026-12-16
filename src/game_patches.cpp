@@ -34,6 +34,7 @@
 #include "subtitle_defaults.h"
 #include "audio_voices.h"
 #include "native_audio.h"
+#include "nightmare_mode.h"
 #include "sound_base_patch.h"
 #include "survival_mode.h"
 #include "survival_mode_core.h"
@@ -502,6 +503,9 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
                 std::string formatted;
                 if (id == "CHAP_DESC") {
                     put<u16>(e + o_text, db.add_string("Play any unlocked chapter. No progress is saved."));
+                } else if (id == "UNLOCK_HARD_TEXT") {
+                    put<u16>(e + o_text,
+                             db.add_string("You have unlocked Hard and Nightmare difficulties. True terror starts here."));
                 } else if (input::format_prompt(id, base_bindings, input::SwipePromptContext::struggle, formatted)) {
                     put<u16>(e + o_text, db.add_string(formatted));
                     base_changed++;
@@ -1479,6 +1483,7 @@ void install() {
         if (!audio_voices::install()) LOGW("audio voices: unrecognized game code; voice limit unchanged");
     }
     if (!unlock_hard::install()) LOGW("unlock-hard: unrecognized game code; Hard difficulty unchanged");
+    if (!nightmare_mode::install()) LOGW("nightmare-mode: unrecognized game code; Nightmare difficulty unchanged");
     g_rig_credits_ready = rig_credits::install();
     // GameObjectPlayable::onUpdate shows the navigation line by itself after the player has been idle for
     // a while (which also tilts the camera down). Skip that: the line only appears when asked for.

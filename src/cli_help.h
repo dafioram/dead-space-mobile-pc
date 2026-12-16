@@ -31,8 +31,8 @@ Game files and profiles:
   --no-save                  Play on a disposable copy of that userdata root.
                              Original saves/settings are not changed. Autosaves
                              work in the temporary session; relaunch to reset.
-  --unlock-hard              Unlock Hard difficulty in settings.sb via the game's
-                             own Settings::unlockHard() after settings load.
+  --unlock-hard              Unlock Hard and Nightmare difficulties in settings.sb
+                             via Settings::unlockHard() after settings load.
                              No-op if already unlocked; respects --no-save.
   --survival N               Start in iPad Survival Mode arena N (1-4: Miner Threat,
                              Boom Room, Waterworks, No Pressure; requires --ipa).
