@@ -248,7 +248,7 @@ jobs:
         working-directory: source
         run: python3 ../automation/tools/check_assets.py --tracked
       - name: Install macOS build dependencies
-        run: brew install cmake ninja sdl2 boost
+        run: brew install cmake ninja sdl2
       - name: Validate Apple Silicon environment and checked-out release
         working-directory: source
         run: |

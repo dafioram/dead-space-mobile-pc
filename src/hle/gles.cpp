@@ -17,6 +17,7 @@
 #include "tex_decode.h"
 #include "texpack.h"
 #include "hle/hle.h"
+#include "render/core_profile.h"
 #include "render/native.h"
 
 namespace hle {
@@ -88,6 +89,9 @@ template <class T> void load(T& fp, const char* name) {
     if (!fp) LOGW("GL entry point %s missing", name);
 }
 
+bool g_core_profile = false;
+std::unordered_map<GLenum, bool> g_legacy_caps;
+
 // ---------------------------------------------------------------- tracked state
 struct Array {
     bool enabled = false;
@@ -106,6 +110,7 @@ GLuint g_bound_tex[4] = {};
 
 struct TexInfo {
     bool replaced = false;  // its image comes from a texture pack (the game's own mip levels are not used)
+    bool auto_mipmap = false;  // guest set GL_GENERATE_MIPMAP=GL_TRUE (emulated on Core Profile)
     int w = 0, h = 0;       // guest-requested level-0 dimensions
     int uploaded_w = 0, uploaded_h = 0;  // actual host GL level-0 dimensions when replaced
     std::vector<u8> orig_rgba;           // saved stock level-0 RGBA for safe glTexSubImage2D fallback
@@ -314,6 +319,20 @@ u32 g_str_vendor, g_str_renderer, g_str_version, g_str_ext;
 static void draw_tex(float x, float y, float z, float w, float h) {
     GLint vp[4];
     glGetIntegerv(GL_VIEWPORT, vp);
+    float tc[4][4] = {};
+    for (int u = 0; u < 4; u++) {
+        auto it = g_tex.find(g_bound_tex[u]);
+        if (it == g_tex.end() || !it->second.w) continue;
+        auto& t = it->second;
+        tc[u][0] = float(t.crop[0]) / t.w;
+        tc[u][1] = float(t.crop[1]) / t.h;
+        tc[u][2] = float(t.crop[0] + t.crop[2]) / t.w;
+        tc[u][3] = float(t.crop[1] + t.crop[3]) / t.h;
+    }
+    if (g_core_profile) {
+        render::draw_tex(x, y, z, w, h, tc[0][0], tc[0][1], tc[0][2], tc[0][3], vp);
+        return;
+    }
     glMatrixMode(GL_PROJECTION);
     glPushMatrix();
     glLoadIdentity();
@@ -325,16 +344,6 @@ static void draw_tex(float x, float y, float z, float w, float h) {
     if (lighting) glDisable(GL_LIGHTING);
     z = std::clamp(z, 0.0f, 1.0f);
     float ze = 1.0f - 2.0f * z;
-    float tc[4][4] = {};
-    for (int u = 0; u < 4; u++) {
-        auto it = g_tex.find(g_bound_tex[u]);
-        if (it == g_tex.end() || !it->second.w) continue;
-        auto& t = it->second;
-        tc[u][0] = float(t.crop[0]) / t.w;
-        tc[u][1] = float(t.crop[1]) / t.h;
-        tc[u][2] = float(t.crop[0] + t.crop[2]) / t.w;
-        tc[u][3] = float(t.crop[1] + t.crop[3]) / t.h;
-    }
     glBegin(GL_TRIANGLE_STRIP);
     const float vx[4] = {x, x + w, x, x + w}, vy[4] = {y, y, y + h, y + h};
     for (int i = 0; i < 4; i++) {
@@ -350,11 +359,14 @@ static void draw_tex(float x, float y, float z, float w, float h) {
     glPopMatrix();
 }
 
-void gles_init_host() {
+void gles_init_host(bool core_profile) {
+    g_core_profile = core_profile;
     load(p_glActiveTexture, "glActiveTexture");
-    load(p_glClientActiveTexture, "glClientActiveTexture");
-    load(p_glMultiTexCoord4f, "glMultiTexCoord4f");
-    load(p_glMultiTexCoord2f, "glMultiTexCoord2f");
+    if (!g_core_profile) {
+        load(p_glClientActiveTexture, "glClientActiveTexture");
+        load(p_glMultiTexCoord4f, "glMultiTexCoord4f");
+        load(p_glMultiTexCoord2f, "glMultiTexCoord2f");
+    }
     load(p_glBindBuffer, "glBindBuffer");
     load(p_glBufferData, "glBufferData");
     load(p_glBufferSubData, "glBufferSubData");
@@ -368,8 +380,10 @@ void gles_init_host() {
     load(p_glBlendEquation, "glBlendEquation");
     load(p_glBlendEquationSeparate, "glBlendEquationSeparate");
     load(p_glBlendFuncSeparate, "glBlendFuncSeparate");
-    load(p_glPointParameterf, "glPointParameterf");
-    load(p_glPointParameterfv, "glPointParameterfv");
+    if (!g_core_profile) {
+        load(p_glPointParameterf, "glPointParameterf");
+        load(p_glPointParameterfv, "glPointParameterfv");
+    }
     load(p_glGenFramebuffers, "glGenFramebuffers");
     load(p_glDeleteFramebuffers, "glDeleteFramebuffers");
     load(p_glBindFramebuffer, "glBindFramebuffer");
@@ -388,7 +402,8 @@ void gles_init_host() {
     GLint max_tex = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
     if (max_tex >= 256) g_max_tex_size = max_tex;
-    LOGI("host GL: %s | %s | %s", glGetString(GL_VENDOR), glGetString(GL_RENDERER), glGetString(GL_VERSION));
+    LOGI("host GL (%s): %s | %s | %s", g_core_profile ? "core" : "compat",
+         glGetString(GL_VENDOR), glGetString(GL_RENDERER), glGetString(GL_VERSION));
 }
 
 std::string g_dump_dir;  // debug: dump compressed texture payloads here
@@ -679,8 +694,10 @@ void overlay_draw() {
         lines.swap(g_overlay);
         rects.swap(g_overlay_rects);
     }
-    if (render::enabled() && render::draw_overlay(rects.data(), rects.size(), lines.data(), lines.size(), g_rw, g_rh))
+    if ((render::enabled() || g_core_profile) &&
+        render::draw_overlay(rects.data(), rects.size(), lines.data(), lines.size(), g_rw, g_rh))
         return;
+    if (g_core_profile) return;
     glPushAttrib(GL_VIEWPORT_BIT | GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_LINE_BIT | GL_TRANSFORM_BIT);
     p_glBindFramebuffer(GL_FRAMEBUFFER, g_default_fbo);
     p_glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -732,15 +749,6 @@ void present_end(int ww, int wh) {
     letterbox(ww, wh, x, y, w, h);
     if (w <= 0 || h <= 0) return;
 
-#ifdef __APPLE__
-    // macOS OpenGL 2.1 over Metal can drop glBlitFramebuffer writes into the default Cocoa
-    // drawable (FBO 0) or present black if a non-zero FBO is bound during NSOpenGLContext
-    // flushBuffer. Present the resolved texture via a standard GL 2.1 quad into FBO 0 and
-    // leave FBO 0 bound across SDL_GL_SwapWindow().
-    constexpr bool kPresentViaTexturedQuad = true;
-#else
-    constexpr bool kPresentViaTexturedQuad = false;
-#endif
     static bool logged_present = false;
     static int logged_errors = 0;
 
@@ -749,76 +757,13 @@ void present_end(int ww, int wh) {
     // before returning so SDL_GL_SwapWindow() always swaps the default window framebuffer.
     p_glBindFramebuffer(GL_FRAMEBUFFER, g_default_fbo);
     GLenum present_err = GL_NO_ERROR;
-    if constexpr (kPresentViaTexturedQuad) {
-        glPushAttrib(GL_ALL_ATTRIB_BITS);
-        glPushClientAttrib(GL_CLIENT_ALL_ATTRIB_BITS);
+    if (g_core_profile) {
+        // macOS OpenGL 4.1 Core Profile over Metal: resolve MSAA into g_present_tex and draw a
+        // letterboxed fullscreen triangle via shader into FBO 0, leaving FBO 0 bound across
+        // SDL_GL_SwapWindow().
         resolve();
-        p_glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glDrawBuffer(GL_BACK);
-        glViewport(0, 0, ww, wh);
-        glDisable(GL_SCISSOR_TEST);
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_STENCIL_TEST);
-        glDisable(GL_ALPHA_TEST);
-        glDisable(GL_BLEND);
-        glDisable(GL_LIGHTING);
-        glDisable(GL_CULL_FACE);
-        glDisable(GL_FOG);
-        glDisable(GL_COLOR_LOGIC_OP);
-        for (int i = 0; i < 6; ++i) glDisable(GL_CLIP_PLANE0 + i);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        glDepthMask(GL_FALSE);
-        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-        glClearColor(0, 0, 0, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
-        if (p_glBindBuffer) {
-            p_glBindBuffer(GL_ARRAY_BUFFER, 0);
-            p_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-        }
-        if (p_glActiveTexture) {
-            for (int u = 1; u < 4; ++u) {
-                p_glActiveTexture(GL_TEXTURE0 + u);
-                glDisable(GL_TEXTURE_2D);
-            }
-            p_glActiveTexture(GL_TEXTURE0);
-        }
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, g_present_tex);
-        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
-        glMatrixMode(GL_TEXTURE);
-        glPushMatrix();
-        glLoadIdentity();
-        glMatrixMode(GL_PROJECTION);
-        glPushMatrix();
-        glLoadIdentity();
-        glOrtho(0, ww, 0, wh, -1, 1);
-        glMatrixMode(GL_MODELVIEW);
-        glPushMatrix();
-        glLoadIdentity();
-        glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-        glBegin(GL_QUADS);
-        glTexCoord2f(0.0f, 0.0f); glVertex2i(x, y);
-        glTexCoord2f(1.0f, 0.0f); glVertex2i(x + w, y);
-        glTexCoord2f(1.0f, 1.0f); glVertex2i(x + w, y + h);
-        glTexCoord2f(0.0f, 1.0f); glVertex2i(x, y + h);
-        glEnd();
-        glMatrixMode(GL_MODELVIEW);
-        glPopMatrix();
-        glMatrixMode(GL_PROJECTION);
-        glPopMatrix();
-        glMatrixMode(GL_TEXTURE);
-        glPopMatrix();
-        if (p_glActiveTexture) p_glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, g_bound_tex[0]);
-        if (p_glActiveTexture) p_glActiveTexture(GL_TEXTURE0 + g_active_unit);
-        if (p_glBindBuffer) {
-            p_glBindBuffer(GL_ARRAY_BUFFER, g_array_buffer);
-            p_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_element_buffer);
-        }
+        render::present_texture(g_present_tex, ww, wh, x, y, w, h);
         if (!logged_present || logged_errors < 8) present_err = glGetError();
-        p_glBindFramebuffer(GL_FRAMEBUFFER, g_default_fbo);
-        glPopClientAttrib();
-        glPopAttrib();
     } else {
         glPushAttrib(GL_VIEWPORT_BIT | GL_SCISSOR_BIT | GL_COLOR_BUFFER_BIT | GL_ENABLE_BIT);
         glDisable(GL_SCISSOR_TEST);
@@ -840,9 +785,9 @@ void present_end(int ww, int wh) {
     if (!logged_present) {
         logged_present = true;
         LOGI("present: path=%s game=%dx%d drawable=%dx%d rect=(%d,%d %dx%d) msaa=%d gl_err=0x%x",
-             kPresentViaTexturedQuad ? "quad" : "blit",
+             g_core_profile ? "core-shader" : "blit",
              g_rw, g_rh, ww, wh, x, y, w, h, g_samples, unsigned(present_err));
-    } else if (kPresentViaTexturedQuad && present_err != GL_NO_ERROR && logged_errors < 8) {
+    } else if (g_core_profile && present_err != GL_NO_ERROR && logged_errors < 8) {
         ++logged_errors;
         LOGW("present: GL error 0x%x (drawable=%dx%d rect=%d,%d %dx%d)",
              unsigned(present_err), ww, wh, x, y, w, h);
@@ -1074,18 +1019,25 @@ void register_gles() {
         GLenum cap = c.arg(0);
         if (cap == k_MATRIX_PALETTE_OES) return warn_once("matrix palette enabled (unsupported)");
         render::enable(cap, true);
-        glEnable(cap);
+        if (!g_core_profile || render::core_profile::is_core_enable_cap(cap)) glEnable(cap);
+        else g_legacy_caps[cap] = true;
     });
     reg("glDisable", [](Ctx& c) {
         GLenum cap = c.arg(0);
         if (cap == k_MATRIX_PALETTE_OES) return;
         render::enable(cap, false);
-        glDisable(cap);
+        if (!g_core_profile || render::core_profile::is_core_enable_cap(cap)) glDisable(cap);
+        else g_legacy_caps[cap] = false;
     });
     reg("glIsEnabled", [](Ctx& c) {
-        int k = array_index_for(c.arg(0));
+        GLenum cap = c.arg(0);
+        int k = array_index_for(cap);
         if (k >= 0) return c.ret(g_arr[k].enabled);
-        c.ret(glIsEnabled(c.arg(0)));
+        if (g_core_profile && !render::core_profile::is_core_enable_cap(cap)) {
+            auto it = g_legacy_caps.find(cap);
+            return c.ret(it != g_legacy_caps.end() && it->second ? 1 : 0);
+        }
+        c.ret(glIsEnabled(cap));
     });
     reg("glEnableClientState", [](Ctx& c) {
         int k = array_index_for(c.arg(0));
@@ -1123,11 +1075,54 @@ void register_gles() {
             if (GLuint(*out) == g_default_fbo) *out = 0;
             return;
         }
-        default: glGetIntegerv(p, out); return;
+        default:
+            if (g_core_profile && render::core_profile::is_removed_core_get_pname(p)) {
+                int vals[4] = {};
+                int count = 0;
+                if (render::core_profile::core_fallback_get_int(p, vals, count)) {
+                    for (int i = 0; i < count; ++i) out[i] = vals[i];
+                } else {
+                    *out = 0;
+                }
+                return;
+            }
+            glGetIntegerv(p, out);
+            return;
         }
     });
-    reg("glGetFloatv", [](Ctx& c) { glGetFloatv(c.arg(0), c.argp<GLfloat>(1)); });
-    reg("glGetBooleanv", [](Ctx& c) { glGetBooleanv(c.arg(0), c.argp<GLboolean>(1)); });
+    reg("glGetFloatv", [](Ctx& c) {
+        GLenum p = c.arg(0);
+        GLfloat* out = c.argp<GLfloat>(1);
+        if (g_core_profile && render::core_profile::is_removed_core_get_pname(p)) {
+            if (p == GL_MODELVIEW_MATRIX || p == GL_PROJECTION_MATRIX || p == GL_TEXTURE_MATRIX) {
+                render::get_matrix(p, out);
+                return;
+            }
+            if (p == GL_CURRENT_COLOR) {
+                render::get_color(out);
+                return;
+            }
+            int vals[4] = {};
+            int count = 0;
+            if (render::core_profile::core_fallback_get_int(p, vals, count)) {
+                for (int i = 0; i < count; ++i) out[i] = GLfloat(vals[i]);
+            } else {
+                *out = 0.0f;
+            }
+            return;
+        }
+        glGetFloatv(p, out);
+    });
+    reg("glGetBooleanv", [](Ctx& c) {
+        GLenum p = c.arg(0);
+        GLboolean* out = c.argp<GLboolean>(1);
+        if (g_core_profile && render::core_profile::is_removed_core_get_pname(p)) {
+            auto it = g_legacy_caps.find(p);
+            *out = (it != g_legacy_caps.end() && it->second) ? GL_TRUE : GL_FALSE;
+            return;
+        }
+        glGetBooleanv(p, out);
+    });
     reg("glGetFixedv", [](Ctx& c) {
         GLenum pname = c.arg(0);
         int n = 1;
@@ -1153,7 +1148,21 @@ void register_gles() {
         u32 dst = c.arg(1);
         if (!dst || !mem::range_mapped(dst, u32(n * 4))) return;
         GLfloat f[16] = {};
-        glGetFloatv(pname, f);
+        if (g_core_profile && render::core_profile::is_removed_core_get_pname(pname)) {
+            if (pname == GL_MODELVIEW_MATRIX || pname == GL_PROJECTION_MATRIX || pname == GL_TEXTURE_MATRIX) {
+                render::get_matrix(pname, f);
+            } else if (pname == GL_CURRENT_COLOR) {
+                render::get_color(f);
+            } else {
+                int vals[4] = {};
+                int count = 0;
+                if (render::core_profile::core_fallback_get_int(pname, vals, count)) {
+                    for (int i = 0; i < count && i < n; ++i) f[i] = GLfloat(vals[i]);
+                }
+            }
+        } else {
+            glGetFloatv(pname, f);
+        }
         s32* out = mem::ptr<s32>(dst);
         for (int i = 0; i < n; i++) out[i] = s32(f[i] * 65536.0f);
     });
@@ -1167,7 +1176,10 @@ void register_gles() {
         }
         mem::w32(c.arg(1), k >= 0 ? g_arr[k].ptr : 0);
     });
-    reg("glHint", [](Ctx& c) { glHint(c.arg(0), c.arg(1)); });
+    reg("glHint", [](Ctx& c) {
+        if (!g_core_profile || render::core_profile::is_core_hint_target(c.arg(0)))
+            glHint(c.arg(0), c.arg(1));
+    });
     reg("glFinish", [](Ctx& c) { glFinish(); });
     reg("glFlush", [](Ctx& c) { glFlush(); });
     reg("glPixelStorei", [](Ctx& c) { glPixelStorei(c.arg(0), GLint(c.arg(1))); });
@@ -1180,7 +1192,7 @@ void register_gles() {
 
     // ---------------------------------------------------------- framebuffer ops
     reg("glClear", [](Ctx& c) {
-        if (render::enabled()) render::reset_draw_buffers();
+        if (render::enabled() || g_core_profile) render::reset_draw_buffers();
         // the native path stores reversed depth (far = 0): the cleared value flips with it
         if ((c.arg(0) & GL_DEPTH_BUFFER_BIT) && render::reversed_z()) {
             glClearDepth(1.0 - g_clear_depth);
@@ -1203,8 +1215,14 @@ void register_gles() {
     reg("glDepthRangex", [](Ctx& c) { glDepthRange(fx(c.arg(0)), fx(c.arg(1))); });
     reg("glStencilFunc", [](Ctx& c) { glStencilFunc(c.arg(0), GLint(c.arg(1)), c.arg(2)); });
     reg("glStencilOp", [](Ctx& c) { glStencilOp(c.arg(0), c.arg(1), c.arg(2)); });
-    reg("glAlphaFunc", [](Ctx& c) { render::alpha_func(c.arg(0), c.argf(1)); glAlphaFunc(c.arg(0), c.argf(1)); });
-    reg("glAlphaFuncx", [](Ctx& c) { render::alpha_func(c.arg(0), fx(c.arg(1))); glAlphaFunc(c.arg(0), fx(c.arg(1))); });
+    reg("glAlphaFunc", [](Ctx& c) {
+        render::alpha_func(c.arg(0), c.argf(1));
+        if (!g_core_profile) glAlphaFunc(c.arg(0), c.argf(1));
+    });
+    reg("glAlphaFuncx", [](Ctx& c) {
+        render::alpha_func(c.arg(0), fx(c.arg(1)));
+        if (!g_core_profile) glAlphaFunc(c.arg(0), fx(c.arg(1)));
+    });
     reg("glBlendFunc", [](Ctx& c) { render::blend_func(c.arg(0), c.arg(1)); glBlendFunc(c.arg(0), c.arg(1)); });
     reg("glBlendFuncSeparateOES", [](Ctx& c) { p_glBlendFuncSeparate(c.arg(0), c.arg(1), c.arg(2), c.arg(3)); });
     reg("glBlendEquationOES", [](Ctx& c) { p_glBlendEquation(c.arg(0)); });
@@ -1212,11 +1230,11 @@ void register_gles() {
     reg("glLogicOp", [](Ctx& c) { glLogicOp(c.arg(0)); });
     reg("glCullFace", [](Ctx& c) { render::cull_face(c.arg(0)); glCullFace(c.arg(0)); });
     reg("glFrontFace", [](Ctx& c) { render::front_face(c.arg(0)); glFrontFace(c.arg(0)); });
-    reg("glShadeModel", [](Ctx& c) { glShadeModel(c.arg(0)); });
-    reg("glLineWidth", [](Ctx& c) { glLineWidth(c.argf(0)); });
-    reg("glLineWidthx", [](Ctx& c) { glLineWidth(fx(c.arg(0))); });
-    reg("glPointSize", [](Ctx& c) { glPointSize(c.argf(0)); });
-    reg("glPointSizex", [](Ctx& c) { glPointSize(fx(c.arg(0))); });
+    reg("glShadeModel", [](Ctx& c) { if (!g_core_profile) glShadeModel(c.arg(0)); });
+    reg("glLineWidth", [](Ctx& c) { glLineWidth(render::core_profile::clamp_line_width(c.argf(0), g_core_profile)); });
+    reg("glLineWidthx", [](Ctx& c) { glLineWidth(render::core_profile::clamp_line_width(fx(c.arg(0)), g_core_profile)); });
+    reg("glPointSize", [](Ctx& c) { if (!g_core_profile || c.argf(0) > 0.0f) glPointSize(c.argf(0)); });
+    reg("glPointSizex", [](Ctx& c) { if (!g_core_profile || fx(c.arg(0)) > 0.0f) glPointSize(fx(c.arg(0))); });
     reg("glPolygonOffset", [](Ctx& c) { render::polygon_offset(c.argf(0), c.argf(1)); glPolygonOffset(c.argf(0), c.argf(1)); });
     reg("glPolygonOffsetx", [](Ctx& c) { render::polygon_offset(fx(c.arg(0)), fx(c.arg(1))); glPolygonOffset(fx(c.arg(0)), fx(c.arg(1))); });
     reg("glSampleCoverage", [](Ctx& c) { p_glSampleCoverage(c.argf(0), GLboolean(c.arg(1))); });
@@ -1237,10 +1255,11 @@ void register_gles() {
         render::viewport(g_guest_vp[0], g_guest_vp[1], g_guest_vp[2], g_guest_vp[3]);
         glViewport(g_guest_vp[0], g_guest_vp[1], g_guest_vp[2], g_guest_vp[3]);
     });
-    reg("glPointParameterf", [](Ctx& c) { p_glPointParameterf(c.arg(0), c.argf(1)); });
-    reg("glPointParameterfv", [](Ctx& c) { p_glPointParameterfv(c.arg(0), c.argp<GLfloat>(1)); });
-    reg("glPointParameterx", [](Ctx& c) { p_glPointParameterf(c.arg(0), fx(c.arg(1))); });
+    reg("glPointParameterf", [](Ctx& c) { if (!g_core_profile && p_glPointParameterf) p_glPointParameterf(c.arg(0), c.argf(1)); });
+    reg("glPointParameterfv", [](Ctx& c) { if (!g_core_profile && p_glPointParameterfv) p_glPointParameterfv(c.arg(0), c.argp<GLfloat>(1)); });
+    reg("glPointParameterx", [](Ctx& c) { if (!g_core_profile && p_glPointParameterf) p_glPointParameterf(c.arg(0), fx(c.arg(1))); });
     reg("glPointParameterxv", [](Ctx& c) {
+        if (g_core_profile || !p_glPointParameterfv) return;
         GLfloat v[3];
         for (int i = 0; i < 3; i++) v[i] = fx(mem::r32(c.arg(1) + 4 * i));
         p_glPointParameterfv(c.arg(0), v);
@@ -1251,65 +1270,67 @@ void register_gles() {
     reg("glMatrixMode", [](Ctx& c) {
         if (c.arg(0) == k_MATRIX_PALETTE_OES) return warn_once("matrix mode PALETTE (unsupported)");
         render::matrix_mode(c.arg(0));
-        glMatrixMode(c.arg(0));
+        if (!g_core_profile) glMatrixMode(c.arg(0));
     });
-    reg("glLoadIdentity", [](Ctx& c) { render::load_identity(); glLoadIdentity(); });
-    reg("glPushMatrix", [](Ctx& c) { render::push_matrix(); glPushMatrix(); });
-    reg("glPopMatrix", [](Ctx& c) { render::pop_matrix(); glPopMatrix(); });
-    reg("glLoadMatrixf", [](Ctx& c) { render::load_matrix(c.argp<GLfloat>(0)); glLoadMatrixf(c.argp<GLfloat>(0)); });
-    reg("glMultMatrixf", [](Ctx& c) { render::mult_matrix(c.argp<GLfloat>(0)); glMultMatrixf(c.argp<GLfloat>(0)); });
+    reg("glLoadIdentity", [](Ctx& c) { render::load_identity(); if (!g_core_profile) glLoadIdentity(); });
+    reg("glPushMatrix", [](Ctx& c) { render::push_matrix(); if (!g_core_profile) glPushMatrix(); });
+    reg("glPopMatrix", [](Ctx& c) { render::pop_matrix(); if (!g_core_profile) glPopMatrix(); });
+    reg("glLoadMatrixf", [](Ctx& c) { render::load_matrix(c.argp<GLfloat>(0)); if (!g_core_profile) glLoadMatrixf(c.argp<GLfloat>(0)); });
+    reg("glMultMatrixf", [](Ctx& c) { render::mult_matrix(c.argp<GLfloat>(0)); if (!g_core_profile) glMultMatrixf(c.argp<GLfloat>(0)); });
     reg("glLoadMatrixx", [](Ctx& c) {
         GLfloat m[16];
         for (int i = 0; i < 16; i++) m[i] = fx(mem::r32(c.arg(0) + 4 * i));
         render::load_matrix(m);
-        glLoadMatrixf(m);
+        if (!g_core_profile) glLoadMatrixf(m);
     });
     reg("glMultMatrixx", [](Ctx& c) {
         GLfloat m[16];
         for (int i = 0; i < 16; i++) m[i] = fx(mem::r32(c.arg(0) + 4 * i));
         render::mult_matrix(m);
-        glMultMatrixf(m);
+        if (!g_core_profile) glMultMatrixf(m);
     });
-    reg("glTranslatef", [](Ctx& c) { render::translate(c.argf(0), c.argf(1), c.argf(2)); glTranslatef(c.argf(0), c.argf(1), c.argf(2)); });
-    reg("glTranslatex", [](Ctx& c) { render::translate(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2))); glTranslatef(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2))); });
-    reg("glScalef", [](Ctx& c) { render::scale(c.argf(0), c.argf(1), c.argf(2)); glScalef(c.argf(0), c.argf(1), c.argf(2)); });
-    reg("glScalex", [](Ctx& c) { render::scale(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2))); glScalef(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2))); });
-    reg("glRotatef", [](Ctx& c) { render::rotate(c.argf(0), c.argf(1), c.argf(2), c.argf(3)); glRotatef(c.argf(0), c.argf(1), c.argf(2), c.argf(3)); });
-    reg("glRotatex", [](Ctx& c) { render::rotate(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3))); glRotatef(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3))); });
+    reg("glTranslatef", [](Ctx& c) { render::translate(c.argf(0), c.argf(1), c.argf(2)); if (!g_core_profile) glTranslatef(c.argf(0), c.argf(1), c.argf(2)); });
+    reg("glTranslatex", [](Ctx& c) { render::translate(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2))); if (!g_core_profile) glTranslatef(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2))); });
+    reg("glScalef", [](Ctx& c) { render::scale(c.argf(0), c.argf(1), c.argf(2)); if (!g_core_profile) glScalef(c.argf(0), c.argf(1), c.argf(2)); });
+    reg("glScalex", [](Ctx& c) { render::scale(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2))); if (!g_core_profile) glScalef(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2))); });
+    reg("glRotatef", [](Ctx& c) { render::rotate(c.argf(0), c.argf(1), c.argf(2), c.argf(3)); if (!g_core_profile) glRotatef(c.argf(0), c.argf(1), c.argf(2), c.argf(3)); });
+    reg("glRotatex", [](Ctx& c) { render::rotate(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3))); if (!g_core_profile) glRotatef(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3))); });
     reg("glOrthof", [](Ctx& c) {
         render::ortho(c.argf(0), c.argf(1), c.argf(2), c.argf(3), c.argf(4), c.argf(5));
-        glOrtho(c.argf(0), c.argf(1), c.argf(2), c.argf(3), c.argf(4), c.argf(5));
+        if (!g_core_profile) glOrtho(c.argf(0), c.argf(1), c.argf(2), c.argf(3), c.argf(4), c.argf(5));
     });
     reg("glOrthox", [](Ctx& c) {
         render::ortho(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3)), fx(c.arg(4)), fx(c.arg(5)));
-        glOrtho(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3)), fx(c.arg(4)), fx(c.arg(5)));
+        if (!g_core_profile) glOrtho(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3)), fx(c.arg(4)), fx(c.arg(5)));
     });
     reg("glFrustumf", [](Ctx& c) {
         render::frustum(c.argf(0), c.argf(1), c.argf(2), c.argf(3), c.argf(4), c.argf(5));
-        glFrustum(c.argf(0), c.argf(1), c.argf(2), c.argf(3), c.argf(4), c.argf(5));
+        if (!g_core_profile) glFrustum(c.argf(0), c.argf(1), c.argf(2), c.argf(3), c.argf(4), c.argf(5));
     });
     reg("glFrustumx", [](Ctx& c) {
         render::frustum(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3)), fx(c.arg(4)), fx(c.arg(5)));
-        glFrustum(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3)), fx(c.arg(4)), fx(c.arg(5)));
+        if (!g_core_profile) glFrustum(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3)), fx(c.arg(4)), fx(c.arg(5)));
     });
     reg("glClipPlanef", [](Ctx& c) {
+        if (g_core_profile) return;
         GLdouble eq[4];
         for (int i = 0; i < 4; i++) eq[i] = c.argp<GLfloat>(1)[i];
         glClipPlane(c.arg(0), eq);
     });
     reg("glClipPlanex", [](Ctx& c) {
+        if (g_core_profile) return;
         GLdouble eq[4];
         for (int i = 0; i < 4; i++) eq[i] = fx(mem::r32(c.arg(1) + 4 * i));
         glClipPlane(c.arg(0), eq);
     });
     reg("glGetClipPlanef", [](Ctx& c) {
-        GLdouble eq[4];
-        glGetClipPlane(c.arg(0), eq);
+        GLdouble eq[4] = {};
+        if (!g_core_profile) glGetClipPlane(c.arg(0), eq);
         for (int i = 0; i < 4; i++) c.argp<GLfloat>(1)[i] = GLfloat(eq[i]);
     });
     reg("glGetClipPlanex", [](Ctx& c) {
-        GLdouble eq[4];
-        glGetClipPlane(c.arg(0), eq);
+        GLdouble eq[4] = {};
+        if (!g_core_profile) glGetClipPlane(c.arg(0), eq);
         for (int i = 0; i < 4; i++) mem::w32(c.arg(1) + 4 * i, u32(s32(eq[i] * 65536.0)));
     });
     reg("glQueryMatrixxOES", [](Ctx& c) { warn_once("glQueryMatrixxOES"); c.ret(0xFFFF); });
@@ -1317,28 +1338,29 @@ void register_gles() {
     reg("glLoadPaletteFromModelViewMatrixOES", [](Ctx& c) { warn_once("glLoadPaletteFromModelViewMatrixOES"); });
 
     // ---------------------------------------------------------- current vertex attributes
-    reg("glColor4f", [](Ctx& c) { render::color(c.argf(0), c.argf(1), c.argf(2), c.argf(3)); glColor4f(c.argf(0), c.argf(1), c.argf(2), c.argf(3)); });
-    reg("glColor4x", [](Ctx& c) { render::color(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3))); glColor4f(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3))); });
+    reg("glColor4f", [](Ctx& c) { render::color(c.argf(0), c.argf(1), c.argf(2), c.argf(3)); if (!g_core_profile) glColor4f(c.argf(0), c.argf(1), c.argf(2), c.argf(3)); });
+    reg("glColor4x", [](Ctx& c) { render::color(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3))); if (!g_core_profile) glColor4f(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3))); });
     reg("glColor4ub", [](Ctx& c) {
         render::color(c.arg(0) / 255.0f, c.arg(1) / 255.0f, c.arg(2) / 255.0f, c.arg(3) / 255.0f);
-        glColor4ub(GLubyte(c.arg(0)), GLubyte(c.arg(1)), GLubyte(c.arg(2)), GLubyte(c.arg(3)));
+        if (!g_core_profile) glColor4ub(GLubyte(c.arg(0)), GLubyte(c.arg(1)), GLubyte(c.arg(2)), GLubyte(c.arg(3)));
     });
-    reg("glNormal3f", [](Ctx& c) { glNormal3f(c.argf(0), c.argf(1), c.argf(2)); });
-    reg("glNormal3x", [](Ctx& c) { glNormal3f(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2))); });
-    reg("glMultiTexCoord4f", [](Ctx& c) { p_glMultiTexCoord4f(c.arg(0), c.argf(1), c.argf(2), c.argf(3), c.argf(4)); });
+    reg("glNormal3f", [](Ctx& c) { if (!g_core_profile) glNormal3f(c.argf(0), c.argf(1), c.argf(2)); });
+    reg("glNormal3x", [](Ctx& c) { if (!g_core_profile) glNormal3f(fx(c.arg(0)), fx(c.arg(1)), fx(c.arg(2))); });
+    reg("glMultiTexCoord4f", [](Ctx& c) { if (!g_core_profile && p_glMultiTexCoord4f) p_glMultiTexCoord4f(c.arg(0), c.argf(1), c.argf(2), c.argf(3), c.argf(4)); });
     reg("glMultiTexCoord4x", [](Ctx& c) {
-        p_glMultiTexCoord4f(c.arg(0), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3)), fx(c.arg(4)));
+        if (!g_core_profile && p_glMultiTexCoord4f)
+            p_glMultiTexCoord4f(c.arg(0), fx(c.arg(1)), fx(c.arg(2)), fx(c.arg(3)), fx(c.arg(4)));
     });
 
     // ---------------------------------------------------------- lighting / material / fog
 #define XV_TO_FV(n)                                     \
     GLfloat v[16];                                      \
     for (int i = 0; i < (n); i++) v[i] = fx(mem::r32(c.arg(2) + 4 * i));
-    reg("glLightf", [](Ctx& c) { glLightf(c.arg(0), c.arg(1), c.argf(2)); });
-    reg("glLightfv", [](Ctx& c) { glLightfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
-    reg("glLightx", [](Ctx& c) { glLightf(c.arg(0), c.arg(1), fx(c.arg(2))); });
-    reg("glLightxv", [](Ctx& c) { XV_TO_FV(4) glLightfv(c.arg(0), c.arg(1), v); });
-    reg("glGetLightfv", [](Ctx& c) { glGetLightfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
+    reg("glLightf", [](Ctx& c) { if (!g_core_profile) glLightf(c.arg(0), c.arg(1), c.argf(2)); });
+    reg("glLightfv", [](Ctx& c) { if (!g_core_profile) glLightfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
+    reg("glLightx", [](Ctx& c) { if (!g_core_profile) glLightf(c.arg(0), c.arg(1), fx(c.arg(2))); });
+    reg("glLightxv", [](Ctx& c) { if (g_core_profile) return; XV_TO_FV(4) glLightfv(c.arg(0), c.arg(1), v); });
+    reg("glGetLightfv", [](Ctx& c) { if (!g_core_profile) glGetLightfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
     reg("glGetLightxv", [](Ctx& c) {
         GLenum pname = c.arg(1);
         int n = pname == GL_SPOT_DIRECTION ? 3
@@ -1347,115 +1369,139 @@ void register_gles() {
         u32 dst = c.arg(2);
         if (!dst || !mem::range_mapped(dst, u32(n * 4))) return;
         GLfloat v[4] = {};
-        glGetLightfv(c.arg(0), pname, v);
+        if (!g_core_profile) glGetLightfv(c.arg(0), pname, v);
         for (int i = 0; i < n; i++) mem::w32(dst + 4 * u32(i), u32(s32(v[i] * 65536)));
     });
-    reg("glMaterialf", [](Ctx& c) { glMaterialf(c.arg(0), c.arg(1), c.argf(2)); });
-    reg("glMaterialfv", [](Ctx& c) { glMaterialfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
-    reg("glMaterialx", [](Ctx& c) { glMaterialf(c.arg(0), c.arg(1), fx(c.arg(2))); });
-    reg("glMaterialxv", [](Ctx& c) { XV_TO_FV(4) glMaterialfv(c.arg(0), c.arg(1), v); });
-    reg("glGetMaterialfv", [](Ctx& c) { glGetMaterialfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
+    reg("glMaterialf", [](Ctx& c) {
+        if (!g_core_profile) glMaterialf(c.arg(0), c.arg(1), c.argf(2));
+    });
+    reg("glMaterialfv", [](Ctx& c) {
+        render::material(c.arg(1), c.argp<GLfloat>(2));
+        if (!g_core_profile) glMaterialfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2));
+    });
+    reg("glMaterialx", [](Ctx& c) {
+        if (!g_core_profile) glMaterialf(c.arg(0), c.arg(1), fx(c.arg(2)));
+    });
+    reg("glMaterialxv", [](Ctx& c) {
+        XV_TO_FV(4)
+        render::material(c.arg(1), v);
+        if (!g_core_profile) glMaterialfv(c.arg(0), c.arg(1), v);
+    });
+    reg("glGetMaterialfv", [](Ctx& c) { if (!g_core_profile) glGetMaterialfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
     reg("glGetMaterialxv", [](Ctx& c) {
         GLenum pname = c.arg(1);
         int n = (pname == GL_AMBIENT || pname == GL_DIFFUSE || pname == GL_SPECULAR || pname == GL_EMISSION) ? 4 : 1;
         u32 dst = c.arg(2);
         if (!dst || !mem::range_mapped(dst, u32(n * 4))) return;
         GLfloat v[4] = {};
-        glGetMaterialfv(c.arg(0), pname, v);
+        if (!g_core_profile) glGetMaterialfv(c.arg(0), pname, v);
         for (int i = 0; i < n; i++) mem::w32(dst + 4 * u32(i), u32(s32(v[i] * 65536)));
     });
-    reg("glLightModelf", [](Ctx& c) { glLightModelf(c.arg(0), c.argf(1)); });
-    reg("glLightModelfv", [](Ctx& c) { glLightModelfv(c.arg(0), c.argp<GLfloat>(1)); });
+    reg("glLightModelf", [](Ctx& c) { if (!g_core_profile) glLightModelf(c.arg(0), c.argf(1)); });
+    reg("glLightModelfv", [](Ctx& c) {
+        if (c.arg(0) == GL_LIGHT_MODEL_AMBIENT) render::light_model_ambient(c.argp<GLfloat>(1));
+        if (!g_core_profile) glLightModelfv(c.arg(0), c.argp<GLfloat>(1));
+    });
     reg("glLightModelx", [](Ctx& c) {
+        if (g_core_profile) return;
         if (c.arg(0) == GL_LIGHT_MODEL_TWO_SIDE) glLightModeli(c.arg(0), GLint(c.arg(1)));
         else glLightModelf(c.arg(0), fx(c.arg(1)));
     });
     reg("glLightModelxv", [](Ctx& c) {
-        if (c.arg(0) == GL_LIGHT_MODEL_TWO_SIDE) return glLightModeli(c.arg(0), GLint(mem::r32(c.arg(1))));
+        if (c.arg(0) == GL_LIGHT_MODEL_TWO_SIDE) {
+            if (!g_core_profile) glLightModeli(c.arg(0), GLint(mem::r32(c.arg(1))));
+            return;
+        }
         GLfloat v[4];
         for (int i = 0; i < 4; i++) v[i] = fx(mem::r32(c.arg(1) + 4 * i));
-        glLightModelfv(c.arg(0), v);
+        if (c.arg(0) == GL_LIGHT_MODEL_AMBIENT) render::light_model_ambient(v);
+        if (!g_core_profile) glLightModelfv(c.arg(0), v);
     });
     reg("glFogf", [](Ctx& c) {
         if (c.arg(0) == GL_FOG_MODE) render::fog_mode(GLenum(c.argf(1)));
         else render::fog_param(c.arg(0), c.argf(1));
-        glFogf(c.arg(0), c.argf(1));
+        if (!g_core_profile) glFogf(c.arg(0), c.argf(1));
     });
     reg("glFogfv", [](Ctx& c) {
         if (c.arg(0) == GL_FOG_COLOR) render::fog_color(c.argp<GLfloat>(1));
         else if (c.arg(0) == GL_FOG_MODE) render::fog_mode(GLenum(c.argp<GLfloat>(1)[0]));
         else render::fog_param(c.arg(0), c.argp<GLfloat>(1)[0]);
-        glFogfv(c.arg(0), c.argp<GLfloat>(1));
+        if (!g_core_profile) glFogfv(c.arg(0), c.argp<GLfloat>(1));
     });
     reg("glFogx", [](Ctx& c) {
         if (c.arg(0) == GL_FOG_MODE) {
             render::fog_mode(c.arg(1));
-            glFogi(c.arg(0), GLint(c.arg(1)));
+            if (!g_core_profile) glFogi(c.arg(0), GLint(c.arg(1)));
         } else {
             render::fog_param(c.arg(0), fx(c.arg(1)));
-            glFogf(c.arg(0), fx(c.arg(1)));
+            if (!g_core_profile) glFogf(c.arg(0), fx(c.arg(1)));
         }
     });
     reg("glFogxv", [](Ctx& c) {
         if (c.arg(0) == GL_FOG_MODE) {
             render::fog_mode(mem::r32(c.arg(1)));
-            return glFogi(c.arg(0), GLint(mem::r32(c.arg(1))));
+            if (!g_core_profile) glFogi(c.arg(0), GLint(mem::r32(c.arg(1))));
+            return;
         }
         GLfloat v[4];
         for (int i = 0; i < 4; i++) v[i] = fx(mem::r32(c.arg(1) + 4 * i));
         if (c.arg(0) == GL_FOG_COLOR) render::fog_color(v);
         else render::fog_param(c.arg(0), v[0]);
-        glFogfv(c.arg(0), v);
+        if (!g_core_profile) glFogfv(c.arg(0), v);
     });
 
     // ---------------------------------------------------------- texture environment
     reg("glTexEnvf", [](Ctx& c) {
         if (c.arg(1) == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, GLenum(c.argf(2)));
-        glTexEnvf(c.arg(0), c.arg(1), c.argf(2));
+        if (!g_core_profile) glTexEnvf(c.arg(0), c.arg(1), c.argf(2));
     });
     reg("glTexEnvi", [](Ctx& c) {
         if (c.arg(1) == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, c.arg(2));
-        glTexEnvi(c.arg(0), c.arg(1), GLint(c.arg(2)));
+        if (!g_core_profile) glTexEnvi(c.arg(0), c.arg(1), GLint(c.arg(2)));
     });
     reg("glTexEnvfv", [](Ctx& c) {
         if (c.arg(1) == GL_TEXTURE_ENV_COLOR) render::tex_env_color(g_active_unit, c.argp<GLfloat>(2));
         else if (c.arg(1) == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, GLenum(c.argp<GLfloat>(2)[0]));
-        glTexEnvfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2));
+        if (!g_core_profile) glTexEnvfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2));
     });
     reg("glTexEnviv", [](Ctx& c) {
         if (c.arg(1) == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, GLenum(c.argp<GLint>(2)[0]));
-        glTexEnviv(c.arg(0), c.arg(1), c.argp<GLint>(2));
+        if (!g_core_profile) glTexEnviv(c.arg(0), c.arg(1), c.argp<GLint>(2));
     });
     reg("glTexEnvx", [](Ctx& c) {
         GLenum p = c.arg(1);
-        if (p == GL_TEXTURE_ENV_COLOR || p == GL_RGB_SCALE || p == GL_ALPHA_SCALE)
-            glTexEnvf(c.arg(0), p, fx(c.arg(2)));
-        else {
+        if (p == GL_TEXTURE_ENV_COLOR || p == GL_RGB_SCALE || p == GL_ALPHA_SCALE) {
+            if (!g_core_profile) glTexEnvf(c.arg(0), p, fx(c.arg(2)));
+        } else {
             if (p == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, c.arg(2));
-            glTexEnvi(c.arg(0), p, GLint(c.arg(2)));
+            if (!g_core_profile) glTexEnvi(c.arg(0), p, GLint(c.arg(2)));
         }
     });
     reg("glTexEnvxv", [](Ctx& c) {
         GLenum p = c.arg(1);
-        if (p == GL_TEXTURE_ENV_COLOR) { XV_TO_FV(4) render::tex_env_color(g_active_unit, v); glTexEnvfv(c.arg(0), p, v); }
-        else if (p == GL_RGB_SCALE || p == GL_ALPHA_SCALE) glTexEnvf(c.arg(0), p, fx(mem::r32(c.arg(2))));
-        else {
+        if (p == GL_TEXTURE_ENV_COLOR) {
+            XV_TO_FV(4)
+            render::tex_env_color(g_active_unit, v);
+            if (!g_core_profile) glTexEnvfv(c.arg(0), p, v);
+        } else if (p == GL_RGB_SCALE || p == GL_ALPHA_SCALE) {
+            if (!g_core_profile) glTexEnvf(c.arg(0), p, fx(mem::r32(c.arg(2))));
+        } else {
             if (p == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, mem::r32(c.arg(2)));
-            glTexEnvi(c.arg(0), p, GLint(mem::r32(c.arg(2))));
+            if (!g_core_profile) glTexEnvi(c.arg(0), p, GLint(mem::r32(c.arg(2))));
         }
     });
-    reg("glGetTexEnvfv", [](Ctx& c) { glGetTexEnvfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
-    reg("glGetTexEnviv", [](Ctx& c) { glGetTexEnviv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
-    reg("glGetTexEnvxv", [](Ctx& c) { glGetTexEnviv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
-    reg("glTexGenfOES", [](Ctx& c) { glTexGenf(c.arg(0), c.arg(1), c.argf(2)); });
-    reg("glTexGenfvOES", [](Ctx& c) { glTexGenfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
-    reg("glTexGeniOES", [](Ctx& c) { glTexGeni(c.arg(0), c.arg(1), GLint(c.arg(2))); });
-    reg("glTexGenivOES", [](Ctx& c) { glTexGeniv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
-    reg("glTexGenxOES", [](Ctx& c) { glTexGeni(c.arg(0), c.arg(1), GLint(c.arg(2))); });
-    reg("glTexGenxvOES", [](Ctx& c) { glTexGeniv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
-    reg("glGetTexGenfvOES", [](Ctx& c) { glGetTexGenfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
-    reg("glGetTexGenivOES", [](Ctx& c) { glGetTexGeniv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
-    reg("glGetTexGenxvOES", [](Ctx& c) { glGetTexGeniv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
+    reg("glGetTexEnvfv", [](Ctx& c) { if (!g_core_profile) glGetTexEnvfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
+    reg("glGetTexEnviv", [](Ctx& c) { if (!g_core_profile) glGetTexEnviv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
+    reg("glGetTexEnvxv", [](Ctx& c) { if (!g_core_profile) glGetTexEnviv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
+    reg("glTexGenfOES", [](Ctx& c) { if (!g_core_profile) glTexGenf(c.arg(0), c.arg(1), c.argf(2)); });
+    reg("glTexGenfvOES", [](Ctx& c) { if (!g_core_profile) glTexGenfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
+    reg("glTexGeniOES", [](Ctx& c) { if (!g_core_profile) glTexGeni(c.arg(0), c.arg(1), GLint(c.arg(2))); });
+    reg("glTexGenivOES", [](Ctx& c) { if (!g_core_profile) glTexGeniv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
+    reg("glTexGenxOES", [](Ctx& c) { if (!g_core_profile) glTexGeni(c.arg(0), c.arg(1), GLint(c.arg(2))); });
+    reg("glTexGenxvOES", [](Ctx& c) { if (!g_core_profile) glTexGeniv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
+    reg("glGetTexGenfvOES", [](Ctx& c) { if (!g_core_profile) glGetTexGenfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
+    reg("glGetTexGenivOES", [](Ctx& c) { if (!g_core_profile) glGetTexGeniv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
+    reg("glGetTexGenxvOES", [](Ctx& c) { if (!g_core_profile) glGetTexGeniv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
 
     // ---------------------------------------------------------- textures
     reg("glActiveTexture", [](Ctx& c) {
@@ -1465,7 +1511,7 @@ void register_gles() {
     });
     reg("glClientActiveTexture", [](Ctx& c) {
         g_client_unit = int(c.arg(0) - GL_TEXTURE0) & 3;
-        p_glClientActiveTexture(c.arg(0));
+        if (!g_core_profile && p_glClientActiveTexture) p_glClientActiveTexture(c.arg(0));
     });
     reg("glGenTextures", [](Ctx& c) { glGenTextures(GLsizei(c.arg(0)), c.argp<GLuint>(1)); });
     reg("glDeleteTextures", [](Ctx& c) {
@@ -1548,10 +1594,35 @@ void register_gles() {
         } else if (target == GL_TEXTURE_2D && level == 0) {
             render::texture_clear_specular(tex);
         }
-        glTexImage2D(target, level, ifmt, w, h, GLint(c.arg(5)), fmt, type, src);
+        if (g_core_profile &&
+            (render::core_profile::is_legacy_texture_format(fmt) ||
+             render::core_profile::is_legacy_texture_format(GLenum(ifmt)))) {
+            if (src) {
+                GLint align = 4;
+                glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+                auto rgba = render::core_profile::expand_legacy_texture_to_rgba(fmt, type, w, h, src, align);
+                if (!rgba.empty()) {
+                    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                    glTexImage2D(target, level, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+                    glPixelStorei(GL_UNPACK_ALIGNMENT, align);
+                } else {
+                    glTexImage2D(target, level, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                }
+            } else {
+                glTexImage2D(target, level, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            }
+            if (level == 0 && target == GL_TEXTURE_2D && t.auto_mipmap && p_glGenerateMipmap)
+                p_glGenerateMipmap(target);
+            return;
+        }
+        const GLint host_ifmt = g_core_profile ? GLint(render::core_profile::core_internal_format(GLenum(ifmt))) : ifmt;
+        glTexImage2D(target, level, host_ifmt, w, h, GLint(c.arg(5)), fmt, type, src);
+        if (g_core_profile && level == 0 && target == GL_TEXTURE_2D && t.auto_mipmap && p_glGenerateMipmap)
+            p_glGenerateMipmap(target);
     });
     reg("glTexSubImage2D", [](Ctx& c) {
         const GLuint tex = g_bound_tex[g_active_unit];
+        const GLenum target = c.arg(0);
         const GLint level = GLint(c.arg(1));
         auto it = g_tex.find(tex);
         if (it != g_tex.end() && it->second.replaced) {
@@ -1561,7 +1632,7 @@ void register_gles() {
                     GLint old_align = 4;
                     glGetIntegerv(GL_UNPACK_ALIGNMENT, &old_align);
                     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                    glTexImage2D(c.arg(0), 0, GL_RGBA, ti.w, ti.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, ti.orig_rgba.data());
+                    glTexImage2D(target, 0, GL_RGBA8, ti.w, ti.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, ti.orig_rgba.data());
                     glPixelStorei(GL_UNPACK_ALIGNMENT, old_align);
                     render::texture_pixels(tex, ti.orig_rgba.data(), ti.w, ti.h);
                     ti.replaced = false;
@@ -1574,8 +1645,30 @@ void register_gles() {
             }
         }
         render::texture_level(tex, level);
-        glTexSubImage2D(c.arg(0), level, GLint(c.arg(2)), GLint(c.arg(3)), GLsizei(c.arg(4)),
-                        GLsizei(c.arg(5)), c.arg(6), c.arg(7), hp(c.arg(8)));
+        const GLenum fmt = c.arg(6), type = c.arg(7);
+        const GLsizei sw = GLsizei(c.arg(4)), sh = GLsizei(c.arg(5));
+        const void* src = hp(c.arg(8));
+        const bool regen_mips = g_core_profile && level == 0 && target == GL_TEXTURE_2D &&
+                                it != g_tex.end() && it->second.auto_mipmap && p_glGenerateMipmap;
+        if (g_core_profile && render::core_profile::is_legacy_texture_format(fmt)) {
+            if (!src || sw <= 0 || sh <= 0) return;
+            GLint old_align = 4;
+            glGetIntegerv(GL_UNPACK_ALIGNMENT, &old_align);
+            auto rgba = render::core_profile::expand_legacy_texture_to_rgba(
+                fmt, type, sw, sh, static_cast<const u8*>(src), old_align);
+            if (!rgba.empty()) {
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                glTexSubImage2D(target, level, GLint(c.arg(2)), GLint(c.arg(3)), sw, sh,
+                                GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+                glPixelStorei(GL_UNPACK_ALIGNMENT, old_align);
+                if (regen_mips)
+                    p_glGenerateMipmap(target);
+            }
+            return;
+        }
+        glTexSubImage2D(target, level, GLint(c.arg(2)), GLint(c.arg(3)), sw, sh, fmt, type, src);
+        if (regen_mips)
+            p_glGenerateMipmap(target);
     });
     reg("glCompressedTexImage2D", [](Ctx& c) {
         GLenum target = c.arg(0), fmt = c.arg(2);
@@ -1725,7 +1818,8 @@ void register_gles() {
             t.orig_rgba.clear();
         }
         GLint fb = begin_guest_read();
-        glCopyTexImage2D(c.arg(0), GLint(c.arg(1)), c.arg(2), GLint(c.arg(3)), GLint(c.arg(4)), GLsizei(c.arg(5)),
+        const GLenum copy_ifmt = g_core_profile ? render::core_profile::core_internal_format(c.arg(2)) : c.arg(2);
+        glCopyTexImage2D(c.arg(0), GLint(c.arg(1)), copy_ifmt, GLint(c.arg(3)), GLint(c.arg(4)), GLsizei(c.arg(5)),
                          GLsizei(c.arg(6)), GLint(c.arg(7)));
         end_guest_read(fb);
     });
@@ -1737,16 +1831,31 @@ void register_gles() {
         end_guest_read(fb);
     });
     reg("glTexParameteri", [](Ctx& c) {
+        if (g_core_profile && c.arg(1) == render::core_profile::kGlGenerateMipmap) {
+            g_tex[g_bound_tex[g_active_unit]].auto_mipmap = c.arg(2) != 0;
+            return;
+        }
         render::tex_param(g_bound_tex[g_active_unit], c.arg(1), c.arg(2));
-        glTexParameteri(c.arg(0), c.arg(1), GLint(c.arg(2)));
+        if (!g_core_profile || render::core_profile::is_core_tex_param(c.arg(1)))
+            glTexParameteri(c.arg(0), c.arg(1), GLint(c.arg(2)));
     });
     reg("glTexParameterf", [](Ctx& c) {
+        if (g_core_profile && c.arg(1) == render::core_profile::kGlGenerateMipmap) {
+            g_tex[g_bound_tex[g_active_unit]].auto_mipmap = c.argf(2) != 0.0f;
+            return;
+        }
         render::tex_param(g_bound_tex[g_active_unit], c.arg(1), GLenum(c.argf(2)));
-        glTexParameterf(c.arg(0), c.arg(1), c.argf(2));
+        if (!g_core_profile || render::core_profile::is_core_tex_param(c.arg(1)))
+            glTexParameterf(c.arg(0), c.arg(1), c.argf(2));
     });
     reg("glTexParameterx", [](Ctx& c) {
+        if (g_core_profile && c.arg(1) == render::core_profile::kGlGenerateMipmap) {
+            g_tex[g_bound_tex[g_active_unit]].auto_mipmap = c.arg(2) != 0;
+            return;
+        }
         render::tex_param(g_bound_tex[g_active_unit], c.arg(1), c.arg(2));
-        glTexParameteri(c.arg(0), c.arg(1), GLint(c.arg(2)));
+        if (!g_core_profile || render::core_profile::is_core_tex_param(c.arg(1)))
+            glTexParameteri(c.arg(0), c.arg(1), GLint(c.arg(2)));
     });
     reg("glTexParameteriv", [](Ctx& c) {
         if (c.arg(1) == k_TEXTURE_CROP_RECT_OES) {
@@ -1754,8 +1863,13 @@ void register_gles() {
             for (int i = 0; i < 4; i++) t.crop[i] = s32(mem::r32(c.arg(2) + 4 * i));
             return;
         }
+        if (g_core_profile && c.arg(1) == render::core_profile::kGlGenerateMipmap) {
+            g_tex[g_bound_tex[g_active_unit]].auto_mipmap = c.argp<GLint>(2)[0] != 0;
+            return;
+        }
         render::tex_param(g_bound_tex[g_active_unit], c.arg(1), GLenum(c.argp<GLint>(2)[0]));
-        glTexParameteriv(c.arg(0), c.arg(1), c.argp<GLint>(2));
+        if (!g_core_profile || render::core_profile::is_core_tex_param(c.arg(1)))
+            glTexParameteriv(c.arg(0), c.arg(1), c.argp<GLint>(2));
     });
     reg("glTexParameterfv", [](Ctx& c) {
         if (c.arg(1) == k_TEXTURE_CROP_RECT_OES) {
@@ -1763,8 +1877,13 @@ void register_gles() {
             for (int i = 0; i < 4; i++) t.crop[i] = int(c.argp<GLfloat>(2)[i]);
             return;
         }
+        if (g_core_profile && c.arg(1) == render::core_profile::kGlGenerateMipmap) {
+            g_tex[g_bound_tex[g_active_unit]].auto_mipmap = c.argp<GLfloat>(2)[0] != 0.0f;
+            return;
+        }
         render::tex_param(g_bound_tex[g_active_unit], c.arg(1), GLenum(c.argp<GLfloat>(2)[0]));
-        glTexParameterfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2));
+        if (!g_core_profile || render::core_profile::is_core_tex_param(c.arg(1)))
+            glTexParameterfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2));
     });
     reg("glTexParameterxv", [](Ctx& c) {
         if (c.arg(1) == k_TEXTURE_CROP_RECT_OES) {
@@ -1772,12 +1891,35 @@ void register_gles() {
             for (int i = 0; i < 4; i++) t.crop[i] = int(fx(mem::r32(c.arg(2) + 4 * i)));
             return;
         }
+        if (g_core_profile && c.arg(1) == render::core_profile::kGlGenerateMipmap) {
+            g_tex[g_bound_tex[g_active_unit]].auto_mipmap = mem::r32(c.arg(2)) != 0;
+            return;
+        }
         render::tex_param(g_bound_tex[g_active_unit], c.arg(1), mem::r32(c.arg(2)));
-        glTexParameteri(c.arg(0), c.arg(1), GLint(mem::r32(c.arg(2))));
+        if (!g_core_profile || render::core_profile::is_core_tex_param(c.arg(1)))
+            glTexParameteri(c.arg(0), c.arg(1), GLint(mem::r32(c.arg(2))));
     });
-    reg("glGetTexParameteriv", [](Ctx& c) { glGetTexParameteriv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
-    reg("glGetTexParameterfv", [](Ctx& c) { glGetTexParameterfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2)); });
-    reg("glGetTexParameterxv", [](Ctx& c) { glGetTexParameteriv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
+    reg("glGetTexParameteriv", [](Ctx& c) {
+        if (g_core_profile && !render::core_profile::is_core_tex_param(c.arg(1))) {
+            *c.argp<GLint>(2) = (c.arg(1) == render::core_profile::kGlGenerateMipmap && g_tex[g_bound_tex[g_active_unit]].auto_mipmap) ? 1 : 0;
+            return;
+        }
+        glGetTexParameteriv(c.arg(0), c.arg(1), c.argp<GLint>(2));
+    });
+    reg("glGetTexParameterfv", [](Ctx& c) {
+        if (g_core_profile && !render::core_profile::is_core_tex_param(c.arg(1))) {
+            *c.argp<GLfloat>(2) = (c.arg(1) == render::core_profile::kGlGenerateMipmap && g_tex[g_bound_tex[g_active_unit]].auto_mipmap) ? 1.0f : 0.0f;
+            return;
+        }
+        glGetTexParameterfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2));
+    });
+    reg("glGetTexParameterxv", [](Ctx& c) {
+        if (g_core_profile && !render::core_profile::is_core_tex_param(c.arg(1))) {
+            *c.argp<GLint>(2) = (c.arg(1) == render::core_profile::kGlGenerateMipmap && g_tex[g_bound_tex[g_active_unit]].auto_mipmap) ? 1 : 0;
+            return;
+        }
+        glGetTexParameteriv(c.arg(0), c.arg(1), c.argp<GLint>(2));
+    });
     reg("glGenerateMipmapOES", [](Ctx& c) {
         render::texture_game_mipmaps(g_bound_tex[g_active_unit]);
         p_glGenerateMipmap(c.arg(0));
@@ -1826,6 +1968,9 @@ void register_gles() {
     reg("glBindBuffer", [](Ctx& c) {
         if (c.arg(0) == GL_ARRAY_BUFFER) g_array_buffer = c.arg(1);
         else if (c.arg(0) == GL_ELEMENT_ARRAY_BUFFER) g_element_buffer = c.arg(1);
+        // Core Profile forbids GL_ELEMENT_ARRAY_BUFFER binding with VAO 0; guest buffers are
+        // served from g_buf_shadow on Core Profile.
+        if (g_core_profile && c.arg(0) == GL_ELEMENT_ARRAY_BUFFER) return;
         p_glBindBuffer(c.arg(0), c.arg(1));
     });
     reg("glBufferData", [](Ctx& c) {
@@ -1836,6 +1981,7 @@ void register_gles() {
         auto& sh = g_buf_shadow[b];
         sh.assign(size, 0);
         if (src && size) std::memcpy(sh.data(), mem::host(src), size);
+        if (g_core_profile && target == GL_ELEMENT_ARRAY_BUFFER) return;
         p_glBufferData(target, GLsizeiptr(size), hp(src), c.arg(3));
     });
     reg("glBufferSubData", [](Ctx& c) {
@@ -1849,9 +1995,18 @@ void register_gles() {
         auto& sh = g_buf_shadow[b];
         if (end > sh.size()) sh.resize(size_t(end));
         std::memcpy(sh.data() + off, mem::host(src), size);
+        if (g_core_profile && target == GL_ELEMENT_ARRAY_BUFFER) return;
         p_glBufferSubData(target, GLintptr(off), GLsizeiptr(size), hp(src));
     });
-    reg("glGetBufferParameteriv", [](Ctx& c) { p_glGetBufferParameteriv(c.arg(0), c.arg(1), c.argp<GLint>(2)); });
+    reg("glGetBufferParameteriv", [](Ctx& c) {
+        if (g_core_profile && c.arg(0) == GL_ELEMENT_ARRAY_BUFFER) {
+            auto it = g_buf_shadow.find(g_element_buffer);
+            if (c.arg(1) == GL_BUFFER_SIZE) *c.argp<GLint>(2) = it != g_buf_shadow.end() ? GLint(it->second.size()) : 0;
+            else *c.argp<GLint>(2) = GL_STATIC_DRAW;
+            return;
+        }
+        p_glGetBufferParameteriv(c.arg(0), c.arg(1), c.argp<GLint>(2));
+    });
     reg("glMapBufferOES", [](Ctx& c) {
         GLenum target = c.arg(0);
         GLuint b = target == GL_ARRAY_BUFFER ? g_array_buffer : g_element_buffer;
@@ -1868,7 +2023,8 @@ void register_gles() {
         if (it == g_buf_mapped.end()) return c.ret(0);
         auto& sh = g_buf_shadow[b];
         std::memcpy(sh.data(), mem::host(it->second), sh.size());
-        p_glBufferSubData(target, 0, GLsizeiptr(sh.size()), sh.data());
+        if (!g_core_profile || target != GL_ELEMENT_ARRAY_BUFFER)
+            p_glBufferSubData(target, 0, GLsizeiptr(sh.size()), sh.data());
         mem::heap_free(it->second);
         g_buf_mapped.erase(it);
         c.ret(1);
@@ -1899,7 +2055,7 @@ void register_gles() {
         GLint first = GLint(c.arg(1));
         GLsizei count = GLsizei(c.arg(2));
         if (count <= 0) return;
-        if (render::enabled()) {
+        if (render::enabled() || g_core_profile) {
             sync_native_arrays();
             return render::draw_arrays(c.arg(0), first, count);
         }
@@ -1918,7 +2074,7 @@ void register_gles() {
         } else {
             idx = mem::host(ind);
         }
-        if (render::enabled()) {
+        if (render::enabled() || g_core_profile) {
             sync_native_arrays();
             return render::draw_elements(mode, count, type, idx);
         }

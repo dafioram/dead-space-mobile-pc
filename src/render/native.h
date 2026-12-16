@@ -17,8 +17,8 @@
 namespace render {
 
 // Call with the GL context current (after hle::gles_init_host). Returns false if shaders are
-// unavailable (then the legacy path stays active).
-bool init();
+// unavailable (then the legacy path stays active on Compatibility Profile contexts).
+bool init(bool core_profile = false);
 bool available();
 void set_enabled(bool on);
 bool enabled();
@@ -39,6 +39,10 @@ void frustum(float l, float r, float b, float t, float n, float f);
 void ortho(float l, float r, float b, float t, float n, float f);
 void enable(GLenum cap, bool on);
 void color(float r, float g, float b, float a);
+void light_model_ambient(const float* rgba);
+void material(GLenum pname, const float* rgba);
+void get_matrix(GLenum pname, float out[16]);
+void get_color(float out[4]);
 void active_texture(int unit);
 void bind_texture(int unit, GLuint tex);
 // Base format of an uploaded texture (GL_RGB, GL_RGBA, GL_ALPHA, GL_LUMINANCE, GL_LUMINANCE_ALPHA):
@@ -167,5 +171,10 @@ struct OverlayLine {
 // Draws host UI overlays (FPS counter, console, prompts) using the native shader + streaming ring
 // instead of glPushAttrib(GL_ALL_ATTRIB_BITS) / immediate-mode glBegin. Returns false if unavailable.
 bool draw_overlay(const OverlayRect* rects, size_t nrects, const OverlayLine* lines, size_t nlines, int rw, int rh);
+// Core-profile letterboxed presentation blit of `tex` into the default window framebuffer (FBO 0).
+// Leaves FBO 0 bound across SDL_GL_SwapWindow(). Returns false if the presentation program is unavailable.
+bool present_texture(GLuint tex, int win_w, int win_h, int x, int y, int w, int h);
+// Core-profile OES_draw_texture helper rendered via the main shader + streaming ring.
+void draw_tex(float x, float y, float z, float w, float h, float u0, float v0, float u1, float v1, const int vp[4]);
 
 }  // namespace render

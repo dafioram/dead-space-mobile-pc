@@ -1,6 +1,7 @@
 #include "render/native.h"
 #include "host_file.h"
 #include "render/ao_math.h"
+#include "render/core_profile.h"
 #include "render/gl_caps.h"
 #include "render/lighting_math.h"
 #include "render/stream_ring.h"
@@ -133,6 +134,12 @@ struct State {
     Unit unit[2];
     float color[4] = {1, 1, 1, 1};
     bool lighting = false;
+    bool color_material = false;
+    bool light_on[8] = {};
+    float lm_ambient[4] = {0.2f, 0.2f, 0.2f, 1.0f};
+    float mat_ambient[4] = {0.2f, 0.2f, 0.2f, 1.0f};
+    float mat_diffuse[4] = {0.8f, 0.8f, 0.8f, 1.0f};
+    float mat_emission[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     bool blend = false, depth_test = false, depth_write = true, cull = false, alpha_test = false, fog = false,
          scissor_on = false, poly_offset = false;
     GLenum blend_src = GL_ONE, blend_dst = GL_ZERO, depth_func = GL_LESS, cull_mode = GL_BACK, front = GL_CCW,
@@ -145,7 +152,7 @@ struct State {
 
 Array g_arr[A_COUNT];
 
-bool g_available = false, g_enabled = false, g_context_lost = false;
+bool g_available = false, g_enabled = false, g_context_lost = false, g_core_profile = false;
 
 void drain_gl_errors() {
     // Bounded drain: after GL_CONTEXT_LOST (0x507), glGetError() repeats 0x507 indefinitely.
@@ -159,6 +166,8 @@ bool g_trace_draws = false, g_trace_next = false;
 
 // ---------------------------------------------------------------- shader
 GLuint g_prog = 0, g_vao = 0, g_vbo = 0, g_ibo = 0;
+GLuint g_present_prog = 0, g_present_vao = 0, g_present_vbo = 0;
+GLint u_present_src = -1;
 stream_ring::Ring g_vbo_ring(16 * 1024 * 1024, 64);
 stream_ring::Ring g_ibo_ring(4 * 1024 * 1024, 16);
 bool g_sync_ok = false;
@@ -238,7 +247,7 @@ GLuint choose_sampler(GLuint tex) {
     return sampler_for(min_f, m.mag_f, m.wrap_s, m.wrap_t, aniso);
 }
 
-bool use_revz() { return g_clip_ok && g_revz_wanted; }
+bool use_revz() { return g_enabled && g_clip_ok && g_revz_wanted; }
 GLenum flip_depth_func(GLenum f) {
     switch (f) {
     case GL_LESS: return GL_GREATER;
@@ -378,7 +387,9 @@ void main() {
 
 GLuint compile(GLenum type, const char* src) {
     GLuint s = p_glCreateShader(type);
-    p_glShaderSource(s, 1, &src, nullptr);
+    const std::string prepared = core_profile::prepare_shader_source(src, g_core_profile);
+    const char* ptr = prepared.c_str();
+    p_glShaderSource(s, 1, &ptr, nullptr);
     p_glCompileShader(s);
     GLint ok = 0;
     p_glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
@@ -547,7 +558,7 @@ void build_vertices(u32 lo, u32 n) {
 // so the colour that the most geometry uses in a frame is the world's; still meshes count four times.
 void tint_vote(float weight) {
     float lma[4] = {1, 1, 1, 1};  // (solid geometry drawn without GL lighting is untinted: a vote for white)
-    if (g_st.lighting) glGetFloatv(GL_LIGHT_MODEL_AMBIENT, lma);
+    if (g_st.lighting) std::memcpy(lma, g_st.lm_ambient, 16);
     if (std::min(lma[0], std::min(lma[1], lma[2])) >= 0.9f) lma[0] = lma[1] = lma[2] = 1.0f;
     int best = -1;
     for (int i = 0; i < g_tint_nvotes && best < 0; i++) {
@@ -630,10 +641,12 @@ void apply_state() {
     glColorMask(g_st.mask[0], g_st.mask[1], g_st.mask[2], g_st.mask[3]);
     en(GL_POLYGON_OFFSET_FILL, g_st.poly_offset);
     if (g_st.poly_offset) glPolygonOffset(revz ? -g_st.po_factor : g_st.po_factor, revz ? -g_st.po_units : g_st.po_units);
-    glDisable(GL_ALPHA_TEST);  // done in the shader
-    glDisable(GL_FOG);
-    glDisable(GL_LIGHTING);
-    glDisable(GL_TEXTURE_2D);
+    if (!g_core_profile) {
+        glDisable(GL_ALPHA_TEST);  // done in the shader
+        glDisable(GL_FOG);
+        glDisable(GL_LIGHTING);
+        glDisable(GL_TEXTURE_2D);
+    }
 
     Mat4 mvp = g_proj.top() * g_mv.top();
     p_glUniformMatrix4fv(u_mvp, 1, GL_FALSE, mvp.m);
@@ -654,7 +667,7 @@ void apply_state() {
         static GLint u_vc = -2, u_tw = -2;
         if (u_vc == -2) u_vc = p_glGetUniformLocation(g_prog, "u_vcdebug"), u_tw = p_glGetUniformLocation(g_prog, "u_texwhite");
         // only the 3D scene's opaque, vertex-coloured geometry (the level): not the HUD, not effects
-        bool level = g_vc_debug != 0 && g_st.depth_test && g_st.depth_write && !g_st.blend && g_proj.top().m[11] != 0.0f && g_arr[A_COLOR].enabled;
+        bool level = g_enabled && g_vc_debug != 0 && g_st.depth_test && g_st.depth_write && !g_st.blend && g_proj.top().m[11] != 0.0f && g_arr[A_COLOR].enabled;
         if (g_trace_draws && g_arr[A_COLOR].enabled && !g_st.blend)
             LOGI("[ndraw]   vcdebug: level=%d mode=%d depth_test=%d depth_write=%d persp=%.2f loc=%d", level, g_vc_debug, g_st.depth_test, g_st.depth_write, g_proj.top().m[11], u_vc);
         p_glUniform1i(u_vc, level ? g_vc_debug : 0);
@@ -671,28 +684,24 @@ void apply_state() {
         }
         int lit = 0;
         if (g_st.lighting) {
-            // light model and material live in the (still maintained) fixed-function state
-            float lma[4], amb[4], emi[4], dif[4];
-            glGetFloatv(GL_LIGHT_MODEL_AMBIENT, lma);
-            glGetMaterialfv(GL_FRONT, GL_AMBIENT, amb);
-            glGetMaterialfv(GL_FRONT, GL_EMISSION, emi);
-            glGetMaterialfv(GL_FRONT, GL_DIFFUSE, dif);
-            lit = glIsEnabled(GL_COLOR_MATERIAL) ? 2 : 1;
-            p_glUniform4fv(u_lma, 1, lma);
-            p_glUniform4fv(u_mamb, 1, amb);
-            p_glUniform4fv(u_memi, 1, emi);
-            p_glUniform1f(u_malpha, dif[3]);
+            // light model and material are mirrored by the GLES layer (Core Profile has no fixed-function queries)
+            lit = g_st.color_material ? 2 : 1;
+            p_glUniform4fv(u_lma, 1, g_st.lm_ambient);
+            p_glUniform4fv(u_mamb, 1, g_st.mat_ambient);
+            p_glUniform4fv(u_memi, 1, g_st.mat_emission);
+            p_glUniform1f(u_malpha, g_st.mat_diffuse[3]);
             static bool warned = false;
             if (!warned)
                 for (int i = 0; i < 8; i++)
-                    if (glIsEnabled(GLenum(GL_LIGHT0 + i))) {
+                    if (g_st.light_on[i]) {
                         warned = true;
                         LOGW("native renderer: the game enabled GL light %d (not supported; ambient only)", i);
                         break;
                     }
             if (g_trace_draws)
                 LOGI("[ndraw]   lit=%d scene ambient %.2f %.2f %.2f material ambient %.2f %.2f %.2f emission %.2f %.2f %.2f alpha %.2f", lit,
-                     lma[0], lma[1], lma[2], amb[0], amb[1], amb[2], emi[0], emi[1], emi[2], dif[3]);
+                     g_st.lm_ambient[0], g_st.lm_ambient[1], g_st.lm_ambient[2], g_st.mat_ambient[0], g_st.mat_ambient[1], g_st.mat_ambient[2],
+                     g_st.mat_emission[0], g_st.mat_emission[1], g_st.mat_emission[2], g_st.mat_diffuse[3]);
         }
         p_glUniform1i(u_lit, lit);
     }
@@ -708,7 +717,7 @@ void apply_state() {
         p_glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, g_st.unit[0].tex);
         p_glUniform1i(u_tex0, 0);
-        if (g_samplers_ok) p_glBindSampler(0, choose_sampler(g_st.unit[0].tex));
+        if (g_samplers_ok) p_glBindSampler(0, g_enabled ? choose_sampler(g_st.unit[0].tex) : 0);
     }
     {
         static GLint u_specmap = -2, u_use_specmap = -1;
@@ -812,7 +821,7 @@ PFNGLCHECKFRAMEBUFFERSTATUSPROC p_glCheckFramebufferStatus;
 int g_bloom = 0, g_sharpen = 0, g_ao = 0;  // 0 off, 1 low, 2 medium, 3 high
 float g_ao_gain = 6.0f, g_ao_radius = 0.0f;  // dev tuning (radius 0 = per level)
 int g_lights = 0;  // dynamic lights: 0 off, 1 low, 2 medium, 3 high
-bool g_vignette = true;       // darkened picture edges
+bool g_vignette = false;      // darkened picture edges
 bool g_light_shadows = false; // the dynamic lights cast shadows
 int g_specular = 0;  // specular highlights from those lights, 0-3
 std::mutex g_cross_thread_mutex;  // guards g_spots_prev, g_pglow_out, g_pglow_ms across render/game threads
@@ -1406,6 +1415,13 @@ void main() {
 }
 )";
 
+const char* kPresentFS = R"(#version 130
+uniform sampler2D u_src;
+in vec2 uv;
+out vec4 frag;
+void main() { frag = vec4(texture(u_src, uv).rgb, 1.0); }
+)";
+
 GLuint link_post(const char* fs_src) {
     GLuint vs = compile(GL_VERTEX_SHADER, kPostVS), fs = compile(GL_FRAGMENT_SHADER, fs_src);
     if (!vs || !fs) return 0;
@@ -1413,6 +1429,7 @@ GLuint link_post(const char* fs_src) {
     p_glAttachShader(p, vs);
     p_glAttachShader(p, fs);
     p_glBindAttribLocation(p, 0, "a_p");
+    if (p_glBindFragDataLocation) p_glBindFragDataLocation(p, 0, "frag");
     p_glLinkProgram(p);
     GLint ok = 0;
     p_glGetProgramiv(p, GL_LINK_STATUS, &ok);
@@ -1750,8 +1767,10 @@ void do_reload_shaders() {
             result += std::string(" ") + p.name + ": not found;";
             continue;
         }
-        const char* vp = vs_src.c_str();
-        const char* fp = fs_src.c_str();
+        const std::string vs_prepared = core_profile::prepare_shader_source(vs_src, g_core_profile);
+        const std::string fs_prepared = core_profile::prepare_shader_source(fs_src, g_core_profile);
+        const char* vp = vs_prepared.c_str();
+        const char* fp = fs_prepared.c_str();
         GLuint vs = p_glCreateShader(GL_VERTEX_SHADER), fs = p_glCreateShader(GL_FRAGMENT_SHADER);
         p_glShaderSource(vs, 1, &vp, nullptr);
         p_glCompileShader(vs);
@@ -1769,6 +1788,7 @@ void do_reload_shaders() {
         p_glAttachShader(prog, vs);
         p_glAttachShader(prog, fs);
         p_glBindAttribLocation(prog, 0, "a_p");
+        if (p_glBindFragDataLocation) p_glBindFragDataLocation(prog, 0, "frag");
         p_glLinkProgram(prog);
         p_glGetProgramiv(prog, GL_LINK_STATUS, &ok);
         if (!ok) {
@@ -1797,8 +1817,10 @@ void run_post() {
         glDisable(GL_BLEND);
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
-        glDisable(GL_ALPHA_TEST);
-        glDisable(GL_FOG);
+        if (!g_core_profile) {
+            glDisable(GL_ALPHA_TEST);
+            glDisable(GL_FOG);
+        }
         glDisable(GL_POLYGON_OFFSET_FILL);
         glDepthMask(GL_FALSE);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -3513,7 +3535,7 @@ void assign_tiles() {
     p_glActiveTexture(GLenum(act));
 
     p_glBindVertexArray(0);
-    p_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    if (!g_core_profile) p_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     p_glUseProgram(0);
     p_glBindFramebuffer(GL_FRAMEBUFFER, GLuint(fb));
     glViewport(vp[0], vp[1], vp[2], vp[3]);
@@ -3606,11 +3628,8 @@ void post_before_draw() {
 }  // namespace
 
 // ---------------------------------------------------------------- public API
-bool init() {
-#ifdef __APPLE__
-    LOGI("native renderer: disabled on macOS playtest build (OpenGL 2.1 Legacy mode only)");
-    return false;
-#endif
+bool init(bool core_profile) {
+    g_core_profile = core_profile;
     bool ok = true;
     ok &= load(p_glCreateShader, "glCreateShader");
     ok &= load(p_glShaderSource, "glShaderSource");
@@ -3646,6 +3665,7 @@ bool init() {
     if (!ok) return false;
     ok &= load(p_glGenerateMipmap, "glGenerateMipmap");
     if (!ok) return false;
+    p_glBindFramebuffer = reinterpret_cast<PFNGLBINDFRAMEBUFFERPROC>(SDL_GL_GetProcAddress("glBindFramebuffer"));
     // Optional features: gate on actual GL version / extensions because Mesa GLX
     // returns non-null dispatch stubs from SDL_GL_GetProcAddress even when the
     // active context does not support the entry point.
@@ -3762,9 +3782,27 @@ bool init() {
     p_glBindBuffer(GL_ARRAY_BUFFER, 0);
     g_vbo_ring.reset();
     g_ibo_ring.reset();
+    if (g_core_profile) {
+        g_present_prog = link_post(kPresentFS);
+        if (!g_present_prog) {
+            LOGE("native renderer: Core Profile presentation shader failed to link");
+            return false;
+        }
+        u_present_src = p_glGetUniformLocation(g_present_prog, "u_src");
+        static const float tri[6] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
+        p_glGenVertexArrays(1, &g_present_vao);
+        p_glBindVertexArray(g_present_vao);
+        p_glGenBuffers(1, &g_present_vbo);
+        p_glBindBuffer(GL_ARRAY_BUFFER, g_present_vbo);
+        p_glBufferData(GL_ARRAY_BUFFER, sizeof tri, tri, GL_STATIC_DRAW);
+        p_glEnableVertexAttribArray(0);
+        p_glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+        p_glBindVertexArray(0);
+        p_glBindBuffer(GL_ARRAY_BUFFER, 0);
+    }
     g_available = true;
-    LOGI("native renderer: ready (GL %d.%d; max_tex=%d; shadow=%d tile=%d bake=%d; anisotropic filtering up to %dx%s; reversed-Z %s; gbuf=%s; stream=%s; sync=%s)",
-         caps_in.gl_major, caps_in.gl_minor, g_max_tex_size, g_shadow_size, g_tile_size, g_bake_size, g_max_aniso,
+    LOGI("native renderer: ready (GL %d.%d %s; max_tex=%d; shadow=%d tile=%d bake=%d; anisotropic filtering up to %dx%s; reversed-Z %s; gbuf=%s; stream=%s; sync=%s)",
+         caps_in.gl_major, caps_in.gl_minor, g_core_profile ? "core" : "compat", g_max_tex_size, g_shadow_size, g_tile_size, g_bake_size, g_max_aniso,
          g_samplers_ok ? "" : " - no sampler objects", g_clip_ok ? "available" : "unavailable",
          g_gbuf_ok ? "on" : "off", (p_glMapBufferRange && p_glUnmapBuffer) ? "ring-map" : (p_glBufferSubData ? "ring-subdata" : "bufferdata"),
          g_sync_ok ? "fence" : "none");
@@ -3854,10 +3892,15 @@ void ortho(float l, float r, float b, float t, float n, float f) {
 
 // ---- state
 void enable(GLenum cap, bool on) {
+    if (cap >= GL_LIGHT0 && cap <= GL_LIGHT7) {
+        g_st.light_on[cap - GL_LIGHT0] = on;
+        return;
+    }
     switch (cap) {
     case GL_TEXTURE_2D: g_st.unit[g_active_unit & 1].enabled = on; break;
     case GL_BLEND: g_st.blend = on; break;
     case GL_LIGHTING: g_st.lighting = on; break;
+    case GL_COLOR_MATERIAL: g_st.color_material = on; break;
     case GL_DEPTH_TEST: g_st.depth_test = on; break;
     case GL_CULL_FACE: g_st.cull = on; break;
     case GL_ALPHA_TEST: g_st.alpha_test = on; break;
@@ -3868,6 +3911,32 @@ void enable(GLenum cap, bool on) {
     }
 }
 void color(float r, float g, float b, float a) { g_st.color[0] = r, g_st.color[1] = g, g_st.color[2] = b, g_st.color[3] = a; }
+void light_model_ambient(const float* rgba) {
+    if (rgba) std::memcpy(g_st.lm_ambient, rgba, 16);
+}
+void material(GLenum pname, const float* rgba) {
+    if (!rgba) return;
+    switch (pname) {
+    case GL_AMBIENT: std::memcpy(g_st.mat_ambient, rgba, 16); break;
+    case GL_DIFFUSE: std::memcpy(g_st.mat_diffuse, rgba, 16); break;
+    case GL_EMISSION: std::memcpy(g_st.mat_emission, rgba, 16); break;
+    case GL_AMBIENT_AND_DIFFUSE:
+        std::memcpy(g_st.mat_ambient, rgba, 16);
+        std::memcpy(g_st.mat_diffuse, rgba, 16);
+        break;
+    default: break;
+    }
+}
+void get_matrix(GLenum pname, float out[16]) {
+    if (!out) return;
+    const Mat4& m = pname == GL_PROJECTION_MATRIX ? g_proj.top()
+                  : pname == GL_TEXTURE_MATRIX    ? g_tex[g_active_unit & 1].top()
+                                                  : g_mv.top();
+    std::memcpy(out, m.m, 64);
+}
+void get_color(float out[4]) {
+    if (out) std::memcpy(out, g_st.color, 16);
+}
 void active_texture(int unit) { g_active_unit = unit, g_legacy_unit = unit; }
 void bind_texture(int unit, GLuint tex) { g_st.unit[unit & 1].tex = tex; }
 void texture_format(GLuint tex, GLenum base_format) {
@@ -3903,7 +3972,11 @@ void texture_specular_map(GLuint tex, const unsigned char* luma, int w, int h) {
     if (!spec_tex) glGenTextures(1, &spec_tex);
     glBindTexture(GL_TEXTURE_2D, spec_tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, w, h, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, luma);
+    glTexImage2D(GL_TEXTURE_2D, 0,
+                 g_core_profile ? GLint(core_profile::kGlR8) : GL_LUMINANCE,
+                 w, h, 0,
+                 g_core_profile ? GLenum(core_profile::kGlRed) : GL_LUMINANCE,
+                 GL_UNSIGNED_BYTE, luma);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, p_glGenerateMipmap ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
@@ -4088,6 +4161,29 @@ void set_array(int which, const Array& a) {
 // ---- drawing
 void draw_elements(GLenum mode, int count, GLenum type, const void* indices) {
     if (count <= 0 || !indices || !g_arr[A_VERTEX].enabled || !g_arr[A_VERTEX].data) return;
+    if (!g_enabled) {
+        // Core-profile Legacy pass-through: draw via kVS/kFS with all enhancements, MRT targets,
+        // post-processing, and anisotropic sampler overrides bypassed.
+        const u8* ip = static_cast<const u8*>(indices);
+        u32 lo = 0xFFFFFFFF, hi = 0;
+        g_idx.resize(size_t(count));
+        for (int i = 0; i < count; i++) {
+            u32 v = type == GL_UNSIGNED_BYTE ? ip[i] : type == GL_UNSIGNED_SHORT ? reinterpret_cast<const u16*>(ip)[i]
+                                                                                   : reinterpret_cast<const u32*>(ip)[i];
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+            g_idx[size_t(i)] = u16(v);
+        }
+        if (hi - lo + 1 > 65535) return;
+        for (auto& i : g_idx) i = u16(i - lo);
+        build_vertices(lo, hi - lo + 1);
+        g_gbuf_draw = g_veil_draw = g_shadow_draw = g_mesh_moves = false;
+        p_glUseProgram(g_prog);
+        apply_state();
+        upload_and_draw(mode, g_idx);
+        p_glUseProgram(0);
+        return;
+    }
     post_before_draw();
     const u8* ip = static_cast<const u8*>(indices);
     u32 lo = 0xFFFFFFFF, hi = 0;
@@ -4227,7 +4323,7 @@ void draw_elements(GLenum mode, int count, GLenum type, const void* indices) {
 void draw_arrays(GLenum mode, int first, int count) {
     if (count <= 0 || !g_arr[A_VERTEX].enabled || !g_arr[A_VERTEX].data) return;
     if (count > 65536) count = 65536;
-    post_before_draw();
+    if (g_enabled) post_before_draw();
     g_gbuf_draw = g_veil_draw = g_shadow_draw = g_mesh_moves = false;
     g_idx.resize(size_t(count));
     for (int i = 0; i < count; i++) g_idx[size_t(i)] = u16(i);
@@ -4291,8 +4387,8 @@ void begin_frame() {
 }
 void end_frame() {
     g_trace_draws = false;
-    if (!g_enabled) return;
-    if (g_seen_world && !g_post_done && post_wanted()) run_post();  // a frame without HUD draws
+    if (!g_enabled && !g_core_profile) return;
+    if (g_enabled && g_seen_world && !g_post_done && post_wanted()) run_post();  // a frame without HUD draws
     set_clip_zero_to_one(false);
     reset_draw_buffers();
     static bool reported = false;
@@ -4362,7 +4458,7 @@ void frame_sync() {
 }
 
 bool draw_overlay(const OverlayRect* rects, size_t nrects, const OverlayLine* lines, size_t nlines, int rw, int rh) {
-    if (!g_available || !g_enabled || g_context_lost || !g_prog || rw <= 0 || rh <= 0) return false;
+    if (!g_available || (!g_enabled && !g_core_profile) || g_context_lost || !g_prog || rw <= 0 || rh <= 0) return false;
     if (nrects == 0 && nlines == 0) return true;
     GLint prev_fb = 0, prev_vp[4] = {0, 0, 0, 0};
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fb);
@@ -4455,7 +4551,7 @@ bool draw_overlay(const OverlayRect* rects, size_t nrects, const OverlayLine* li
         }
         size_t voff = 0;
         if (stream_upload(GL_ARRAY_BUFFER, g_vbo, g_vbo_ring, g_verts.data(), g_verts.size() * sizeof(float), voff)) {
-            glLineWidth(float(std::max(2, rh / 360)));
+            glLineWidth(core_profile::clamp_line_width(float(std::max(2, rh / 360)), g_core_profile));
             p_glVertexAttribPointer(AT_POS, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 0));
             p_glVertexAttribPointer(AT_COLOR, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 4 * sizeof(float)));
             p_glVertexAttribPointer(AT_TEX0, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(voff + 8 * sizeof(float)));
@@ -4478,6 +4574,110 @@ bool draw_overlay(const OverlayRect* rects, size_t nrects, const OverlayLine* li
     glColorMask(g_st.mask[0], g_st.mask[1], g_st.mask[2], g_st.mask[3]);
     glDepthMask(g_st.depth_write);
     return true;
+}
+
+bool present_texture(GLuint tex, int win_w, int win_h, int x, int y, int w, int h) {
+    if (!g_available || !g_present_prog || !g_present_vao || !p_glBindFramebuffer || g_context_lost ||
+        win_w <= 0 || win_h <= 0 || w <= 0 || h <= 0)
+        return false;
+    GLfloat prev_clear[4] = {0, 0, 0, 1};
+    GLint prev_vp[4] = {0, 0, 0, 0};
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, prev_clear);
+    glGetIntegerv(GL_VIEWPORT, prev_vp);
+    const GLboolean prev_stencil = glIsEnabled(GL_STENCIL_TEST);
+    const GLboolean prev_logic = glIsEnabled(GL_COLOR_LOGIC_OP);
+
+    p_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDrawBuffer(GL_BACK);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glDisable(GL_COLOR_LOGIC_OP);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_FALSE);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glViewport(0, 0, win_w, win_h);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+
+    glViewport(x, y, w, h);
+    p_glUseProgram(g_present_prog);
+    p_glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    if (g_samplers_ok) p_glBindSampler(0, 0);
+    p_glUniform1i(u_present_src, 0);
+    p_glBindVertexArray(g_present_vao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    p_glBindVertexArray(0);
+    p_glUseProgram(0);
+
+    glBindTexture(GL_TEXTURE_2D, g_st.unit[0].tex);
+    p_glActiveTexture(GL_TEXTURE0 + g_legacy_unit);
+    glClearColor(prev_clear[0], prev_clear[1], prev_clear[2], prev_clear[3]);
+    glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
+    auto en = [](GLenum cap, bool on) { on ? glEnable(cap) : glDisable(cap); };
+    en(GL_DEPTH_TEST, g_st.depth_test);
+    en(GL_SCISSOR_TEST, g_st.scissor_on);
+    en(GL_STENCIL_TEST, prev_stencil != GL_FALSE);
+    en(GL_BLEND, g_st.blend);
+    en(GL_CULL_FACE, g_st.cull);
+    en(GL_POLYGON_OFFSET_FILL, g_st.poly_offset);
+    en(GL_COLOR_LOGIC_OP, prev_logic != GL_FALSE);
+    glColorMask(g_st.mask[0], g_st.mask[1], g_st.mask[2], g_st.mask[3]);
+    glDepthMask(g_st.depth_write);
+    // Leave FBO 0 bound across SDL_GL_SwapWindow(); present_begin() rebinds g_default_fbo next frame.
+    return true;
+}
+
+void draw_tex(float x, float y, float z, float w, float h, float u0, float v0, float u1, float v1, const int vp[4]) {
+    if (!g_available || g_context_lost || !g_prog || !vp || vp[2] <= 0 || vp[3] <= 0) return;
+    if (g_enabled) post_before_draw();
+    g_gbuf_draw = g_veil_draw = g_shadow_draw = g_mesh_moves = false;
+    const float ze = 1.0f - 2.0f * std::clamp(z, 0.0f, 1.0f);
+
+    Mat4 ortho{};
+    ortho.m[0] = 2.0f / float(vp[2]);
+    ortho.m[5] = 2.0f / float(vp[3]);
+    ortho.m[10] = -1.0f;
+    ortho.m[12] = -float(2 * vp[0] + vp[2]) / float(vp[2]);
+    ortho.m[13] = -float(2 * vp[1] + vp[3]) / float(vp[3]);
+    ortho.m[15] = 1.0f;
+
+    g_verts.clear();
+    g_verts.reserve(4 * kStride);
+    const float vx[4] = {x, x + w, x, x + w};
+    const float vy[4] = {y, y, y + h, y + h};
+    const float tu[4] = {u0, u1, u0, u1};
+    const float tv[4] = {v0, v0, v1, v1};
+    for (int i = 0; i < 4; ++i) {
+        const float v[kStride] = {vx[i], vy[i], ze, 1.0f,
+                                  g_st.color[0], g_st.color[1], g_st.color[2], g_st.color[3],
+                                  tu[i], tv[i], 0.0f, 1.0f,
+                                  0.0f, 0.0f, 1.0f};
+        g_verts.insert(g_verts.end(), v, v + kStride);
+    }
+    g_idx = {0, 1, 2, 2, 1, 3};
+
+    const bool saved_lighting = g_st.lighting;
+    const bool saved_vcolor = g_arr[A_COLOR].enabled;
+    const bool saved_texarr = g_arr[A_TEX0].enabled;
+    g_st.lighting = false;
+    g_arr[A_COLOR].enabled = false;
+    g_arr[A_TEX0].enabled = true;
+    g_proj.st.push_back(ortho);
+    g_mv.st.push_back(Mat4::identity());
+    p_glUseProgram(g_prog);
+    apply_state();
+    upload_and_draw(GL_TRIANGLES, g_idx);
+    p_glUseProgram(0);
+    g_proj.st.pop_back();
+    g_mv.st.pop_back();
+    g_st.lighting = saved_lighting;
+    g_arr[A_COLOR].enabled = saved_vcolor;
+    g_arr[A_TEX0].enabled = saved_texarr;
 }
 
 void trace_next_frame() { g_trace_next = true; }
