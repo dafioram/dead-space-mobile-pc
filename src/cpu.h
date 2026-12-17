@@ -71,9 +71,10 @@ void thread_attach(u32 stack_base = 0, u32 stack_size = 0);
 void thread_detach();
 
 // Runs `fn` on entry to the ARM-mode guest function at addr, before its first instruction (the
-// handler sees the call's arguments in r0-r3/stack and may call into the guest). The function
-// then continues normally unless the handler calls skip_function. Must be installed before the
-// function first executes.
+// handler sees the call's arguments in r0-r3/stack and may call into the guest). Multiple hooks
+// may be registered on the same address and execute in registration order; the function then
+// continues normally unless a handler calls skip_function (which also stops later chained hooks).
+// Must be installed before the function first executes.
 bool hook_entry(u32 addr, const std::string& name, HleFn fn);
 // Replaces an ARM-mode guest function at addr (must be >= 8 bytes) directly with "SVC #n; BX LR"
 // so it runs `fn` and returns immediately without ever executing the original body. Unlike

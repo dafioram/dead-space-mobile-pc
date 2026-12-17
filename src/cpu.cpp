@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 #include <dynarmic/interface/A32/a32.h>
@@ -47,10 +48,16 @@ void release_processor_id(size_t id) {
 
 struct HleEntry {
     std::string name;
-    HleFn fn;
+    HleFn fn = nullptr;
+    std::vector<HleFn> extra_hooks;  // additional entry hooks chained on the same guest address
+};
+struct HookSite {
+    u32 svc_idx = 0;
+    u32 tramp = 0;
 };
 std::mutex g_hle_lock;
 std::vector<HleEntry> g_hle;  // index = SVC number
+std::unordered_map<u32, HookSite> g_hook_sites;  // guest addr -> installed hook_entry site
 
 std::atomic<u32> g_next_tid{1000};
 std::atomic<bool> g_gl_trace_on{false};  // debug GL call trace
@@ -151,9 +158,13 @@ public:
             return;
         }
         HleFn fn = nullptr;
+        std::vector<HleFn> extra;
         {
             std::lock_guard lk(g_hle_lock);
-            if (swi < g_hle.size()) fn = g_hle[swi].fn;
+            if (swi < g_hle.size()) {
+                fn = g_hle[swi].fn;
+                if (!g_hle[swi].extra_hooks.empty()) extra = g_hle[swi].extra_hooks;
+            }
         }
         if (!fn) {
             LOGE("bad SVC %06x at %08x", swi, jit->Regs()[15]);
@@ -161,7 +172,11 @@ public:
         }
         Ctx c{this};
         if (g_gl_trace_on) {
-            const std::string& n = g_hle[swi].name;
+            std::string n;
+            {
+                std::lock_guard lk(g_hle_lock);
+                if (swi < g_hle.size()) n = g_hle[swi].name;
+            }
             if (n.size() > 2 && n[0] == 'g' && n[1] == 'l') {
                 auto& r = jit->Regs();
                 LOGI("[gltrace] %s(%08x, %08x, %08x, %08x | %08x %08x %08x %08x)", n.c_str(), r[0], r[1], r[2], r[3],
@@ -169,6 +184,10 @@ public:
             }
         }
         fn(c);
+        for (HleFn next : extra) {
+            if (c.reg(12) != 0) break;  // earlier hook called skip_function()
+            next(c);
+        }
     }
 
     void ExceptionRaised(u32 pc, Dynarmic::A32::Exception e) override {
@@ -368,9 +387,22 @@ void skip_function(Ctx& c, u32 ret) {
 }
 
 bool hook_entry(u32 addr, const std::string& name, HleFn fn) {
+    if (!fn) return false;
     if (addr & 1) {
         LOGE("hook %s: Thumb functions are not supported", name.c_str());
         return false;
+    }
+    {
+        std::lock_guard lk(g_hle_lock);
+        if (auto it = g_hook_sites.find(addr); it != g_hook_sites.end()) {
+            if (mem::range_mapped(addr, 8) && mem::r32(addr) == 0xE51FF004u && mem::r32(addr + 4) == it->second.tramp) {
+                auto& entry = g_hle[it->second.svc_idx];
+                entry.name += " + " + name;
+                entry.extra_hooks.push_back(fn);
+                return true;
+            }
+            g_hook_sites.erase(it);
+        }
     }
     u32 i0 = mem::r32(addr), i1 = mem::r32(addr + 4);
     u32 rel0 = 0, rel1 = 0, lit0 = 0, lit1 = 0;
@@ -380,6 +412,7 @@ bool hook_entry(u32 addr, const std::string& name, HleFn fn) {
         return false;
     }
     u32 svc_stub = register_hle("hook:" + name, fn);
+    u32 svc_idx = (svc_stub - mem::STUB_BASE) / 8;
     u32 tramp = mem::data_alloc(40, 4);
     // IP (r12) is a scratch register at function entry; the handler sets it to return early
     mem::w32(tramp, 0xE3A0C000);          // MOV IP, #0
@@ -394,6 +427,10 @@ bool hook_entry(u32 addr, const std::string& name, HleFn fn) {
     mem::w32(tramp + 36, lit1);
     mem::w32(addr, 0xE51FF004);           // LDR PC, [PC, #-4]
     mem::w32(addr + 4, tramp);
+    {
+        std::lock_guard lk(g_hle_lock);
+        g_hook_sites[addr] = {svc_idx, tramp};
+    }
     return true;
 }
 
