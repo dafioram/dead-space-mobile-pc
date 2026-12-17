@@ -24,7 +24,6 @@
 #include "input.h"
 #include "log.h"
 #include "menu_geometry.h"
-#include "objects.h"
 #include "options_paging.h"
 #include "render/native.h"
 #include "rig_credits.h"
@@ -1204,59 +1203,6 @@ void install_paging() {
     LOGI("options: %u pages", n);
 }
 
-// ---------------------------------------------------------------- glass reflection
-// DementiaDoppleganger (the "reflection" of the player behind glass, chapter 2) is placed each
-// frame by onPlayerSetWorldTransform at 2 * mirror point - player position: a reflection through a
-// point, so moving along the glass moves the reflection the opposite way. Replaced with a
-// reflection across the glass plane through the mirror point (+0x1dc). The glass (all four in the
-// game are axis-aligned) faces the side the player is on when the effect starts: the plane normal
-// is the dominant horizontal axis of player - mirror point at that moment.
-std::map<u32, objs::Vec3> g_mirror_normal;
-
-void on_doppleganger_follow(cpu::Ctx& c) {
-    u32 d = c.reg(0);
-    if (!d || !mem::range_mapped(d, 0x1ec) || mem::r32(d + 0x1a4) != 1) return;  // not active: the game's code does nothing either
-    static u32 fn_player = elf::find("_ZNK10GameObject9getPlayerEv"),
-               fn_face = elf::find("_ZN10GameObject13aiFaceTowardsERK9btVector3"),
-               fn_moved = elf::find("_ZN10GameObject16registerMovementEv"),
-               fn_update = elf::find("_ZN10GameObject20updateWorldTransformEv");
-    if (!fn_player || !fn_face || !fn_moved || !fn_update) return;
-    static u32 buf = mem::heap_alloc(16, 16);
-    u32 player = cpu::call(fn_player, {d});
-    if (!player || !mem::range_mapped(player + 0x58, 4)) return;
-    u32 pb = mem::r32(player + 0x58), db = mem::r32(d + 0x58);
-    if (!pb || !db || !mem::range_mapped(pb + 0x34, 12) || !mem::range_mapped(db + 0x34, 16)) return;
-    objs::Vec3 cpt{objs::rf(d + 0x1dc), objs::rf(d + 0x1e0), objs::rf(d + 0x1e4)};
-    objs::Vec3 p{objs::rf(pb + 0x34), objs::rf(pb + 0x38), objs::rf(pb + 0x3c)};
-    auto it = g_mirror_normal.find(d);
-    if (it == g_mirror_normal.end()) {
-        float dx = p.x - cpt.x, dz = p.z - cpt.z;
-        objs::Vec3 n = std::fabs(dx) >= std::fabs(dz) ? objs::Vec3{dx < 0 ? -1.0f : 1.0f, 0, 0}
-                                                      : objs::Vec3{0, 0, dz < 0 ? -1.0f : 1.0f};
-        it = g_mirror_normal.emplace(d, n).first;
-        LOGI("glass reflection %08x: mirror plane through %.2f %.2f %.2f, normal %.2f %.2f", d, objs::rf(d + 0x1dc),
-             objs::rf(d + 0x1e0), objs::rf(d + 0x1e4), n.x, n.z);
-    }
-    objs::Vec3 n = it->second;
-    float k = 2 * ((p.x - cpt.x) * n.x + (p.z - cpt.z) * n.z);
-    objs::Vec3 q{p.x - k * n.x, p.y, p.z - k * n.z};
-    objs::wf(db + 0x34, q.x);
-    objs::wf(db + 0x38, q.y);
-    objs::wf(db + 0x3c, q.z);
-    objs::wf(db + 0x40, 0);
-    // facing: the player's, mirrored across the plane
-    objs::Vec3 f = objs::facing(player);
-    float kf = 2 * (f.x * n.x + f.z * n.z);
-    objs::wf(buf, q.x + f.x - kf * n.x);
-    objs::wf(buf + 4, q.y);
-    objs::wf(buf + 8, q.z + f.z - kf * n.z);
-    objs::wf(buf + 12, 0);
-    cpu::call(fn_face, {d, buf});
-    cpu::call(fn_moved, {d});
-    cpu::call(fn_update, {d});
-    cpu::skip_function(c, 0);
-}
-
 // debug: --level MAP_ID (e.g. 01_gov_02) replaces the first level loaded (the menu backdrop is
 // also the world a new game continues in)
 std::string g_level_override;
@@ -1264,7 +1210,6 @@ void on_load_level(cpu::Ctx& c) {
     std::string id;
     for (u32 p = mem::r32(c.reg(1)), e = mem::r32(c.reg(1) + 4); p && p < e && id.size() < 64; p += 2) id += char(mem::r16(p));
     LOGI("loading level %s", id.c_str());
-    g_mirror_normal.clear();
     render::scene_changed();
     std::string effective_id = id;
     if (!g_level_override.empty() && id != g_level_override) {
@@ -1530,8 +1475,6 @@ void install() {
     // the loading screen that waits for a tap: noted while it runs, so any key can stand in for the tap
     if (u32 f = elf::find("_ZN16LayerLoadingWait6updateEi"))
         cpu::hook_entry(f, "LayerLoadingWait::update", [](cpu::Ctx&) { g_loading_wait_ticks = SDL_GetTicks(); });
-    if (u32 f = elf::find("_ZN20DementiaDoppleganger25onPlayerSetWorldTransformEv"))
-        cpu::hook_entry(f, "DementiaDoppleganger::onPlayerSetWorldTransform", on_doppleganger_follow);
     if (u32 f = elf::find("_ZN23btDiscreteDynamicsWorld14stepSimulationEfif")) {
         auto on_bullet_step = [](cpu::Ctx& c) {
             const u32 world = c.arg(0);
