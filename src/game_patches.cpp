@@ -34,6 +34,7 @@
 #include "subtitle_defaults.h"
 #include "audio_voices.h"
 #include "native_audio.h"
+#include "ng_plus_difficulty.h"
 #include "nightmare_mode.h"
 #include "sound_base_patch.h"
 #include "survival_mode.h"
@@ -1484,6 +1485,8 @@ void install() {
     }
     if (!unlock_hard::install()) LOGW("unlock-hard: unrecognized game code; Hard difficulty unchanged");
     if (!nightmare_mode::install()) LOGW("nightmare-mode: unrecognized game code; Nightmare difficulty unchanged");
+    if (!ng_plus_difficulty::install())
+        LOGW("ng-plus-difficulty: unrecognized game code; New Game+ difficulty selector unchanged");
     g_rig_credits_ready = rig_credits::install();
     // GameObjectPlayable::onUpdate shows the navigation line by itself after the player has been idle for
     // a while (which also tilts the camera down). Skip that: the line only appears when asked for.

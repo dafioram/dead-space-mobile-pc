@@ -254,6 +254,12 @@ target_include_directories(nightmare_mode_tests PRIVATE ../src)
 add_test(NAME nightmare_mode COMMAND nightmare_mode_tests)
 set_tests_properties(nightmare_mode PROPERTIES TIMEOUT 60)
 
+add_executable(ng_plus_difficulty_tests ng_plus_difficulty_tests.cpp ../src/ng_plus_difficulty.cpp ../src/memory.cpp)
+target_include_directories(ng_plus_difficulty_tests PRIVATE ../src)
+target_link_libraries(ng_plus_difficulty_tests PRIVATE Threads::Threads)
+add_test(NAME ng_plus_difficulty COMMAND ng_plus_difficulty_tests)
+set_tests_properties(ng_plus_difficulty PROPERTIES TIMEOUT 60)
+
 if (DEADSPACE_BUILD_APP)
     add_executable(jit_execution_tests jit_execution_tests.cpp ../src/cpu.cpp ../src/memory.cpp ../src/log.cpp)
     target_include_directories(jit_execution_tests PRIVATE ../src)
