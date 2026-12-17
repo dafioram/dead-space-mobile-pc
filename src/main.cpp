@@ -31,6 +31,7 @@
 #include "elf_loader.h"
 #include "game_patches.h"
 #include "native_audio.h"
+#include "ng_plus_difficulty.h"
 #include "survival_mode.h"
 #include "unlock_hard.h"
 #include "console.h"
@@ -262,6 +263,7 @@ int main(int argc, char** argv) {
         else if (a == "--data") data = next();
         else if (a == "--no-save") no_save = true;
         else if (a == "--unlock-hard") unlock_hard::set_requested(true);
+        else if (a == "--unlock-ng-plus-difficulty") ng_plus_difficulty::set_requested(true);
         else if (a == "--native-prep") {
             const std::string mode = next();
             if (mode == "optimized") optimized_native_prep = true;

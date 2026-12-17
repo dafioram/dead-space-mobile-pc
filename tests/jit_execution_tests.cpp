@@ -307,6 +307,92 @@ void test_hook_entry_pc_relative_ldr() {
             "replace_function must reject Thumb addresses");
 }
 
+void test_hook_entry_chaining() {
+    // 4-instruction ARM function: fn(r0, r1) = r0 + r1 + 10
+    //   +0: push {r4, lr}       (0xE92D4010)
+    //   +4: add  r0, r0, r1     (0xE0800001)
+    //   +8: add  r0, r0, #10    (0xE280000A)
+    //  +12: pop  {r4, pc}       (0xE8BD8010)
+    u32 fn = emit_arm({0xE92D4010u, 0xE0800001u, 0xE280000Au, 0xE8BD8010u});
+    static std::vector<int> order;
+    static bool skip_first = false;
+    static bool skip_second = false;
+    static bool bump_arg0 = false;
+    static u32 second_seen_r0 = 0;
+
+    require(cpu::hook_entry(fn, "chain_first", [](cpu::Ctx& c) {
+                order.push_back(1);
+                if (bump_arg0) c.set_reg(0, c.reg(0) + 100u);
+                if (skip_first) cpu::skip_function(c, 0x1111u);
+            }),
+            "first hook_entry succeeds");
+    require(cpu::hook_entry(fn, "chain_second", [](cpu::Ctx& c) {
+                order.push_back(2);
+                second_seen_r0 = c.reg(0);
+                if (skip_second) cpu::skip_function(c, 0x2222u);
+            }),
+            "second hook_entry on same address chains");
+
+    // Both run in registration order and original executes.
+    order.clear();
+    skip_first = skip_second = bump_arg0 = false;
+    second_seen_r0 = 0;
+    require(cpu::call(fn, {3u, 4u}) == 17u, "chained hooks preserve original execution");
+    require(order == std::vector<int>({1, 2}), "chained hooks run in registration order");
+    require(second_seen_r0 == 3u, "second hook saw original r0");
+
+    // Register mutation by hook 1 is visible to hook 2 and original body.
+    order.clear();
+    bump_arg0 = true;
+    require(cpu::call(fn, {3u, 4u}) == 117u, "arg mutation propagates through hook chain to guest body");
+    require(second_seen_r0 == 103u, "second hook observed mutated r0 from first hook");
+    bump_arg0 = false;
+
+    // skip_function in hook 1 stops hook 2 and skips original body.
+    order.clear();
+    skip_first = true;
+    require(cpu::call(fn, {3u, 4u}) == 0x1111u, "first hook skip_function returns early");
+    require(order == std::vector<int>({1}), "first hook skip_function suppresses later chained hooks");
+    skip_first = false;
+
+    // skip_function in hook 2 skips original body after hook 1 ran.
+    order.clear();
+    skip_second = true;
+    require(cpu::call(fn, {3u, 4u}) == 0x2222u, "second hook skip_function returns early");
+    require(order == std::vector<int>({1, 2}), "second hook skip_function ran after first hook");
+    skip_second = false;
+
+    // Two chained hooks that both intercept LR compose in LIFO post-return order.
+    u32 fn_ret = emit_arm({0xE92D4010u, 0xE280000Au, 0xE1A00000u, 0xE8BD8010u});  // r0 + 10
+    static u32 saved_lr_a = 0, saved_lr_b = 0;
+    static u32 stub_a = 0, stub_b = 0;
+    static std::vector<int> ret_order;
+    stub_a = cpu::register_hle("chain_ret_a", [](cpu::Ctx& c) {
+        ret_order.push_back(1);
+        c.ret(c.reg(0) + 1u);
+        c.set_reg(14, saved_lr_a);
+    });
+    stub_b = cpu::register_hle("chain_ret_b", [](cpu::Ctx& c) {
+        ret_order.push_back(2);
+        c.ret(c.reg(0) * 2u);
+        c.set_reg(14, saved_lr_b);
+    });
+    require(cpu::hook_entry(fn_ret, "ret_hook_a", [](cpu::Ctx& c) {
+                saved_lr_a = c.lr();
+                c.set_reg(14, stub_a);
+            }),
+            "first post-return hook succeeds");
+    require(cpu::hook_entry(fn_ret, "ret_hook_b", [](cpu::Ctx& c) {
+                saved_lr_b = c.lr();
+                c.set_reg(14, stub_b);
+            }),
+            "second post-return hook chains");
+    ret_order.clear();
+    // (5 + 10) -> stub_b (*2 = 30) -> stub_a (+1 = 31)
+    require(cpu::call(fn_ret, {5u}) == 31u, "chained post-return stubs compose in LIFO order");
+    require(ret_order == std::vector<int>({2, 1}), "post-return stubs executed inner-then-outer");
+}
+
 }  // namespace
 
 int main() {
@@ -323,6 +409,7 @@ int main() {
         test_nested_calls();
         test_exclusives_and_kuser();
         test_hook_entry_pc_relative_ldr();
+        test_hook_entry_chaining();
         std::cout << "jit_execution_tests: ok\n";
         return 0;
     } catch (const std::exception& e) {

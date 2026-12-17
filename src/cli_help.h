@@ -34,6 +34,10 @@ Game files and profiles:
   --unlock-hard              Unlock Hard and Nightmare difficulties in settings.sb
                              via Settings::unlockHard() after settings load.
                              No-op if already unlocked; respects --no-save.
+  --unlock-ng-plus-difficulty
+                             Allow choosing a new difficulty when starting New Game+
+                             from a completed save slot (backing out restores the
+                             slot's previous difficulty).
   --survival N               Start in iPad Survival Mode arena N (1-4: Miner Threat,
                              Boom Room, Waterworks, No Pressure; requires --ipa).
                              Campaign saves are protected; press F4 in-game to switch.

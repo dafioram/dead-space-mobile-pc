@@ -54,6 +54,7 @@ Usage: deadspace [options]
 | `--data DIR` | Select the whole userdata root containing saves (`settings.sb`, `AchievementsSave.sb`, `NN_LevelSave.sb`, `NN_CheckpointSave.sb`) and `port_settings.ini`. Default: `userdata/` beside the executable. Do not point `--data` at a nested save subdirectory. |
 | `--no-save` | Run on a private temporary copy of the userdata root so original saves and `port_settings.ini` are never modified. Progress and settings changes are discarded on exit. See [Disposable sessions (`--no-save`)](#disposable-sessions---no-save). |
 | `--unlock-hard` | Unlock Hard (and Nightmare) difficulty in `settings.sb` via `Settings::unlockHard()` right after settings load (no-op if already unlocked; respects `--no-save`). |
+| `--unlock-ng-plus-difficulty` | Open the difficulty selector when starting New Game+ from a completed save slot so you can carry gear/upgrades into a different difficulty (backing out restores the slot's previous difficulty). |
 | `--survival N` | Launch directly into iPad Survival Mode arena `N` (`1` Miner Threat, `2` Boom Room, `3` Waterworks, `4` No Pressure; requires `--ipa` assets). Campaign saves are protected; press `F4` or use `/survival` in-game to switch arenas. Invalid values exit with code `2`. |
 
 ---
