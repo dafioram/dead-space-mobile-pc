@@ -54,6 +54,7 @@ add_executable(deadspace
     src/crash.cpp
     src/sbin.cpp
     src/game_patches.cpp
+    src/floor_drop_fixes.cpp
     src/solver_init.cpp
     src/subtitle_defaults.cpp
     src/audio_voices.cpp
