@@ -16,6 +16,7 @@
 #include "control_prompts.h"
 #include "cpu.h"
 #include "elf_loader.h"
+#include "bullet_world_guard.h"
 #include "floor_drop_fixes.h"
 #include "frustum_culling.h"
 #include "guest_util.h"
@@ -1599,6 +1600,7 @@ void install() {
             LOGI("zero-g: high-FPS jump landing arrival guard active");
         }
     }
+    bullet_world_guard::install();
     floor_drop_fixes::install();
     // Silence bogus "Health Low" / "Health Critical" voice cues during save/NG+ load:
     // GameObjectPlayable::fromSerialized restores saved health via setHealth(saved, false)

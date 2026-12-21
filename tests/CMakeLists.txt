@@ -219,6 +219,11 @@ target_include_directories(high_fps_physics_tests PRIVATE ../src)
 add_test(NAME high_fps_physics COMMAND high_fps_physics_tests)
 set_tests_properties(high_fps_physics PROPERTIES TIMEOUT 60)
 
+add_executable(bullet_world_guard_tests bullet_world_guard_tests.cpp)
+target_include_directories(bullet_world_guard_tests PRIVATE ../src)
+add_test(NAME bullet_world_guard COMMAND bullet_world_guard_tests)
+set_tests_properties(bullet_world_guard PROPERTIES TIMEOUT 60)
+
 add_executable(floor_drop_fixes_tests floor_drop_fixes_tests.cpp)
 target_include_directories(floor_drop_fixes_tests PRIVATE ../src)
 add_test(NAME floor_drop_fixes COMMAND floor_drop_fixes_tests)
