@@ -49,23 +49,6 @@ inline constexpr bool is_lurker_enemy(EnemyKind kind) {
     return kind == EnemyKind::Lurker || kind == EnemyKind::UberLurker;
 }
 
-// Survival-only direct-chase slope check matching ActionChasePlayer::canUseDirectPath()
-// with a walkable-ramp extension (up to 6 m vertical delta at <= 0.65 rise/run) so enemies
-// on Miner Threat / No Pressure slopes run directly toward the player instead of stalling.
-inline constexpr float kDirectChaseMinUpDot = 0.9f;
-inline constexpr float kDirectChaseBaseMaxVertDelta = 2.0f;
-inline constexpr float kDirectChaseSlopeMaxVertDelta = 6.0f;
-inline constexpr float kDirectChaseMaxSlopeRatio = 0.65f;
-
-inline bool should_allow_direct_chase(float horiz_dist, float vert_delta, float up_dot) {
-    if (!std::isfinite(horiz_dist) || !std::isfinite(vert_delta) || !std::isfinite(up_dot)) return false;
-    if (up_dot <= kDirectChaseMinUpDot) return false;
-    const float abs_dy = std::fabs(vert_delta);
-    if (abs_dy < kDirectChaseBaseMaxVertDelta) return true;
-    if (abs_dy >= kDirectChaseSlopeMaxVertDelta) return false;
-    return horiz_dist > 0.0f && abs_dy <= kDirectChaseMaxSlopeRatio * horiz_dist;
-}
-
 // Identifies duplicated upper/ceiling path nodes (such as Miner Threat's disconnected +2.7..3.0 m
 // Lurker layer) that sit directly above a lower floor node so ground Necromorphs never snap to them.
 struct PathNodePos {
@@ -121,6 +104,26 @@ inline SpawnPoolTier classify_spawn_distance(float dist, float range_min, float 
     }
     if (dist >= kFallbackMinSpawnDist) return SpawnPoolTier::FarFallback;
     return SpawnPoolTier::AnyFallback;
+}
+
+// When no spawn zone falls in the preferred 7..22 m combat band, restrict fallback picks to
+// zones within `slack` meters of the closest candidate so large arenas do not randomly pick
+// 60+ m far-wall spawners.
+inline constexpr float kFallbackNearestSlackMeters = 8.0f;
+
+inline std::vector<std::size_t> select_nearest_band_indices(const std::vector<float>& distances,
+                                                            float slack = kFallbackNearestSlackMeters) {
+    std::vector<std::size_t> out;
+    if (distances.empty()) return out;
+    float best = distances[0];
+    for (float d : distances) {
+        if (d < best) best = d;
+    }
+    const float limit = best + std::max(0.0f, slack);
+    for (std::size_t i = 0; i < distances.size(); ++i) {
+        if (distances[i] <= limit) out.push_back(i);
+    }
+    return out;
 }
 
 // Per-kill time bonus in milliseconds for 5 Minutes to Kill (EA iPad Tweaks / GameObject::GetObjectSurvivalTimePlus).

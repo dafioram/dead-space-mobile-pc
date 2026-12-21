@@ -650,14 +650,21 @@ void test_survival_ai_pathing_and_spawn_helpers() {
     require(!survival_core::is_lurker_enemy(survival_core::EnemyKind::Slasher), "Slasher is not Lurker");
     require(!survival_core::is_lurker_enemy(survival_core::EnemyKind::Brute), "Brute is not Lurker");
 
-    // Direct-chase slope check
-    require(survival_core::should_allow_direct_chase(1.0f, 1.5f, 1.0f), "original <2m vertical allowed");
-    require(!survival_core::should_allow_direct_chase(10.0f, 0.0f, 0.85f), "misaligned up vector rejected");
-    require(survival_core::should_allow_direct_chase(10.0f, -3.0f, 1.0f), "Miner Threat 30% ramp allowed");
-    require(survival_core::should_allow_direct_chase(9.0f, 4.4f, 0.99f), "No Pressure 49% ramp allowed");
-    require(!survival_core::should_allow_direct_chase(2.0f, -4.0f, 1.0f), "sheer vertical drop rejected");
-    require(!survival_core::should_allow_direct_chase(20.0f, 6.0f, 1.0f), "vertical delta >= 6m rejected");
-    require(!survival_core::should_allow_direct_chase(std::nanf(""), 0.0f, 1.0f), "NaN rejected");
+    // Nearest-band fallback selection (keeps large arenas from picking 60+ m far-wall spawners)
+    require(survival_core::select_nearest_band_indices({}).empty(), "empty distances return empty band");
+    {
+        const auto single = survival_core::select_nearest_band_indices({42.0f});
+        require(single.size() == 1 && single[0] == 0, "single distance returned");
+    }
+    {
+        const auto band = survival_core::select_nearest_band_indices({68.7f, 31.2f, 36.5f, 54.0f, 39.2f});
+        require(band.size() == 3 && band[0] == 1 && band[1] == 2 && band[2] == 4,
+                "nearest band selects zones within +8m of closest (31.2..39.2m) and excludes 54m/68.7m");
+    }
+    {
+        const auto exact = survival_core::select_nearest_band_indices({25.0f, 26.0f, 25.0f}, 0.0f);
+        require(exact.size() == 2 && exact[0] == 0 && exact[1] == 2, "zero slack selects exact nearest ties");
+    }
 
     // Upper-twin ceiling node detection (Miner Threat +2.73..+3.0m Lurker copy vs normal ramps)
     const std::vector<survival_core::PathNodePos> nodes = {

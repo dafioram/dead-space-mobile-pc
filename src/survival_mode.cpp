@@ -112,7 +112,6 @@ constexpr u32 kPathNodeMinReadSize = 0x44u;
 constexpr u32 kPathListNodeValueOffset = 0x08u;
 constexpr u32 kPathListNodeMinReadSize = 0x0cu;
 constexpr u32 kAiCanSeeNodeMask = 0x17u;
-constexpr u32 kAiCanSeeSweptMask = 0x9fu;
 constexpr u32 kSlasherResumeChaseCanAttackOff1 = 0x1a0u;  // 0x15a3c4 - 0x15a224 (out-of-range chase check)
 constexpr u32 kSlasherResumeChaseCanAttackOff2 = 0x308u;  // 0x15a52c - 0x15a224 (post-idle/strafe chase check)
 constexpr float kPathNodeMinUpDot = 0.95f;
@@ -147,8 +146,10 @@ constexpr u32 kItemStructSize = 0x10u;
 constexpr u32 kMaxInventoryCredits = 999999999u;
 constexpr int kMaxPendingSurvivalCredits = 999999999;
 constexpr int kStoryCreditToastMs = 4000;
+constexpr u32 kTweaksMinUpdateRangeOffset = 0x374u;
 constexpr u32 kTweaksMaxEnemiesOffset = 0x1068u;
 constexpr u32 kTweaksMaxWithBruteOffset = 0x106cu;
+constexpr float kSurvivalUpdateRangeMeters = 120.0f;
 constexpr u32 kMainMenuStateOffset = 0x4cu;
 constexpr u32 kMainMenuStateTimeOffset = 0x50u;
 constexpr u32 kMainMenuSelectedProfileOffset = 0x1bcu;
@@ -189,6 +190,7 @@ int g_startup_arena = 0;
 std::mutex g_mu;
 std::atomic<bool> g_active{false};
 std::atomic<bool> g_pending_survival{false};
+std::atomic<bool> g_results_freeze{false};
 std::atomic<bool> g_chapter_replay_active{false};
 std::atomic<bool> g_pending_chapter_replay{false};
 std::atomic<int> g_picker_kind{static_cast<int>(PickerKind::None)};
@@ -230,6 +232,11 @@ std::string g_pending_launch_chapter;
 std::string g_pending_chapter_level;
 std::string g_active_chapter_level;
 bool g_pending_retry = false;
+bool g_pending_quit_to_menu = false;
+bool g_quitting_to_menu = false;
+u32 g_layer_game_world = 0;
+bool g_saved_update_range_valid = false;
+u32 g_saved_update_range_bits = 0;
 std::atomic<bool> g_pending_play_menu_back{false};
 
 // Native UI_PLAY state (accessed only on the guest main thread).
@@ -286,10 +293,9 @@ u32 fn_save_get_current_level = 0;
 u32 fn_save_load_checkpoint = 0;
 u32 fn_save_load_level = 0;
 u32 fn_wstring_dealloc = 0;
-u32 fn_action_get_owner = 0;
+u32 fn_layer_fade_to_main_menu = 0;
 u32 fn_action_get_player = 0;
 u32 fn_player_is_grappling = 0;
-u32 fn_obj_ai_can_see_swept = 0;
 u32 fn_obj_ai_can_see_node = 0;
 u32 fn_obj_get_up = 0;
 u32 fn_pathnode_can_connect = 0;
@@ -666,6 +672,30 @@ void clear_profile_chapter_replay_flags() {
     }
 }
 
+// GameWorld::updateObjectsPostCamera clamps camera/fog range to 50 m and then takes
+// max(range, *(float*)(Tweaks::get() + 0x374)). Raising that floor to 120 m while in
+// Survival Mode keeps far-wall enemies awake across large arenas (Miner Threat, No Pressure)
+// without changing fog or Story Mode behavior; the original value is restored on exit.
+void apply_survival_update_range(bool enable) {
+    if (!fn_tweaks_get) return;
+    const u32 tw = cpu::call(fn_tweaks_get);
+    if (tw < kMinValidGuestPtr || !mem::range_mapped(tw + kTweaksMinUpdateRangeOffset, 4)) return;
+    if (enable) {
+        if (!g_saved_update_range_valid) {
+            g_saved_update_range_bits = mem::r32(tw + kTweaksMinUpdateRangeOffset);
+            g_saved_update_range_valid = true;
+        }
+        u32 bits = 0;
+        std::memcpy(&bits, &kSurvivalUpdateRangeMeters, 4);
+        if (mem::r32(tw + kTweaksMinUpdateRangeOffset) != bits) {
+            mem::w32(tw + kTweaksMinUpdateRangeOffset, bits);
+        }
+    } else if (g_saved_update_range_valid) {
+        mem::w32(tw + kTweaksMinUpdateRangeOffset, g_saved_update_range_bits);
+        g_saved_update_range_valid = false;
+    }
+}
+
 // Loads the selected active profile's checkpoint/level save into memory and sets EA's native
 // SaveGame::m_isChapterReplay flag (+0xe2) so the hero's weapons, upgrades, RIG stats, credits,
 // and inventory carry into a Chapter Replay or Survival arena at its starting spawn point
@@ -837,6 +867,13 @@ void on_main_menu_init_widgets(cpu::Ctx& c) {
 
     // When returning to the main menu from Survival or Chapter Replay, clear non-story flags
     // and restore SaveGame::m_isChapterReplay to 0 so Story Mode resumes normally.
+    g_results_freeze.store(false, std::memory_order_relaxed);
+    g_layer_game_world = 0;
+    {
+        std::lock_guard lk(g_mu);
+        g_pending_quit_to_menu = false;
+        g_quitting_to_menu = false;
+    }
     reset_story_credit_state(true);
     if (!g_pending_survival.load(std::memory_order_relaxed) &&
         !g_pending_chapter_replay.load(std::memory_order_relaxed)) {
@@ -846,6 +883,7 @@ void on_main_menu_init_widgets(cpu::Ctx& c) {
             bank_survival_credits_locked();
             g_active_arena_num = 0;
         }
+        apply_survival_update_range(false);
         if (g_chapter_replay_active.exchange(false, std::memory_order_relaxed)) {
             std::lock_guard lk(g_mu);
             g_active_chapter_level.clear();
@@ -1073,35 +1111,16 @@ void on_slasher_can_attack(cpu::Ctx& c) {
     cpu::skip_function(c, 1u);
 }
 
-void on_chase_can_use_direct_path(cpu::Ctx& c) {
-    // In Survival Mode, relax ActionChasePlayer::canUseDirectPath()'s 2.0 m vertical delta limit
-    // on walkable ramps (up to 6.0 m at <= 0.65 rise/run) while keeping aiCanSeeSwept() and up-vector
-    // checks intact. Story Mode runs the native function unmodified.
-    if (!g_active.load(std::memory_order_relaxed)) return;
-    if (!fn_action_get_owner || !fn_action_get_player || !fn_obj_ai_can_see_swept || !fn_obj_get_up) return;
-
-    const u32 action = c.reg(0);
-    const u32 owner = cpu::call(fn_action_get_owner, {action});
-    const u32 player = cpu::call(fn_action_get_player, {action});
-    if (owner < kMinValidGuestPtr || player < kMinValidGuestPtr) return;
-
-    if ((cpu::call(fn_obj_ai_can_see_swept, {owner, player, kAiCanSeeSweptMask}) & 0xffu) == 0u) {
-        cpu::skip_function(c, 0u);
-        return;
+void on_game_world_update(cpu::Ctx& c) {
+    // Freeze world simulation when 5 Minutes to Kill completes (00:00) so enemies, physics,
+    // and player controls stop behind the results overlay while rendering and menu fade continue.
+    if (results_freeze_active()) {
+        cpu::skip_function(c, 0);
     }
-    objs::Vec3 up_owner{}, up_player{}, pos_owner{}, pos_player{};
-    if (!read_guest_obj_up(owner, up_owner) || !read_guest_obj_up(player, up_player) ||
-        !read_guest_obj_pos(owner, pos_owner) || !read_guest_obj_pos(player, pos_player)) {
-        return;
-    }
-    const float up_dot = up_owner.x * up_player.x + up_owner.y * up_player.y + up_owner.z * up_player.z;
-    const float dx = pos_player.x - pos_owner.x;
-    const float dy = pos_player.y - pos_owner.y;
-    const float dz = pos_player.z - pos_owner.z;
-    const float vert_delta = dx * up_owner.x + dy * up_owner.y + dz * up_owner.z;
-    const float total_sq = dx * dx + dy * dy + dz * dz;
-    const float horiz_dist = std::sqrt(std::max(0.0f, total_sq - vert_delta * vert_delta));
-    cpu::skip_function(c, survival_core::should_allow_direct_chase(horiz_dist, vert_delta, up_dot) ? 1u : 0u);
+}
+
+void on_layer_game_world_update(cpu::Ctx& c) {
+    g_layer_game_world = c.reg(0);
 }
 
 void on_pathfinder_find_shortest_path(cpu::Ctx& c) {
@@ -1524,7 +1543,11 @@ void trigger_level_load_now(int arena_num, survival_core::Mode mode) {
         g_next_launch_mode = mode;
         g_pending_chapter_level.clear();
         g_active_chapter_level.clear();
+        g_pending_quit_to_menu = false;
+        g_quitting_to_menu = false;
     }
+    g_results_freeze.store(false, std::memory_order_relaxed);
+    g_layer_game_world = 0;
     g_chapter_replay_active.store(false, std::memory_order_relaxed);
     g_pending_chapter_replay.store(false, std::memory_order_relaxed);
     g_pending_survival.store(true, std::memory_order_relaxed);
@@ -1560,9 +1583,14 @@ void trigger_chapter_load_now(const std::string& level_id) {
     {
         std::lock_guard lk(g_mu);
         g_pending_chapter_level = level_id;
+        g_pending_quit_to_menu = false;
+        g_quitting_to_menu = false;
     }
+    g_results_freeze.store(false, std::memory_order_relaxed);
+    g_layer_game_world = 0;
     g_pending_survival.store(false, std::memory_order_relaxed);
     g_active.store(false, std::memory_order_relaxed);
+    apply_survival_update_range(false);
     g_pending_chapter_replay.store(true, std::memory_order_relaxed);
 
     int slot = kNoProfileSelected;
@@ -1687,10 +1715,9 @@ void install() {
     fn_save_load_level = elf::find("_ZN8SaveGame13loadLevelSaveEv");
     fn_wstring_dealloc =
         elf::find("_ZN5eastl12basic_stringIwN2im20StringEASTLAllocatorEE14DeallocateSelfEv");
-    fn_action_get_owner = elf::find("_ZN2ai6Action8getOwnerEv");
+    fn_layer_fade_to_main_menu = elf::find("_ZN14LayerGameWorld14fadeToMainMenuEv");
     fn_action_get_player = elf::find("_ZN2ai6Action9getPlayerEv");
     fn_player_is_grappling = elf::find("_ZNK18GameObjectPlayable11isGrapplingEa");
-    fn_obj_ai_can_see_swept = elf::find("_ZN10GameObject13aiCanSeeSweptEPKS_s");
     fn_obj_ai_can_see_node = elf::find("_ZNK10GameObject8aiCanSeeEPK8PathNodeafs");
     fn_obj_get_up = elf::find("_ZNK10GameObject5getUpEv");
     fn_pathnode_can_connect = elf::find("_ZNK8PathNode12canConnectToEN14PathConnection4TYPEE");
@@ -1731,9 +1758,13 @@ void install() {
             }
         }
     }
-    if (u32 fn = elf::find("_ZN2ai17ActionChasePlayer16canUseDirectPathEv")) {
-        if (!cpu::hook_entry(fn, "ActionChasePlayer::canUseDirectPath", on_chase_can_use_direct_path))
-            LOGW("[survival] could not hook ActionChasePlayer::canUseDirectPath");
+    if (u32 fn = elf::find("_ZN9GameWorld6updateEi")) {
+        if (!cpu::hook_entry(fn, "GameWorld::update", on_game_world_update))
+            LOGW("[survival] could not hook GameWorld::update");
+    }
+    if (u32 fn = elf::find("_ZN14LayerGameWorld13onUpdateEventERKN2im11UpdateEventE")) {
+        if (!cpu::hook_entry(fn, "LayerGameWorld::onUpdateEvent", on_layer_game_world_update))
+            LOGW("[survival] could not hook LayerGameWorld::onUpdateEvent");
     }
     if (u32 fn = elf::find(
             "_ZNK10PathFinder16findShortestPathEPK10GameObjectS2_RN5eastl4listIP8PathNodeNS3_9allocatorEEE")) {
@@ -1836,6 +1867,9 @@ bool available() { return g_arena_count > 0; }
 int available_arena_count() { return g_arena_count; }
 bool arena_available(int n) { return n >= 1 && n <= 4 && g_arena_present[std::size_t(n - 1)]; }
 bool is_active() { return g_active.load(std::memory_order_relaxed); }
+bool results_freeze_active() {
+    return g_active.load(std::memory_order_relaxed) && g_results_freeze.load(std::memory_order_relaxed);
+}
 bool suppress_campaign_saves() { return is_non_story_session(); }
 bool picker_open() { return g_picker_kind.load(std::memory_order_relaxed) != static_cast<int>(PickerKind::None); }
 
@@ -1918,6 +1952,13 @@ void on_level_load(const std::string& level_id) {
     g_play_menu_needs_init = false;
     g_on_play_menu.store(false, std::memory_order_relaxed);
     g_pending_play_menu_back.store(false, std::memory_order_relaxed);
+    g_results_freeze.store(false, std::memory_order_relaxed);
+    g_layer_game_world = 0;
+    {
+        std::lock_guard lk(g_mu);
+        g_pending_quit_to_menu = false;
+        g_quitting_to_menu = false;
+    }
     reset_story_credit_state(false);
 
     const auto* arena = survival_core::find_arena_by_id(level_id);
@@ -1936,6 +1977,7 @@ void on_level_load(const std::string& level_id) {
             g_counted_deaths.clear();
             LOGI("[survival] exited Survival Mode");
         }
+        apply_survival_update_range(false);
         g_pending_survival.store(false, std::memory_order_relaxed);
 
         bool entering_chapter_replay = false;
@@ -1978,6 +2020,7 @@ void on_level_load(const std::string& level_id) {
         LOGW("[survival] failed to parse DSSurvivalComponent wave plan from %s", arena->map_file);
         g_active.store(false, std::memory_order_relaxed);
         g_pending_survival.store(false, std::memory_order_relaxed);
+        apply_survival_update_range(false);
         return;
     }
 
@@ -2019,6 +2062,7 @@ void on_level_load(const std::string& level_id) {
     g_picker_kind.store(static_cast<int>(PickerKind::None), std::memory_order_relaxed);
     g_active.store(true, std::memory_order_relaxed);
     g_pending_survival.store(false, std::memory_order_relaxed);
+    apply_survival_update_range(true);
     LOGI("[survival] started arena %d: %s (%s, %zu waves, %zu spawn zones)", arena->number, arena->title,
          mode == survival_core::Mode::Timed ? "5 Minutes to Kill" : "Endless", plan.waves.size(), plan.zones.size());
 }
@@ -2074,6 +2118,27 @@ void game_frame(u32 world, u32 player) {
         return;
     }
 
+    // Handle deferred [ESC] -> Main Menu from the frozen 5 Minutes to Kill results screen
+    // before the `if (!world || !player)` guard (player stops ticking while GameWorld::update is paused).
+    bool do_quit_to_menu = false;
+    {
+        std::lock_guard lk(g_mu);
+        if (g_pending_quit_to_menu) {
+            g_pending_quit_to_menu = false;
+            if (!g_quitting_to_menu) {
+                g_quitting_to_menu = true;
+                do_quit_to_menu = true;
+            }
+        }
+    }
+    if (do_quit_to_menu) {
+        if (g_layer_game_world >= kMinValidGuestPtr && fn_layer_fade_to_main_menu) {
+            LOGI("[survival] returning to main menu from Survival results screen");
+            cpu::call(fn_layer_fade_to_main_menu, {g_layer_game_world});
+        }
+        return;
+    }
+
     if (!g_active.load(std::memory_order_relaxed)) {
         if (!is_non_story_session() && world && player) {
             maybe_apply_story_survival_credits(player);
@@ -2081,7 +2146,12 @@ void game_frame(u32 world, u32 player) {
         }
         return;
     }
+    if (g_results_freeze.load(std::memory_order_relaxed)) return;
     if (!world || !player) return;
+
+    if (!g_saved_update_range_valid) {
+        apply_survival_update_range(true);
+    }
 
     const u32 now = SDL_GetTicks();
     int dt_ms = 0;
@@ -2167,8 +2237,9 @@ void game_frame(u32 world, u32 player) {
         }
     }
     if (just_finished) {
-        LOGI("[survival] 5 Minutes to Kill complete: arena=%d kills=%d score=%d credits=%d", fin_arena, fin_kills,
-             fin_score, fin_credits);
+        g_results_freeze.store(true, std::memory_order_relaxed);
+        LOGI("[survival] 5 Minutes to Kill complete: arena=%d kills=%d score=%d credits=%d (gameplay frozen)",
+             fin_arena, fin_kills, fin_score, fin_credits);
         return;
     }
     if (due_waves.empty() || !fn_spawnzone_spawn) return;
@@ -2190,8 +2261,20 @@ void game_frame(u32 world, u32 player) {
         std::string actor_name;
         std::string spawn_type;
     };
-    for (const std::size_t wi : due_waves) {
+    struct WavePool {
+        std::size_t wi = 0;
         std::vector<CandidateZone> cands;
+        std::vector<std::pair<std::size_t, float>> preferred_in_range;
+        std::vector<std::pair<std::size_t, float>> in_range;
+        std::vector<std::pair<std::size_t, float>> far_fallback;
+        std::vector<std::pair<std::size_t, float>> any_fallback;
+    };
+
+    std::vector<WavePool> wave_pools;
+    wave_pools.reserve(due_waves.size());
+    for (const std::size_t wi : due_waves) {
+        WavePool wp;
+        wp.wi = wi;
         {
             std::lock_guard lk(g_mu);
             const auto& plan = g_sched.plan();
@@ -2200,26 +2283,23 @@ void game_frame(u32 world, u32 player) {
             const std::size_t zcount = w.zone_indices.size();
             if (zcount == 0) continue;
             const std::size_t start_cur = g_sched.zone_cursor(wi);
-            cands.reserve(zcount);
+            wp.cands.reserve(zcount);
             for (std::size_t k = 0; k < zcount; ++k) {
                 const std::size_t zi = w.zone_indices[(start_cur + k) % zcount];
                 if (zi >= g_zone_addrs.size()) continue;
                 const u32 addr = g_zone_addrs[zi];
                 if (addr < kMinValidGuestPtr || !mem::range_mapped(addr + kSpawnZoneSurvivalFlagOffset, 1)) continue;
                 const auto& zs = plan.zones[zi];
-                cands.push_back({addr, zs.range_min, zs.range_max > 0.0f ? zs.range_max : kDefaultMaxSpawnRange,
-                                 zs.actor_name, zs.spawn_type});
+                wp.cands.push_back({addr, zs.range_min, zs.range_max > 0.0f ? zs.range_max : kDefaultMaxSpawnRange,
+                                    zs.actor_name, zs.spawn_type});
             }
         }
 
         // Prefer idle zones within a brisk combat band (7..22 m) inside each zone's authored
-        // [FromPlayerRangeMin, FromPlayerRangeMax] so large arenas like Miner Threat stay intense,
-        // falling back cleanly to any in-range zone, then >= 2.5 m, then any idle zone.
-        std::vector<std::pair<const CandidateZone*, float>> preferred_in_range;
-        std::vector<std::pair<const CandidateZone*, float>> in_range;
-        std::vector<std::pair<const CandidateZone*, float>> far_fallback;
-        std::vector<std::pair<const CandidateZone*, float>> any_fallback;
-        for (const auto& c : cands) {
+        // [FromPlayerRangeMin, FromPlayerRangeMax] so large arenas stay intense, falling back
+        // to the nearest-distance band (+8 m slack) rather than 60+ m far-wall spawners.
+        for (std::size_t ci = 0; ci < wp.cands.size(); ++ci) {
+            const auto& c = wp.cands[ci];
             const u32 state = mem::r32(c.addr + kSpawnZoneStateOffset);
             const u32 cur_enemy = mem::r32(c.addr + kSpawnZoneCurrentEnemyOffset);
             const bool is_idle = (state == static_cast<u32>(SpawnZoneState::Idle) ||
@@ -2231,50 +2311,75 @@ void game_frame(u32 world, u32 player) {
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
             switch (survival_core::classify_spawn_distance(dist, c.rmin, c.rmax)) {
             case survival_core::SpawnPoolTier::PreferredInRange:
-                preferred_in_range.push_back({&c, dist});
+                wp.preferred_in_range.push_back({ci, dist});
                 break;
             case survival_core::SpawnPoolTier::InRange:
-                in_range.push_back({&c, dist});
+                wp.in_range.push_back({ci, dist});
                 break;
             case survival_core::SpawnPoolTier::FarFallback:
-                far_fallback.push_back({&c, dist});
+                wp.far_fallback.push_back({ci, dist});
                 break;
             case survival_core::SpawnPoolTier::AnyFallback:
-                any_fallback.push_back({&c, dist});
+                wp.any_fallback.push_back({ci, dist});
                 break;
             }
         }
-        const CandidateZone* chosen = nullptr;
-        float chosen_dist = 0.0f;
-        const auto& pool = !preferred_in_range.empty()
-                               ? preferred_in_range
-                               : (!in_range.empty() ? in_range : (!far_fallback.empty() ? far_fallback : any_fallback));
-        if (!pool.empty()) {
-            const std::size_t pick = std::uniform_int_distribution<std::size_t>(0, pool.size() - 1)(g_rng);
-            chosen = pool[pick].first;
-            chosen_dist = pool[pick].second;
+        if (!wp.preferred_in_range.empty() || !wp.in_range.empty() || !wp.far_fallback.empty() ||
+            !wp.any_fallback.empty()) {
+            wave_pools.push_back(std::move(wp));
         }
-        if (chosen) {
-            // Re-assert idle + reusable flags before spawning so the zone always resets cleanly.
-            mem::w32(chosen->addr + kSpawnZoneStateOffset, static_cast<u32>(SpawnZoneState::Idle));
-            mem::w8(chosen->addr + kSpawnZoneReusableOffset, 1);
-            mem::w8(chosen->addr + kSpawnZoneSurvivalFlagOffset, 1);
-            cpu::call(fn_spawnzone_spawn, {chosen->addr});
-            int total_spawns = 0;
-            {
-                std::lock_guard lk(g_mu);
-                g_sched.on_wave_spawned(wi);
-                total_spawns = g_sched.total_spawns();
-            }
-            const int alive_after = fn_world_keep_alive ? int(cpu::call(fn_world_keep_alive, {world})) : -1;
-            if (total_spawns <= 5) {
-                LOGI("[survival] spawn #%d wave=%zu zone=%s type=%s dist=%.1fm alive=%d->%d", total_spawns, wi + 1,
-                     chosen->actor_name.c_str(), chosen->spawn_type.c_str(), chosen_dist, alive_enemies, alive_after);
-            } else {
-                LOGD("[survival] spawn #%d wave=%zu zone=%s type=%s dist=%.1fm alive=%d->%d", total_spawns, wi + 1,
-                     chosen->actor_name.c_str(), chosen->spawn_type.c_str(), chosen_dist, alive_enemies, alive_after);
-            }
-            break;  // one spawn per global stagger window; busy waves fall through to later entries in due_waves
+    }
+
+    // Pass 1: pick the first due wave that has an idle zone in the preferred 7..22 m combat band.
+    // Pass 2: otherwise pick from the nearest-distance band (+8 m slack) of the top due wave.
+    const CandidateZone* chosen = nullptr;
+    std::size_t chosen_wi = 0;
+    float chosen_dist = 0.0f;
+    for (const auto& wp : wave_pools) {
+        if (!wp.preferred_in_range.empty()) {
+            const std::size_t pick =
+                std::uniform_int_distribution<std::size_t>(0, wp.preferred_in_range.size() - 1)(g_rng);
+            chosen = &wp.cands[wp.preferred_in_range[pick].first];
+            chosen_dist = wp.preferred_in_range[pick].second;
+            chosen_wi = wp.wi;
+            break;
+        }
+    }
+    if (!chosen && !wave_pools.empty()) {
+        const auto& wp = wave_pools.front();
+        const auto& pool = !wp.in_range.empty()
+                               ? wp.in_range
+                               : (!wp.far_fallback.empty() ? wp.far_fallback : wp.any_fallback);
+        std::vector<float> dists;
+        dists.reserve(pool.size());
+        for (const auto& entry : pool) dists.push_back(entry.second);
+        const auto band = survival_core::select_nearest_band_indices(dists);
+        if (!band.empty()) {
+            const std::size_t pick = band[std::uniform_int_distribution<std::size_t>(0, band.size() - 1)(g_rng)];
+            chosen = &wp.cands[pool[pick].first];
+            chosen_dist = pool[pick].second;
+            chosen_wi = wp.wi;
+        }
+    }
+    if (chosen) {
+        // Re-assert idle + reusable flags before spawning so the zone always resets cleanly.
+        mem::w32(chosen->addr + kSpawnZoneStateOffset, static_cast<u32>(SpawnZoneState::Idle));
+        mem::w8(chosen->addr + kSpawnZoneReusableOffset, 1);
+        mem::w8(chosen->addr + kSpawnZoneSurvivalFlagOffset, 1);
+        cpu::call(fn_spawnzone_spawn, {chosen->addr});
+        int total_spawns = 0;
+        {
+            std::lock_guard lk(g_mu);
+            g_sched.on_wave_spawned(chosen_wi);
+            total_spawns = g_sched.total_spawns();
+        }
+        const int alive_after = fn_world_keep_alive ? int(cpu::call(fn_world_keep_alive, {world})) : -1;
+        if (total_spawns <= 5) {
+            LOGI("[survival] spawn #%d wave=%zu zone=%s type=%s dist=%.1fm alive=%d->%d", total_spawns, chosen_wi + 1,
+                 chosen->actor_name.c_str(), chosen->spawn_type.c_str(), chosen_dist, alive_enemies, alive_after);
+        } else {
+            LOGD("[survival] spawn #%d wave=%zu zone=%s type=%s dist=%.1fm alive=%d->%d", total_spawns, chosen_wi + 1,
+                 chosen->actor_name.c_str(), chosen->spawn_type.c_str(), chosen_dist, alive_enemies, alive_after);
         }
     }
 }
@@ -2300,7 +2405,37 @@ bool event(const SDL_Event& e) {
         return true;
     }
 
-    // Handle instant Retry hotkey (R) when dead or after finishing 5 Minutes to Kill.
+    // While frozen on the 5 Minutes to Kill results screen (no picker open), accept Retry (R / A),
+    // Main Menu (ESC / B), and function keys (F1..F12), and swallow other gameplay/menu inputs.
+    if (results_freeze_active() && cur_kind == PickerKind::None) {
+        if (e.type == SDL_KEYDOWN) {
+            const SDL_Scancode sc = e.key.keysym.scancode;
+            if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F12) return false;
+            if (!e.key.repeat && sc == SDL_SCANCODE_R) {
+                std::lock_guard lk(g_mu);
+                g_pending_retry = true;
+            } else if (!e.key.repeat && sc == SDL_SCANCODE_ESCAPE) {
+                std::lock_guard lk(g_mu);
+                g_pending_quit_to_menu = true;
+            }
+            return true;
+        }
+        if (e.type == SDL_CONTROLLERBUTTONDOWN) {
+            if (e.cbutton.button == SDL_CONTROLLER_BUTTON_A) {
+                std::lock_guard lk(g_mu);
+                g_pending_retry = true;
+            } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_B) {
+                std::lock_guard lk(g_mu);
+                g_pending_quit_to_menu = true;
+            }
+            return true;
+        }
+        if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
+            return true;
+        }
+    }
+
+    // Handle instant Retry hotkey (R) when dead in Endless/Timed Survival.
     if (available() && g_active.load(std::memory_order_relaxed) && cur_kind == PickerKind::None) {
         bool run_over = false;
         {
@@ -2520,7 +2655,8 @@ void draw(int screen_w, int screen_h) {
                 const float gpx = std::max(1.8f, sh / 280.0f);
                 const char* hdr = finished ? "TIME'S UP - SURVIVED!" : "SURVIVAL OVER";
                 const u32 hdr_color = finished ? 0x60ff90ffu : 0xff5040ffu;
-                const char* hint = "[R] RETRY ARENA   [F4] PICK ARENA";
+                const char* hint = finished ? "[R] RETRY ARENA   [F4] PICK ARENA   [ESC] MAIN MENU"
+                                            : "[R] RETRY ARENA   [F4] PICK ARENA";
                 char line1[96], line2[96], line3[112];
                 if (timed) {
                     std::snprintf(line1, sizeof line1, "TIME: %s   KILLS: %d%s",

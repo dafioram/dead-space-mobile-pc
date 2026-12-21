@@ -43,6 +43,7 @@
 #include "memory.h"
 #include "movement_handoff.h"
 #include "settings.h"
+#include "survival_mode.h"
 
 namespace input {
 
@@ -1142,6 +1143,7 @@ void back_key() {
 bool cinematic_playing() { return g_frames_without_cine < 10; }
 
 bool gameplay_active() {
+    if (survival::results_freeze_active() || survival::picker_open()) return false;
     u32 player = g_player;
     bool current = player && g_frames_without_player < 10;
     // Query live ownership, not the preceding frame's pause/health snapshot.

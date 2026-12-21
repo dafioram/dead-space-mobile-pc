@@ -53,6 +53,8 @@ void game_frame(u32 world, u32 player);
 bool event(const SDL_Event& e);
 bool click(float gx, float gy);
 bool picker_open();
+// True while gameplay is frozen behind the 5 Minutes to Kill completion results screen.
+bool results_freeze_active();
 
 // Draws Survival HUD, wave banner, Game Over summary, or F4 Arena Picker overlay.
 void draw(int screen_w, int screen_h);
