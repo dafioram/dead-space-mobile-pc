@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -42,6 +43,84 @@ enum class EnemyKind : std::uint32_t {
 
 inline constexpr bool is_brute_enemy(EnemyKind kind) {
     return kind == EnemyKind::Brute || kind == EnemyKind::UberBrute;
+}
+
+inline constexpr bool is_lurker_enemy(EnemyKind kind) {
+    return kind == EnemyKind::Lurker || kind == EnemyKind::UberLurker;
+}
+
+// Survival-only direct-chase slope check matching ActionChasePlayer::canUseDirectPath()
+// with a walkable-ramp extension (up to 6 m vertical delta at <= 0.65 rise/run) so enemies
+// on Miner Threat / No Pressure slopes run directly toward the player instead of stalling.
+inline constexpr float kDirectChaseMinUpDot = 0.9f;
+inline constexpr float kDirectChaseBaseMaxVertDelta = 2.0f;
+inline constexpr float kDirectChaseSlopeMaxVertDelta = 6.0f;
+inline constexpr float kDirectChaseMaxSlopeRatio = 0.65f;
+
+inline bool should_allow_direct_chase(float horiz_dist, float vert_delta, float up_dot) {
+    if (!std::isfinite(horiz_dist) || !std::isfinite(vert_delta) || !std::isfinite(up_dot)) return false;
+    if (up_dot <= kDirectChaseMinUpDot) return false;
+    const float abs_dy = std::fabs(vert_delta);
+    if (abs_dy < kDirectChaseBaseMaxVertDelta) return true;
+    if (abs_dy >= kDirectChaseSlopeMaxVertDelta) return false;
+    return horiz_dist > 0.0f && abs_dy <= kDirectChaseMaxSlopeRatio * horiz_dist;
+}
+
+// Identifies duplicated upper/ceiling path nodes (such as Miner Threat's disconnected +2.7..3.0 m
+// Lurker layer) that sit directly above a lower floor node so ground Necromorphs never snap to them.
+struct PathNodePos {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+inline constexpr float kUpperTwinMaxHorizDist = 1.0f;
+inline constexpr float kUpperTwinMinVertGap = 2.0f;
+
+inline std::vector<bool> find_upper_twin_nodes(const std::vector<PathNodePos>& nodes) {
+    std::vector<bool> upper(nodes.size(), false);
+    const float max_h_sq = kUpperTwinMaxHorizDist * kUpperTwinMaxHorizDist;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        for (std::size_t j = 0; j < nodes.size(); ++j) {
+            if (i == j) continue;
+            const float dy = nodes[i].y - nodes[j].y;
+            if (dy < kUpperTwinMinVertGap) continue;
+            const float dx = nodes[i].x - nodes[j].x;
+            const float dz = nodes[i].z - nodes[j].z;
+            if (dx * dx + dz * dz <= max_h_sq) {
+                upper[i] = true;
+                break;
+            }
+        }
+    }
+    return upper;
+}
+
+// Survival spawn-zone distance tiering: prefers a brisk combat band (7..22 m) inside each zone's
+// authored [range_min, range_max] so large arenas like Miner Threat (82 m span, rmax=99 m) do not
+// routinely spawn enemies 30+ m away while still falling back cleanly when nearby zones are busy.
+inline constexpr float kPreferredMinSpawnDist = 7.0f;
+inline constexpr float kPreferredMaxSpawnDist = 22.0f;
+inline constexpr float kFallbackMinSpawnDist = 2.5f;
+
+enum class SpawnPoolTier {
+    PreferredInRange = 0,
+    InRange = 1,
+    FarFallback = 2,
+    AnyFallback = 3,
+};
+
+inline SpawnPoolTier classify_spawn_distance(float dist, float range_min, float range_max) {
+    if (dist >= range_min && dist <= range_max) {
+        const float pref_min = std::max(range_min, kPreferredMinSpawnDist);
+        const float pref_max = std::min(range_max, kPreferredMaxSpawnDist);
+        if (pref_min <= pref_max && dist >= pref_min && dist <= pref_max) {
+            return SpawnPoolTier::PreferredInRange;
+        }
+        return SpawnPoolTier::InRange;
+    }
+    if (dist >= kFallbackMinSpawnDist) return SpawnPoolTier::FarFallback;
+    return SpawnPoolTier::AnyFallback;
 }
 
 // Per-kill time bonus in milliseconds for 5 Minutes to Kill (EA iPad Tweaks / GameObject::GetObjectSurvivalTimePlus).
