@@ -104,6 +104,8 @@ constexpr u32 kMinValidGuestPtr = 0x10000u;
 constexpr u32 kGameObjectWorldOffset = 0x10u;
 constexpr u32 kGameObjectTypeOffset = 0x28u;
 constexpr u32 kGameObjectActorDataOffset = 0x2cu;
+constexpr u32 kGameObjectFlagsOffset = 0x48u;
+constexpr u32 kNecromorphBehaviourOffset = 0x184u;
 constexpr u32 kGameObjectVtblGetPosSlot = 0xc4u;
 constexpr u32 kGameObjectVtblIsAliveSlot = 0x110u;
 constexpr u32 kGameObjectVtblGetPathConnTypeSlot = 0x120u;
@@ -117,11 +119,13 @@ constexpr u32 kAiCanSeeNodeMask = 0x17u;
 constexpr u32 kAiCanSeeSweptMask = 0x9fu;
 constexpr u32 kSlasherResumeChaseCanAttackOff1 = 0x1a0u;  // 0x15a3c4 - 0x15a224 (out-of-range chase check)
 constexpr u32 kSlasherResumeChaseCanAttackOff2 = 0x308u;  // 0x15a52c - 0x15a224 (post-idle/strafe chase check)
+constexpr u32 kFollowPathAiCanSee2RetOff = 0x1a0u;        // 0x11f930 - 0x11f790 (lookahead corner-cut check)
 constexpr float kPathNodeMinUpDot = 0.85f;
 constexpr float kPathFallbackMaxDistSq = 25.0f * 25.0f;
-constexpr float kDirectGroundCheckMinHoriz = 1.5f;
-constexpr float kDirectGroundProbeSpacing = 1.25f;
-constexpr int kDirectGroundMaxProbes = 12;
+constexpr float kDirectGroundCheckMinHoriz = 1.25f;
+constexpr float kDirectGroundProbeSpacing = 1.0f;
+constexpr int kDirectGroundMaxProbes = 16;
+constexpr u32 kVerboseAiDiagIntervalMs = 5000u;
 constexpr float kPathSameNodeNearStartSq = 4.0f;
 constexpr float kPathSameNodeMinGoalSq = 9.0f;
 constexpr std::size_t kMaxPathNodesScan = 2048u;
@@ -230,6 +234,7 @@ int g_story_credit_toast_ms = 0;
 u32 g_story_toast_last_ticks = 0;
 float g_pending_heal_frac = 0.0f;
 u32 g_last_ticks = 0;
+u32 g_last_ai_diag_ticks = 0;
 u32 g_bound_world = 0;
 std::vector<u32> g_zone_addrs;  // parallel to g_sched.plan().zones
 std::unordered_map<u32, u64> g_counted_deaths;  // obj addr -> elapsed_ms of last counted death
@@ -312,8 +317,10 @@ u32 fn_obj_get_up = 0;
 u32 fn_world_get_ground_point = 0;
 u32 fn_pathnode_can_connect = 0;
 u32 fn_pathfinder_astar = 0;
+u32 fn_behaviour_get_action_name = 0;
 u32 g_slasher_chase_can_attack_ret1 = 0;
 u32 g_slasher_chase_can_attack_ret2 = 0;
+u32 g_follow_path_can_see2_ret = 0;
 u32 g_brute_intro_begin = 0;
 u32 g_brute_intro_end = 0;
 u32 g_brute_intro_animend_begin = 0;
@@ -700,7 +707,11 @@ void apply_survival_update_range(bool enable) {
         u32 bits = 0;
         std::memcpy(&bits, &kSurvivalUpdateRangeMeters, 4);
         if (mem::r32(tw + kTweaksMinUpdateRangeOffset) != bits) {
+            float prev_val = 0.0f;
+            const u32 prev_bits = mem::r32(tw + kTweaksMinUpdateRangeOffset);
+            std::memcpy(&prev_val, &prev_bits, 4);
             mem::w32(tw + kTweaksMinUpdateRangeOffset, bits);
+            LOGI("[survival] raised active object update range %.1fm -> %.1fm", prev_val, kSurvivalUpdateRangeMeters);
         }
     } else if (g_saved_update_range_valid) {
         mem::w32(tw + kTweaksMinUpdateRangeOffset, g_saved_update_range_bits);
@@ -1119,6 +1130,101 @@ bool query_guest_ground_point(u32 world, const objs::Vec3& pos, const objs::Vec3
     return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
 }
 
+// Probes walkable ground continuity along the straight segment from `from_pos` to `to_pos`
+// using GameWorld::getGroundPoint so enemies cannot direct-chase, pick path nodes, or cut
+// corners across open chasms/pits through open railings.
+bool has_continuous_walkable_ground(u32 world, const objs::Vec3& from_pos, const objs::Vec3& to_pos,
+                                    const objs::Vec3& up) {
+    if (!fn_world_get_ground_point || world < kMinValidGuestPtr) return true;
+    const float dx = to_pos.x - from_pos.x;
+    const float dy = to_pos.y - from_pos.y;
+    const float dz = to_pos.z - from_pos.z;
+    const float vert = dx * up.x + dy * up.y + dz * up.z;
+    const float horiz = std::sqrt(std::max(0.0f, dx * dx + dy * dy + dz * dz - vert * vert));
+    if (horiz <= kDirectGroundCheckMinHoriz) return true;
+
+    objs::Vec3 g_from{}, g_to{};
+    if (!query_guest_ground_point(world, from_pos, up, 0.5f, 3.0f, g_from) ||
+        !query_guest_ground_point(world, to_pos, up, 0.5f, 3.0f, g_to)) {
+        return true;
+    }
+    const int probes =
+        std::clamp(int(std::ceil(horiz / kDirectGroundProbeSpacing)) - 1, 1, kDirectGroundMaxProbes);
+    for (int k = 1; k <= probes; ++k) {
+        const float t = float(k) / float(probes + 1);
+        const objs::Vec3 expected = {
+            g_from.x + (g_to.x - g_from.x) * t,
+            g_from.y + (g_to.y - g_from.y) * t,
+            g_from.z + (g_to.z - g_from.z) * t,
+        };
+        const objs::Vec3 probe_start = {
+            expected.x + up.x * survival_core::kDirectGroundProbeUp,
+            expected.y + up.y * survival_core::kDirectGroundProbeUp,
+            expected.z + up.z * survival_core::kDirectGroundProbeUp,
+        };
+        objs::Vec3 hit{};
+        if (!query_guest_ground_point(world, probe_start, up, 0.0f, survival_core::kDirectGroundProbeDown, hit)) {
+            break;
+        }
+        const float hit_offset =
+            (hit.x - expected.x) * up.x + (hit.y - expected.y) * up.y + (hit.z - expected.z) * up.z;
+        if (!survival_core::is_direct_ground_offset_walkable(hit_offset)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void log_verbose_survival_ai_diag(u32 world, u32 player) {
+    if (!logging::g_verbose || world < kMinValidGuestPtr || player < kMinValidGuestPtr) return;
+    const u32 now = SDL_GetTicks();
+    if (g_last_ai_diag_ticks != 0 && now - g_last_ai_diag_ticks < kVerboseAiDiagIntervalMs) return;
+    g_last_ai_diag_ticks = now;
+
+    objs::Vec3 ppos{};
+    if (!read_guest_obj_pos(player, ppos)) return;
+    static u32 act_ws_buf = 0;
+    if (!act_ws_buf) act_ws_buf = mem::data_alloc(kGuestWstringStructSize, 4);
+
+    std::string summary;
+    int count = 0;
+    for (u32 obj : objs::world_objects(world)) {
+        if (obj < kMinValidGuestPtr || !mem::range_mapped(obj, kNecromorphBehaviourOffset + 4)) continue;
+        const u32 type = mem::r32(obj + kGameObjectTypeOffset);
+        if (type < static_cast<u32>(survival_core::EnemyKind::Brute) ||
+            type > static_cast<u32>(survival_core::EnemyKind::UberSlasher) ||
+            type == static_cast<u32>(survival_core::EnemyKind::Swarm)) {
+            continue;
+        }
+        const u32 vt = mem::r32(obj);
+        if (vt < kMinValidGuestPtr || !mem::range_mapped(vt + kGameObjectVtblIsAliveSlot, 4)) continue;
+        const u32 fn_alive = mem::r32(vt + kGameObjectVtblIsAliveSlot);
+        if (fn_alive < kMinValidGuestPtr || (cpu::call(fn_alive, {obj}) & 0xffu) == 0u) continue;
+        objs::Vec3 pos{};
+        if (!read_guest_obj_pos(obj, pos)) continue;
+        const float dx = pos.x - ppos.x, dy = pos.y - ppos.y, dz = pos.z - ppos.z;
+        const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const u32 flags = mem::r32(obj + kGameObjectFlagsOffset);
+        std::string act = "?";
+        const u32 beh = mem::r32(obj + kNecromorphBehaviourOffset);
+        if (beh >= kMinValidGuestPtr && fn_behaviour_get_action_name && act_ws_buf) {
+            for (u32 off = 0; off < kGuestWstringStructSize; off += 4) mem::w32(act_ws_buf + off, 0);
+            cpu::call(fn_behaviour_get_action_name, {act_ws_buf, beh});
+            act = read_guest_wstring(act_ws_buf);
+            if (fn_wstring_dealloc) cpu::call(fn_wstring_dealloc, {act_ws_buf});
+            if (act.empty()) act = "-";
+        }
+        char entry[128];
+        std::snprintf(entry, sizeof entry, "%s[0x%x d=%.1fm (%.0f,%.0f,%.0f) f=0x%x act=%s]",
+                      count > 0 ? " " : "", type, dist, pos.x, pos.y, pos.z, flags, act.c_str());
+        summary += entry;
+        ++count;
+    }
+    if (count > 0) {
+        LOGD("[survival] ai-diag p=(%.0f,%.0f,%.0f) n=%d: %s", ppos.x, ppos.y, ppos.z, count, summary.c_str());
+    }
+}
+
 bool is_arm_bl_to(u32 call_addr, u32 target) {
     if (call_addr < kMinValidGuestPtr || !mem::range_mapped(call_addr, 4)) return false;
     const u32 insn = mem::r32(call_addr);
@@ -1201,42 +1307,39 @@ void on_chase_can_use_direct_path(cpu::Ctx& c) {
         return;
     }
 
-    if (horiz_dist > kDirectGroundCheckMinHoriz && fn_world_get_ground_point &&
-        mem::range_mapped(owner + kGameObjectWorldOffset, 4)) {
+    if (horiz_dist > kDirectGroundCheckMinHoriz && mem::range_mapped(owner + kGameObjectWorldOffset, 4)) {
         const u32 world = mem::r32(owner + kGameObjectWorldOffset);
-        objs::Vec3 g_owner{}, g_player{};
-        if (world >= kMinValidGuestPtr &&
-            query_guest_ground_point(world, pos_owner, up_owner, 0.5f, 3.0f, g_owner) &&
-            query_guest_ground_point(world, pos_player, up_owner, 0.5f, 3.0f, g_player)) {
-            const int probes =
-                std::clamp(int(std::ceil(horiz_dist / kDirectGroundProbeSpacing)) - 1, 1, kDirectGroundMaxProbes);
-            for (int k = 1; k <= probes; ++k) {
-                const float t = float(k) / float(probes + 1);
-                const objs::Vec3 expected = {
-                    g_owner.x + (g_player.x - g_owner.x) * t,
-                    g_owner.y + (g_player.y - g_owner.y) * t,
-                    g_owner.z + (g_player.z - g_owner.z) * t,
-                };
-                const objs::Vec3 probe_start = {
-                    expected.x + up_owner.x * survival_core::kDirectGroundProbeUp,
-                    expected.y + up_owner.y * survival_core::kDirectGroundProbeUp,
-                    expected.z + up_owner.z * survival_core::kDirectGroundProbeUp,
-                };
-                objs::Vec3 hit{};
-                if (!query_guest_ground_point(world, probe_start, up_owner, 0.0f,
-                                              survival_core::kDirectGroundProbeDown, hit)) {
-                    break;
-                }
-                const float hit_offset = (hit.x - expected.x) * up_owner.x + (hit.y - expected.y) * up_owner.y +
-                                         (hit.z - expected.z) * up_owner.z;
-                if (!survival_core::is_direct_ground_offset_walkable(hit_offset)) {
-                    cpu::skip_function(c, 0u);
-                    return;
-                }
-            }
+        if (!has_continuous_walkable_ground(world, pos_owner, pos_player, up_owner)) {
+            cpu::skip_function(c, 0u);
+            return;
         }
     }
     cpu::skip_function(c, 1u);
+}
+
+void on_obj_ai_can_see2(cpu::Ctx& c) {
+    // Prevent PathFollowingComponent2::followPath() from cutting corners across open chasms
+    // or pits through open railings when its 2 m lookahead target passes visibility.
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    if (c.lr() != g_follow_path_can_see2_ret) return;
+    const u32 owner = c.reg(0);
+    const u32 target_ptr = c.reg(1);
+    if (owner < kMinValidGuestPtr || target_ptr < kMinValidGuestPtr ||
+        !mem::range_mapped(owner + kGameObjectWorldOffset, 4) || !mem::range_mapped(target_ptr, 12)) {
+        return;
+    }
+    if (mem::range_mapped(owner + kGameObjectTypeOffset, 4)) {
+        const auto kind = static_cast<survival_core::EnemyKind>(mem::r32(owner + kGameObjectTypeOffset));
+        if (survival_core::is_lurker_enemy(kind)) return;
+    }
+    objs::Vec3 owner_pos{}, owner_up{};
+    if (!read_guest_obj_pos(owner, owner_pos) || !read_guest_obj_up(owner, owner_up)) return;
+    const objs::Vec3 target_pos = {objs::rf(target_ptr), objs::rf(target_ptr + 4), objs::rf(target_ptr + 8)};
+    if (!std::isfinite(target_pos.x) || !std::isfinite(target_pos.y) || !std::isfinite(target_pos.z)) return;
+    const u32 world = mem::r32(owner + kGameObjectWorldOffset);
+    if (!has_continuous_walkable_ground(world, owner_pos, target_pos, owner_up)) {
+        cpu::skip_function(c, 0u);
+    }
 }
 
 void on_pathfinder_find_shortest_path(cpu::Ctx& c) {
@@ -1330,13 +1433,20 @@ void on_pathfinder_find_shortest_path(cpu::Ctx& c) {
 
     const std::vector<bool> upper_twins = survival_core::find_upper_twin_nodes(node_positions, edges);
 
+    const u32 path_world =
+        mem::range_mapped(from_obj + kGameObjectWorldOffset, 4) ? mem::r32(from_obj + kGameObjectWorldOffset) : 0u;
+
     struct RankedNode {
         u32 addr = 0;
         float dist_sq = 0.0f;
         bool visible = false;
     };
     auto collect_candidates = [&](u32 obj, const objs::Vec3& opos, const objs::Vec3& oup) {
-        std::vector<std::pair<float, u32>> eligible;
+        struct EligNode {
+            float dist_sq = 0.0f;
+            std::size_t idx = 0;
+        };
+        std::vector<EligNode> eligible;
         eligible.reserve(nodes.size());
         for (std::size_t i = 0; i < nodes.size(); ++i) {
             if (!is_lurker && upper_twins[i]) continue;
@@ -1345,24 +1455,31 @@ void on_pathfinder_find_shortest_path(cpu::Ctx& c) {
             if (up_dot <= kPathNodeMinUpDot) continue;
             if ((cpu::call(fn_pathnode_can_connect, {n.addr, conn_type}) & 0xffu) == 0u) continue;
             const float dx = n.pos.x - opos.x, dy = n.pos.y - opos.y, dz = n.pos.z - opos.z;
-            eligible.push_back({dx * dx + dy * dy + dz * dz, n.addr});
+            eligible.push_back({dx * dx + dy * dy + dz * dz, i});
         }
         std::sort(eligible.begin(), eligible.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
+                  [](const EligNode& a, const EligNode& b) { return a.dist_sq < b.dist_sq; });
 
         std::vector<RankedNode> vis;
         std::vector<RankedNode> nonvis;
         const std::size_t check_n = std::min(eligible.size(), kMaxPathVisChecks);
         for (std::size_t i = 0; i < check_n; ++i) {
-            const float dsq = eligible[i].first;
-            const u32 naddr = eligible[i].second;
+            const float dsq = eligible[i].dist_sq;
+            const auto& n = nodes[eligible[i].idx];
             const bool can_see =
-                (cpu::call(fn_obj_ai_can_see_node, {obj, naddr, 0u, 0u, kAiCanSeeNodeMask}) & 0xffu) != 0u;
-            if (can_see) {
-                vis.push_back({naddr, dsq, true});
+                (cpu::call(fn_obj_ai_can_see_node, {obj, n.addr, 0u, 0u, kAiCanSeeNodeMask}) & 0xffu) != 0u;
+            const bool walkable =
+                is_lurker || has_continuous_walkable_ground(path_world, opos, n.pos, oup);
+            if (can_see && walkable) {
+                vis.push_back({n.addr, dsq, true});
                 if (vis.size() >= kMaxPathCandidates) break;
-            } else if (dsq <= kPathFallbackMaxDistSq && nonvis.size() < kMaxPathCandidates) {
-                nonvis.push_back({naddr, dsq, false});
+            } else if (walkable && dsq <= kPathFallbackMaxDistSq && nonvis.size() < kMaxPathCandidates) {
+                nonvis.push_back({n.addr, dsq, false});
+            }
+        }
+        if (vis.empty() && nonvis.empty()) {
+            for (std::size_t i = 0; i < std::min(eligible.size(), kMaxPathCandidates); ++i) {
+                nonvis.push_back({nodes[eligible[i].idx].addr, eligible[i].dist_sq, false});
             }
         }
         for (const auto& rn : nonvis) {
@@ -1883,6 +2000,7 @@ void install() {
     fn_pathnode_can_connect = elf::find("_ZNK8PathNode12canConnectToEN14PathConnection4TYPEE");
     fn_pathfinder_astar = elf::find(
         "_ZNK10PathFinder16findShortestPathEP8PathNodeS1_N14PathConnection4TYPEERN5eastl4listIS1_NS4_9allocatorEEE");
+    fn_behaviour_get_action_name = elf::find("_ZNK2ai9Behaviour20getCurrentActionNameEv");
 
     const std::pair<const char*, const char*> death_hooks[] = {
         {"_ZN20GameObjectNecromorph18startDeathSequenceEv", "GameObjectNecromorph::startDeathSequence"},
@@ -1929,6 +2047,18 @@ void install() {
     if (u32 fn = elf::find("_ZN2ai17ActionChasePlayer16canUseDirectPathEv")) {
         if (!cpu::hook_entry(fn, "ActionChasePlayer::canUseDirectPath", on_chase_can_use_direct_path))
             LOGW("[survival] could not hook ActionChasePlayer::canUseDirectPath");
+    }
+    if (u32 fn_can_see2 = elf::find("_ZNK10GameObject9aiCanSee2ERK9btVector3afs")) {
+        if (u32 fn_follow = elf::find("_ZN23PathFollowingComponent210followPathEiffff")) {
+            const u32 ret = fn_follow + kFollowPathAiCanSee2RetOff;
+            if (is_arm_bl_to(ret - 4u, fn_can_see2)) {
+                g_follow_path_can_see2_ret = ret;
+                if (!cpu::hook_entry(fn_can_see2, "GameObject::aiCanSee2", on_obj_ai_can_see2))
+                    LOGW("[survival] could not hook GameObject::aiCanSee2");
+            } else {
+                LOGW("[survival] PathFollowingComponent2::followPath aiCanSee2 call site did not match expected bl");
+            }
+        }
     }
     if (u32 fn = elf::find(
             "_ZNK10PathFinder16findShortestPathEPK10GameObjectS2_RN5eastl4listIP8PathNodeNS3_9allocatorEEE")) {
@@ -2219,6 +2349,7 @@ void on_level_load(const std::string& level_id) {
     g_new_best_kills = false;
     g_pending_heal_frac = 0.0f;
     g_last_ticks = SDL_GetTicks();
+    g_last_ai_diag_ticks = 0;
     g_rng.seed(g_last_ticks ^ u32(arena->number * kArenaSeedSalt));
     g_bound_world = 0;
     g_zone_addrs.clear();
@@ -2313,9 +2444,8 @@ void game_frame(u32 world, u32 player) {
     if (g_results_freeze.load(std::memory_order_relaxed)) return;
     if (!world || !player) return;
 
-    if (!g_saved_update_range_valid) {
-        apply_survival_update_range(true);
-    }
+    apply_survival_update_range(true);
+    log_verbose_survival_ai_diag(world, player);
 
     const u32 now = SDL_GetTicks();
     int dt_ms = 0;
