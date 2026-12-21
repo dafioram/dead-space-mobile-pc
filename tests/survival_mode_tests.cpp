@@ -650,6 +650,21 @@ void test_survival_ai_pathing_and_spawn_helpers() {
     require(!survival_core::is_lurker_enemy(survival_core::EnemyKind::Slasher), "Slasher is not Lurker");
     require(!survival_core::is_lurker_enemy(survival_core::EnemyKind::Brute), "Brute is not Lurker");
 
+    // Direct-chase ramp slope + chasm ground-continuity predicates
+    require(survival_core::should_allow_direct_chase(1.0f, 1.5f, 1.0f), "original <2m vertical allowed");
+    require(!survival_core::should_allow_direct_chase(10.0f, 0.0f, 0.85f), "misaligned up vector rejected");
+    require(survival_core::should_allow_direct_chase(10.0f, -3.0f, 1.0f), "Miner Threat 30% ramp allowed");
+    require(survival_core::should_allow_direct_chase(9.0f, 4.4f, 0.99f), "No Pressure 49% ramp allowed");
+    require(!survival_core::should_allow_direct_chase(2.0f, -4.0f, 1.0f), "sheer vertical drop rejected");
+    require(!survival_core::should_allow_direct_chase(20.0f, 6.0f, 1.0f), "vertical delta >= 6m rejected");
+    require(!survival_core::should_allow_direct_chase(std::nanf(""), 0.0f, 1.0f), "NaN rejected");
+    require(survival_core::is_direct_ground_offset_walkable(0.0f), "level floor hit walkable");
+    require(survival_core::is_direct_ground_offset_walkable(-0.6f), "gentle ramp curvature walkable");
+    require(survival_core::is_direct_ground_offset_walkable(0.5f), "small rise walkable");
+    require(!survival_core::is_direct_ground_offset_walkable(1.2f), "missed chasm ray (returned probe_start) rejected");
+    require(!survival_core::is_direct_ground_offset_walkable(-2.5f), "deep chasm floor drop rejected");
+    require(!survival_core::is_direct_ground_offset_walkable(std::nanf("")), "NaN ground offset rejected");
+
     // Nearest-band fallback selection (keeps large arenas from picking 60+ m far-wall spawners)
     require(survival_core::select_nearest_band_indices({}).empty(), "empty distances return empty band");
     {
@@ -666,21 +681,26 @@ void test_survival_ai_pathing_and_spawn_helpers() {
         require(exact.size() == 2 && exact[0] == 0 && exact[1] == 2, "zero slack selects exact nearest ties");
     }
 
-    // Upper-twin ceiling node detection (Miner Threat +2.73..+3.0m Lurker copy vs normal ramps)
+    // Upper-twin ceiling node detection + component propagation (catches un-twinned dspathnode_147)
     const std::vector<survival_core::PathNodePos> nodes = {
         {78.0f, 0.0f, -25.0f},   // 0: floor node
         {78.0f, 2.73f, -25.0f},  // 1: upper ceiling twin (+2.73m directly above 0)
-        {104.0f, 3.0f, -48.0f},  // 2: ramp top floor node (horizontally far from 0)
-        {104.0f, 6.0f, -48.0f},  // 3: upper ceiling twin (+3.0m directly above 2)
-        {94.0f, 0.0f, -48.0f},   // 4: ramp bottom floor node (10m horizontally from 2)
+        {88.0f, 3.0f, -25.0f},   // 2: un-twinned node in upper layer (connected to 1)
+        {104.0f, 3.0f, -48.0f},  // 3: ramp top floor node (horizontally far from 0)
+        {104.0f, 6.0f, -48.0f},  // 4: upper ceiling twin (+3.0m directly above 3)
+        {94.0f, 0.0f, -48.0f},   // 5: ramp bottom floor node (10m horizontally from 3)
     };
-    const auto upper = survival_core::find_upper_twin_nodes(nodes);
+    const std::vector<std::pair<std::size_t, std::size_t>> edges = {
+        {0, 5}, {5, 3}, {1, 2}, {2, 4},
+    };
+    const auto upper = survival_core::find_upper_twin_nodes(nodes, edges);
     require(upper.size() == nodes.size(), "upper twin mask size matches");
     require(!upper[0], "floor node 0 not marked upper");
     require(upper[1], "ceiling twin 1 marked upper");
-    require(!upper[2], "ramp top floor node 2 not marked upper");
-    require(upper[3], "ceiling twin 3 marked upper");
-    require(!upper[4], "ramp bottom floor node 4 not marked upper");
+    require(upper[2], "un-twinned upper component node 2 propagated as upper");
+    require(!upper[3], "ramp top floor node 3 not marked upper");
+    require(upper[4], "ceiling twin 4 marked upper");
+    require(!upper[5], "ramp bottom floor node 5 not marked upper");
 
     // Spawn distance tiering
     using Tier = survival_core::SpawnPoolTier;

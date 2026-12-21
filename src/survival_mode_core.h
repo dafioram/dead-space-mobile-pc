@@ -60,7 +60,39 @@ struct PathNodePos {
 inline constexpr float kUpperTwinMaxHorizDist = 1.0f;
 inline constexpr float kUpperTwinMinVertGap = 2.0f;
 
-inline std::vector<bool> find_upper_twin_nodes(const std::vector<PathNodePos>& nodes) {
+// Survival direct-chase ramp & ground-continuity predicates.
+// Native ActionChasePlayer::canUseDirectPath() requires |dy| < 2.0 m and never checks for
+// floor gaps, so enemies stall on 3 m ramps while still charging straight into open railings
+// across same-height chasms. Pairing walkable-ramp relaxation (< 6 m, <= 0.65 rise/run) with
+// a ground-continuity ray probe solves both.
+inline constexpr float kDirectChaseMinUpDot = 0.9f;
+inline constexpr float kDirectChaseNativeVertDelta = 2.0f;
+inline constexpr float kDirectChaseMaxRampVertDelta = 6.0f;
+inline constexpr float kDirectChaseMaxRampSlope = 0.65f;
+inline constexpr float kDirectChaseMinHorizForRamp = 0.5f;
+inline constexpr float kDirectGroundProbeUp = 1.2f;
+inline constexpr float kDirectGroundProbeDown = 2.7f;
+inline constexpr float kDirectGroundMaxDrop = -1.1f;
+inline constexpr float kDirectGroundMaxRise = 0.85f;
+
+inline bool should_allow_direct_chase(float horiz_dist, float vert_delta, float up_dot) {
+    if (!std::isfinite(horiz_dist) || !std::isfinite(vert_delta) || !std::isfinite(up_dot)) return false;
+    if (up_dot <= kDirectChaseMinUpDot) return false;
+    const float abs_v = std::fabs(vert_delta);
+    if (abs_v < kDirectChaseNativeVertDelta) return true;
+    if (abs_v >= kDirectChaseMaxRampVertDelta) return false;
+    if (horiz_dist < kDirectChaseMinHorizForRamp) return false;
+    return (abs_v / horiz_dist) <= kDirectChaseMaxRampSlope;
+}
+
+inline bool is_direct_ground_offset_walkable(float hit_offset_along_up) {
+    return std::isfinite(hit_offset_along_up) && hit_offset_along_up >= kDirectGroundMaxDrop &&
+           hit_offset_along_up <= kDirectGroundMaxRise;
+}
+
+inline std::vector<bool> find_upper_twin_nodes(
+    const std::vector<PathNodePos>& nodes,
+    const std::vector<std::pair<std::size_t, std::size_t>>& edges = {}) {
     std::vector<bool> upper(nodes.size(), false);
     const float max_h_sq = kUpperTwinMaxHorizDist * kUpperTwinMaxHorizDist;
     for (std::size_t i = 0; i < nodes.size(); ++i) {
@@ -73,6 +105,29 @@ inline std::vector<bool> find_upper_twin_nodes(const std::vector<PathNodePos>& n
             if (dx * dx + dz * dz <= max_h_sq) {
                 upper[i] = true;
                 break;
+            }
+        }
+    }
+    if (!edges.empty()) {
+        std::vector<std::vector<std::size_t>> adj(nodes.size());
+        for (const auto& [u, v] : edges) {
+            if (u < nodes.size() && v < nodes.size() && u != v) {
+                adj[u].push_back(v);
+                adj[v].push_back(u);
+            }
+        }
+        std::vector<std::size_t> stack;
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            if (upper[i]) stack.push_back(i);
+        }
+        while (!stack.empty()) {
+            const std::size_t cur = stack.back();
+            stack.pop_back();
+            for (const std::size_t nxt : adj[cur]) {
+                if (!upper[nxt]) {
+                    upper[nxt] = true;
+                    stack.push_back(nxt);
+                }
             }
         }
     }
