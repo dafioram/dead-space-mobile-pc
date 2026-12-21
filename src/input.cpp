@@ -1158,6 +1158,19 @@ bool block_scripted_pointer() {
                                     mem::r32(player + 0x1b4));
 }
 
+bool cutscene_active() {
+    if (dialog_open()) return false;
+    u32 hud = g_hud;
+    if (hud && hud_live() && fn_is_paused && fn_in_rig && fn_in_pause_menu &&
+        ((cpu::call(fn_is_paused, {hud}) & 0xff) || (cpu::call(fn_in_rig, {hud}) & 0xff) ||
+         (cpu::call(fn_in_pause_menu, {hud}) & 0xff)))
+        return false;
+    if (cinematic_playing() || tracked_cinematic_active()) return true;
+    return block_scripted_pointer();
+}
+
+bool g_cutscene_hid_cursor = false;
+
 void clear_pending_gameplay_input() {
     g_look_dx = g_look_dy = 0;
     std::memset(g_smooth_x, 0, sizeof g_smooth_x);
@@ -1190,7 +1203,9 @@ void set_gameplay_capture(bool want) {
              mem::r32(hud + 0x2a4), mem::r8(hud + 0x2a8), mem::r32(player + kPlayerStateOffset),
              mem::r32(player + 0x1b4), g_input_epoch.load());
     g_mouse_captured = want;
-    SDL_ShowCursor(want || g_pad_active ? SDL_DISABLE : SDL_ENABLE);
+    const bool hide = should_hide_cursor(want, g_pad_active, cutscene_active(), g_keys[SDL_SCANCODE_LALT], true);
+    SDL_ShowCursor(hide ? SDL_DISABLE : SDL_ENABLE);
+    g_cutscene_hid_cursor = !want && !g_pad_active && hide;
     if (!want) {
         // The old queued stop was rejected once a menu owned input. Cancellation
         // now uses game-thread delivery state independently of this queue. Also
@@ -1720,7 +1735,8 @@ bool pad_event(const SDL_Event& e) {
             open_fallback_controller(e.cdevice.which);
             refresh_pad_capabilities();
             LOGI("input: controller disconnected");
-            if (!g_mouse_captured) SDL_ShowCursor(SDL_ENABLE);
+            if (!should_hide_cursor(g_mouse_captured, false, cutscene_active(), g_keys[SDL_SCANCODE_LALT], true))
+                SDL_ShowCursor(SDL_ENABLE);
         }
         return true;
     case SDL_CONTROLLERBUTTONDOWN:
@@ -1783,10 +1799,14 @@ bool event(const SDL_Event& e, SDL_Window* win) {
     if ((e.type == SDL_KEYDOWN && e.key.keysym.unused != kSynth) || e.type == SDL_MOUSEBUTTONDOWN ||
         (e.type == SDL_MOUSEMOTION && std::abs(e.motion.xrel) + std::abs(e.motion.yrel) > 6)) {
         g_pad_active = false;
-        // In menus, mouse input makes the cursor visible again.
-        if (!g_mouse_captured && (e.type == SDL_MOUSEBUTTONDOWN ||
-            (e.type == SDL_MOUSEMOTION && std::abs(e.motion.xrel) + std::abs(e.motion.yrel) > 6)))
+        // In menus, mouse input makes the cursor visible again (not during cutscenes).
+        const bool focused = !win || (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0;
+        if (!should_hide_cursor(g_mouse_captured, false, cutscene_active(), g_keys[SDL_SCANCODE_LALT], focused) &&
+            (e.type == SDL_MOUSEBUTTONDOWN ||
+             (e.type == SDL_MOUSEMOTION && std::abs(e.motion.xrel) + std::abs(e.motion.yrel) > 6))) {
             SDL_ShowCursor(SDL_ENABLE);
+            g_cutscene_hid_cursor = false;
+        }
     }
     if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
         SDL_Scancode sc = e.key.keysym.scancode;
@@ -1932,15 +1952,19 @@ bool frame(SDL_Window* win) {
     }
     const bool* ks = g_keys;
     // holding Left Alt frees the cursor so it can be used as a touch pointer
-    bool want = should_capture_gameplay(gameplay_active(), ks[SDL_SCANCODE_LALT],
-                                       (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0, g_test);
+    const bool focused = (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    bool want = should_capture_gameplay(gameplay_active(), ks[SDL_SCANCODE_LALT], focused, g_test);
     set_gameplay_capture(want);
-    // Cursor visibility: always hidden during gameplay; in menus hidden when a controller is active,
-    // visible only when the mouse was last used (SDL_ShowCursor is called from event() on mouse input).
-    if (g_mouse_captured) {
+    // Cursor visibility: hidden during gameplay, controller use, and cutscenes;
+    // restored immediately if a cutscene ends into a menu or Left Alt is held.
+    const bool hide_cursor = should_hide_cursor(g_mouse_captured, g_pad_active, cutscene_active(),
+                                                ks[SDL_SCANCODE_LALT], focused);
+    if (hide_cursor) {
         SDL_ShowCursor(SDL_DISABLE);
-    } else if (g_pad_active) {
-        SDL_ShowCursor(SDL_DISABLE);
+        g_cutscene_hid_cursor = !g_mouse_captured && !g_pad_active;
+    } else if (g_cutscene_hid_cursor) {
+        SDL_ShowCursor(SDL_ENABLE);
+        g_cutscene_hid_cursor = false;
     }
     if (!g_mouse_captured) {
         // menus: the left stick moves the highlight like the D-pad (with repeat)

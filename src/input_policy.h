@@ -210,4 +210,12 @@ inline bool slash_action_allowed(bool query_available, bool can_slash) {
     return !query_available || can_slash;
 }
 
+// Keep the OS cursor hidden during gameplay capture, controller navigation, and
+// noninteractive cutscenes/scripted sequences (unless Left Alt frees it or focus
+// is lost). Menus, benches, stores, and dialogs keep the cursor visible.
+inline bool should_hide_cursor(bool mouse_captured, bool pad_active, bool cutscene_active,
+                               bool free_cursor, bool focused) {
+    return mouse_captured || pad_active || (cutscene_active && focused && !free_cursor);
+}
+
 }  // namespace input

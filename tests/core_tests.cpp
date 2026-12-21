@@ -1069,6 +1069,17 @@ void test_grapple_start_recovery() {
             "melee must be allowed when canSlash() is true");
     require(input::slash_action_allowed(false, false),
             "melee fails open if the native canSlash query symbol is absent");
+    require(input::should_hide_cursor(false, false, true, false, true),
+            "cursor stays hidden during focused cutscenes");
+    require(!input::should_hide_cursor(false, false, true, true, true),
+            "Left Alt still reveals cursor during cutscenes");
+    require(!input::should_hide_cursor(false, false, true, false, false),
+            "unfocused window does not hide cursor during cutscenes");
+    require(!input::should_hide_cursor(false, false, false, false, true),
+            "menus keep cursor visible when mouse is active");
+    require(input::should_hide_cursor(true, false, false, false, true) &&
+                input::should_hide_cursor(false, true, false, false, true),
+            "gameplay capture and controller navigation keep cursor hidden");
 
     input::GrappleStartRecovery recovery;
     // Never triggers while either intro animation is still playing, even across long ambush sequences.
