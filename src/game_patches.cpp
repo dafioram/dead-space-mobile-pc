@@ -1600,6 +1600,23 @@ void install() {
         }
     }
     floor_drop_fixes::install();
+    // Silence bogus "Health Low" / "Health Critical" voice cues during save/NG+ load:
+    // GameObjectPlayable::fromSerialized restores saved health via setHealth(saved, false)
+    // right after init() sets health to 100% (and right before NG+ resets it back to 100%).
+    if (const u32 f_set_health = elf::find("_ZN18GameObjectPlayable9setHealthEfa"),
+        f_from_ser = elf::find("_ZN18GameObjectPlayable14fromSerializedERN2im13serialization6ObjectEN8SaveGame8SaveTypeE");
+        f_set_health && f_from_ser) {
+        static u32 g_health_restore_lr = 0;
+        const u32 site = f_from_ser + 0x11c8u;  // 0x19d508: mov r2, #0; bl setHealth
+        if (mem::range_mapped(site, 8) && mem::r32(site) == 0xe3a02000u && mem::r32(site + 4) == 0xebffc630u) {
+            g_health_restore_lr = site + 8u;
+            if (cpu::hook_entry(f_set_health, "GameObjectPlayable::setHealth", [](cpu::Ctx& c) {
+                    if (c.lr() == g_health_restore_lr) c.set_reg(2, 1u);  // silent = true
+                })) {
+                LOGI("audio fix: silenced low-health voice cue during save/NG+ load");
+            }
+        }
+    }
     // PortalCulling::updateViewCulling, after its updateCurrentSector call (this exact build)
     const u32 fn_update_view_culling =
         elf::find("_ZN13PortalCulling17updateViewCullingERKN5eastl10shared_ptrI16CameraControllerNS0_9allocatorENS0_"
