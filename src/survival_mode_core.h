@@ -90,6 +90,16 @@ inline bool is_direct_ground_offset_walkable(float hit_offset_along_up) {
            hit_offset_along_up <= kDirectGroundMaxRise;
 }
 
+// Normalizes PathNode lookup names from MapData::PathConnectionStruct.
+// Android's basename helper checks `slash_idx > 0` instead of `>= 0`, which works for campaign
+// paths like "/paths/nodes/PathNode9_71" but leaves a leading '/' on iPad Survival root-level
+// paths like "/dspathnode_38", causing PathFinder::findNode() to miss every connection.
+inline std::string_view normalize_path_node_lookup_name(std::string_view name) {
+    const std::size_t slash = name.rfind('/');
+    if (slash == std::string_view::npos) return name;
+    return name.substr(slash + 1u);
+}
+
 inline std::vector<bool> find_upper_twin_nodes(
     const std::vector<PathNodePos>& nodes,
     const std::vector<std::pair<std::size_t, std::size_t>>& edges = {}) {

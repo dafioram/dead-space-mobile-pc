@@ -665,6 +665,15 @@ void test_survival_ai_pathing_and_spawn_helpers() {
     require(!survival_core::is_direct_ground_offset_walkable(-2.5f), "deep chasm floor drop rejected");
     require(!survival_core::is_direct_ground_offset_walkable(std::nanf("")), "NaN ground offset rejected");
 
+    // iPad root-level PathNode lookup normalization ("/dspathnode_38" -> "dspathnode_38")
+    require(survival_core::normalize_path_node_lookup_name("/dspathnode_38") == "dspathnode_38",
+            "leading slash stripped for iPad root-level PathNode refs");
+    require(survival_core::normalize_path_node_lookup_name("/paths/nodes/PathNode9_71") == "PathNode9_71",
+            "nested path stripped to basename");
+    require(survival_core::normalize_path_node_lookup_name("dspathnode_38") == "dspathnode_38",
+            "plain node name unchanged");
+    require(survival_core::normalize_path_node_lookup_name("").empty(), "empty lookup name unchanged");
+
     // Nearest-band fallback selection (keeps large arenas from picking 60+ m far-wall spawners)
     require(survival_core::select_nearest_band_indices({}).empty(), "empty distances return empty band");
     {
