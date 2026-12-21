@@ -107,7 +107,7 @@ const Command kCommands[] = {
     {"/god", "", "toggle god mode (no damage)"},
     {"/bandana", "", "toggle infinite ammo"},
     {"/level_", "MAP", "load a level, e.g. /level_01_gov_02"},
-    {"/survival", "", "list iPad Survival arenas and best records (or press F4)"},
+    {"/survival", "", "list iPad Survival arenas and best records"},
     {"/survival_", "N", "launch iPad Survival arena 1-4 (requires --ipa; story saves protected)"},
     {"/kill", "", "kill the player"},
     {"/credits_", "AMOUNT", "set credits (not add); can autosave"},

@@ -746,6 +746,163 @@ void test_survival_ai_pathing_and_spawn_helpers() {
             "3m in narrow [0,5] stays InRange");
 }
 
+void test_retail_select_layouts_and_results_stats() {
+    // 1. Arena & Chapter thumbnails and pagination helpers
+    require(std::string(survival_core::kArenas[1].title) == "The Boom Room", "arena 2 retail title");
+    for (const auto& a : survival_core::kArenas) {
+        require(a.thumbnail && std::string(a.thumbnail).rfind("checkpoints/07_survival_", 0) == 0,
+                "survival arena thumbnail path");
+    }
+    for (const auto& ch : survival_core::kChapters) {
+        require(ch.thumbnail && std::string(ch.thumbnail) == std::string("checkpoints/") + ch.level_id + ".tif",
+                "chapter thumbnail matches level_id");
+    }
+    require(survival_core::select_page_count(4) == 2, "4 survival arenas -> 2 pages");
+    require(survival_core::select_page_count(12) == 6, "12 chapters -> 6 pages");
+    require(survival_core::select_item_index(1, 0) == 2 && survival_core::select_item_index(1, 1) == 3,
+            "page 1 maps to items 2 and 3");
+
+    // 2. Per-enemy Normal/Uber kill breakdown, best combo, and limb dismemberment bonus
+    survival_core::ScenePlan plan;
+    plan.zones.push_back({"z0", "S01", "", "slasher", 0.0f, 50.0f, 1});
+    survival_core::WaveSpec w;
+    w.actor_name = "w1";
+    w.zone_indices = {0};
+    plan.waves.push_back(w);
+    survival_core::Scheduler sched;
+    sched.reset(plan, survival_core::Mode::Endless);
+
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    sched.record_kill(survival_core::EnemyKind::UberSlasher);
+    sched.record_kill(survival_core::EnemyKind::Lurker);
+    sched.record_kill(survival_core::EnemyKind::UberLurker);
+    sched.record_kill(survival_core::EnemyKind::Exploder);
+    sched.record_kill(survival_core::EnemyKind::UberExploder);
+    sched.record_kill(survival_core::EnemyKind::Pregnant);
+    sched.record_kill(survival_core::EnemyKind::UberPregnant);
+    sched.record_kill(survival_core::EnemyKind::Swarm);
+    sched.record_kill(survival_core::EnemyKind::Brute);
+    sched.record_kill(survival_core::EnemyKind::UberBrute);
+    const auto& kb = sched.kill_breakdown();
+    require(kb.slashers == 1 && kb.uber_slashers == 1, "slasher normal/uber split");
+    require(kb.lurkers == 1 && kb.uber_lurkers == 1, "lurker normal/uber split");
+    require(kb.exploders == 1 && kb.uber_exploders == 1, "exploder normal/uber split");
+    require(kb.pregnants == 1 && kb.uber_pregnants == 1, "pregnant normal/uber split");
+    require(kb.swarms == 1 && kb.uber_swarms == 0, "swarm normal/uber split");
+    require(kb.brutes == 1 && kb.uber_brutes == 1, "brute normal/uber split");
+    require(sched.best_combo() == 11, "best combo tracks max unbroken streak");
+
+    const int score_before_limbs = sched.score();
+    sched.record_limb_dismemberment(3);
+    require(sched.limb_dismemberments() == 3, "limb dismemberment count tracked");
+    require(sched.limb_bonus_score() == 3 * survival_core::Scheduler::kLimbDismemberBonusScore,
+            "limb bonus score computed");
+    require(sched.score() == score_before_limbs + sched.limb_bonus_score(), "limb bonus added to total score");
+
+    // 3. Retail Select layout patcher (WINDOW_CONTENT, 2-card panes, BTN_REGION, ICON/ICON_LOCK)
+    sbin::Database db = build_empty_db({
+        {"Layout", {{"layoutId", 13, 0}, {"entities", 17, 4}}},
+        {"Entity", {{"entityName", 13, 0}, {"layout", 13, 2}, {"image", 13, 4}, {"isVisible", 9, 6}, {"vertices", 17, 8}}},
+        {"Vertex", {{"x", 10, 0}, {"y", 10, 4}, {"anchorx", 10, 8}, {"anchory", 10, 12}}},
+    });
+    const uint16_t s_lay = uint16_t(db.find_struct("Layout"));
+    const uint16_t s_ent = uint16_t(db.find_struct("Entity"));
+    const uint16_t s_vtx = uint16_t(db.find_struct("Vertex"));
+
+    auto add_rect = [&](float x0, float y0, float x1, float y1) {
+        Bytes vb(32, 0);
+        put(vb, 0, x0);
+        put(vb, 4, y0);
+        put(vb, 16, x1);
+        put(vb, 20, y1);
+        return int32_t(db.add_array(16, s_vtx, 2, vb));
+    };
+    auto make_ent = [&](const char* name, const char* lay, const char* img, uint8_t vis, int32_t vref) {
+        Bytes e(size_t(db.struct_size(s_ent)), 0);
+        if (name && *name) put(e, 0, db.add_string(name));
+        if (lay && *lay) put(e, 2, db.add_string(lay));
+        if (img && *img) put(e, 4, db.add_string(img));
+        e[6] = vis;
+        put(e, 8, vref);
+        return e;
+    };
+    auto add_layout = [&](const char* lid, const std::vector<Bytes>& ents) {
+        Bytes arr;
+        for (const auto& e : ents) arr.insert(arr.end(), e.begin(), e.end());
+        const int32_t earr = int32_t(db.add_array(16, s_ent, uint32_t(ents.size()), arr));
+        Bytes l(size_t(db.struct_size(s_lay)), 0);
+        put(l, 0, db.add_string(lid));
+        put(l, 4, earr);
+        db.add_struct_object(s_lay, l);
+    };
+
+    add_layout("UI_SURVIVAL_SELECT_ENDLESS",
+               {make_ent("SURVIVAL_ENDLESS_WINDOW", "UI_SURVIVAL_SELECT_ENDLESS_WINDOW", "", 1, add_rect(0, 0, 0, 1)),
+                make_ent("BTN_ARROW_LEFT", "UI_BUTTON_ARROW_LEFT", "", 1, add_rect(17, 122, 52, 147)),
+                make_ent("BTN_ARROW_RIGHT", "UI_BUTTON_ARROW_RIGHT", "", 1, add_rect(-52, 122, -17, 147))});
+    add_layout("UI_CHAPTER_SELECT",
+               {make_ent("SURVIVAL_CHAPTER_WINDOW", "UI_CHAPTER_SELECT_WINDOW", "", 1, add_rect(-1, 0, 1, 2)),
+                make_ent("BTN_ARROW_LEFT", "UI_BUTTON_ARROW_LEFT", "", 1, add_rect(17, 122, 52, 147)),
+                make_ent("BTN_ARROW_RIGHT", "UI_BUTTON_ARROW_RIGHT", "", 1, add_rect(-52, 122, -17, 147))});
+    add_layout("UI_SURVIVAL_RESULTS_ENDLESS",
+               {make_ent("RESULTS_ENDLESS", "UI_SURVIVAL_RESULTS_FRAME_ENDLESS", "", 1, add_rect(-1, -1, 0, 0))});
+    add_layout("UI_SURVIVAL_MAIN", {make_ent("BTN_REGION", "", "", 1, add_rect(1, 1, 0, 0))});
+    add_layout("UI_CHAPTER_MAIN", {make_ent("BTN_REGION", "", "", 1, add_rect(0, 0, 0, 0))});
+    add_layout("UI_SURVIVAL_ON", {make_ent("ICON", "", "framework_mainmenu/prfl_icon.tif", 1, add_rect(0, 0, 10, 10))});
+    add_layout("UI_CHAPTER_ON", {make_ent("", "", "icons/icon_lock.tif", 1, add_rect(0, 0, 10, 10))});
+
+    require(survival_core::patch_retail_select_layouts(db), "patch_retail_select_layouts succeeds");
+
+    sbin::Database verify;
+    require(verify.parse(db.serialize()), "patched select layouts parse cleanly");
+    const int vs_lay = verify.find_struct("Layout");
+    const int vs_ent = verify.find_struct("Entity");
+    const int vs_vtx = verify.find_struct("Vertex");
+    const int o_lid = verify.field_offset(vs_lay, "layoutId");
+    const int o_ents = verify.field_offset(vs_lay, "entities");
+    const int o_ename = verify.field_offset(vs_ent, "entityName");
+    const int o_elay = verify.field_offset(vs_ent, "layout");
+    const int o_evis = verify.field_offset(vs_ent, "isVisible");
+    const int o_everts = verify.field_offset(vs_ent, "vertices");
+    const int o_vx = verify.field_offset(vs_vtx, "x");
+    const int o_vax = verify.field_offset(vs_vtx, "anchorx");
+
+    int checked = 0;
+    for (size_t i = 0; i < verify.object_count(); ++i) {
+        if (verify.kind(i) != 0 || int(verify.struct_of(i)) != vs_lay) continue;
+        const std::string lid = verify.string(get<uint16_t>(verify.body(i) + o_lid));
+        const size_t earr = size_t(get<int32_t>(verify.body(i) + o_ents));
+        const uint32_t ecnt = verify.array_count(earr);
+        const uint32_t estride = verify.array_stride(earr);
+        const uint8_t* eb = verify.body(earr);
+        if (lid == "UI_SURVIVAL_SELECT_ENDLESS" || lid == "UI_CHAPTER_SELECT") {
+            require(ecnt == 5, "root select layout has HEADER_MAIN + 2 cards + 2 page arrows");
+            require(verify.string(get<uint16_t>(eb + o_ename)) == "HEADER_MAIN", "window replaced with HEADER_MAIN");
+            require(verify.string(get<uint16_t>(eb + o_elay)) == "UI_HEADER_MAIN", "HEADER_MAIN uses UI_HEADER_MAIN");
+            require(verify.string(get<uint16_t>(eb + estride + o_ename)) == "BTN_CARD_0", "card 0 inserted after header");
+            require(verify.string(get<uint16_t>(eb + 2 * estride + o_ename)) == "BTN_CARD_1", "card 1 inserted after header");
+            require(verify.string(get<uint16_t>(eb + 3 * estride + o_ename)) == "BTN_PAGE_LEFT", "left arrow renamed to BTN_PAGE_LEFT");
+            require(verify.string(get<uint16_t>(eb + 4 * estride + o_ename)) == "BTN_PAGE_RIGHT", "right arrow renamed to BTN_PAGE_RIGHT");
+            ++checked;
+        } else if (lid == "UI_SURVIVAL_RESULTS_ENDLESS") {
+            const size_t varr = size_t(get<int32_t>(eb + o_everts));
+            const uint8_t* vb = verify.body(varr);
+            require(std::fabs(get<float>(vb + o_vx) - (-240.0f)) < 0.01f &&
+                        std::fabs(get<float>(vb + o_vax) - 0.5f) < 0.01f,
+                    "RESULTS_ENDLESS horizontally center-anchored");
+            ++checked;
+        } else if (lid == "UI_SURVIVAL_ON") {
+            require(eb[o_evis] == 0, "placeholder ICON hidden on UI_SURVIVAL_ON");
+            ++checked;
+        } else if (lid == "UI_CHAPTER_ON") {
+            require(verify.string(get<uint16_t>(eb + o_ename)) == "ICON_LOCK", "lock icon named ICON_LOCK");
+            require(eb[o_evis] == 0, "layout ICON_LOCK hidden by default");
+            ++checked;
+        }
+    }
+    require(checked == 5, "all 5 select/results layout assertions verified");
+}
+
 }  // namespace
 
 int main() {
@@ -759,6 +916,7 @@ int main() {
     test_survival_credits_accrual_and_reset();
     test_patch_android_play_layout();
     test_survival_ai_pathing_and_spawn_helpers();
+    test_retail_select_layouts_and_results_stats();
     std::cout << "survival_mode_tests passed\n";
     return 0;
 }

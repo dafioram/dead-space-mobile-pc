@@ -461,6 +461,9 @@ bool patch_layouts(sbin::Database& db) {
     if (!survival::available() && survival_core::patch_android_play_layout(db)) {
         LOGI("menu patch: Android-only UI_PLAY configured for Story and Chapter Select");
     }
+    if (survival_core::patch_retail_select_layouts(db)) {
+        LOGI("menu patch: retail 2-card Survival and Chapter Select layouts configured");
+    }
     return added > 0;
 }
 

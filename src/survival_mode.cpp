@@ -49,19 +49,26 @@ enum class SpawnZoneState : u32 {
     Finished = 4,
 };
 
-// Native LayerMainMenu::State values (0x0b is an unused slot where iPad's UI_PLAY lived).
+// Native LayerMainMenu::State values (verified in LayerMainMenu::stateToTag).
 enum class MainMenuState : u32 {
+    MainMenu = 0x07u,
     Profile = 0x08u,
     Difficulty = 0x0au,
-    PlayModeSelect = 0x0bu,
+    PlayModeSelect = 0x0bu,         // UI_PLAY
+    SurvivalSelectTimed = 0x0cu,    // UI_SURVIVAL_SELECT_TIMED
+    SurvivalSelectEndless = 0x0du,  // UI_SURVIVAL_SELECT_ENDLESS
+    ChapterSelect = 0x0eu,          // UI_CHAPTER_SELECT
     ContinueCompleted = 0x10u,
     ContinueStory = 0x11u,
 };
 
-// Native SmallButton::IconType values (verified in LayoutWidget::getLayoutWidget).
+// Native SmallButton::IconType values (verified in SmallButton::C1 / SmallButton::setIcon).
 enum class SmallButtonIcon : u32 {
+    Close = 0u,
     Ok = 1u,
+    Home = 2u,
     Back = 3u,
+    Reset = 4u,
 };
 
 enum class PlayModeChoice : int {
@@ -71,13 +78,6 @@ enum class PlayModeChoice : int {
     Timed = 3,
 };
 
-enum class PickerKind : int {
-    None = 0,
-    Endless = 1,
-    Timed = 2,
-    Chapter = 3,
-};
-
 // Native SaveGame::SaveType values (verified in SaveGame::getSaveType / GameWorld::initObjects).
 enum class SaveType : u32 {
     None = 0u,
@@ -85,13 +85,20 @@ enum class SaveType : u32 {
     Checkpoint = 2u,  // Restore checkpoint transform, actors, objectives, and triggers
 };
 
-// Native LayerGameWorld fade-out action enum (verified in LayerGameWorld::onFadeOutFinished).
-enum class GameWorldFadeAction : u32 {
+// Native LayerGameWorld::State values (verified in LayerGameWorld::stateTransition / onFadeOutFinished).
+enum class GameWorldState : u32 {
+    FadeIn = 1u,
+    Playing = 2u,
+    EndScreenFadeIn = 3u,
+    DeadScreen = 4u,
+    SurvivalResults = 6u,
     QuitToMainMenu = 7u,
     EndLevel = 8u,
     RestartCheckpoint = 9u,
     RestartLevel = 10u,
     StartCredits = 11u,
+    SurvivalHome = 12u,
+    SurvivalLevels = 13u,
 };
 
 // Native Item::Type values relevant to Survival starter ammo.
@@ -169,18 +176,34 @@ constexpr float kSurvivalUpdateRangeMeters = 120.0f;
 constexpr u32 kGameWorldPathFinderOffset = 0x360u;
 constexpr u32 kMainMenuStateOffset = 0x4cu;
 constexpr u32 kMainMenuStateTimeOffset = 0x50u;
+constexpr u32 kMainMenuLayoutOffset = 0x160u;
 constexpr u32 kMainMenuSelectedProfileOffset = 0x1bcu;
+constexpr u32 kMainMenuCameraAnimOffset = 0x1c0u;
+constexpr u32 kMainMenuCheckpointsPackOffset = 0x1c4u;
 constexpr u32 kSaveGameChapterReplayOffset = 0xe2u;
-constexpr u32 kGameWorldFadeActionOffset = 0x16a0u;
+constexpr u32 kGameWorldStateOffset = 0x16a0u;
+constexpr u32 kGameWorldFogOffset = 0x1754u;
+constexpr u32 kGameWorldStateTransGetLayoutOff = 0x144u;  // 0x0b42c0 - 0x0b417c
+constexpr u32 kGameWorldStateTransBtnNoOff = 0x3c8u;      // 0x0b4544 - 0x0b417c
+constexpr u32 kWidgetHandlerTexturePackOffset = 0x68u;
+constexpr u32 kWidgetHandlerLayoutOffset = 0x74u;
+constexpr u32 kLayoutWidgetSubLayoutOffset = 0x38u;
 constexpr u32 kLayoutIdOffset = 0x10u;
+constexpr u32 kLayoutAlphaOffset = 0x24u;
+constexpr u32 kEntityVisibleOffset = 0x54u;
+constexpr u32 kEntityVtblGetRectSlot = 0x30u;
 constexpr u32 kSubLayoutLayoutOffset = 0x6cu;
 constexpr u32 kStringIdEventNameOffset = 0x08u;
 constexpr u32 kGameAllocatorAllocSlot = 0x0cu;
 constexpr u32 kLargeButtonSize = 0x164u;
 constexpr u32 kStretchButtonSize = 0x104u;
 constexpr u32 kSmallButtonSize = 0x164u;
+constexpr u32 kArrowButtonSize = 0xd4u;
+constexpr u32 kBackgroundFogSize = 0xacu;
 constexpr u32 kAllocatorDefaultAlign = 4u;
 constexpr u32 kGuestWstringStructSize = 0x18u;
+constexpr u32 kSpriteGraphicsAlphaBlend = 0x40u;
+constexpr float kChapterLockIconSize = 42.0f;
 constexpr u32 kTimedLowClockWarningMs = 30000u;
 constexpr int kProfileSlotCount = 3;
 constexpr int kNoProfileSelected = -1;
@@ -202,6 +225,8 @@ std::array<bool, 4> g_arena_present{};
 int g_arena_count = 0;
 std::string g_ipad_level_index_path;
 std::string g_ipad_ui_frontend_path;
+std::string g_ipad_ui_ingame_path;
+std::string g_ipad_checkpoints_path;
 int g_startup_arena = 0;
 
 std::mutex g_mu;
@@ -210,8 +235,6 @@ std::atomic<bool> g_pending_survival{false};
 std::atomic<bool> g_results_freeze{false};
 std::atomic<bool> g_chapter_replay_active{false};
 std::atomic<bool> g_pending_chapter_replay{false};
-std::atomic<int> g_picker_kind{static_cast<int>(PickerKind::None)};
-int g_picker_cursor = 0;
 int g_unlocked_chapters = 1;
 int g_selected_profile_slot = kNoProfileSelected;
 
@@ -225,11 +248,6 @@ bool g_gameplay_started = false;
 bool g_best_updated = false;
 bool g_credits_banked = false;
 int g_survival_credit_slot = kNoProfileSelected;
-int g_last_banked_credits = 0;
-int g_last_banked_slot_total = 0;
-bool g_new_best_time = false;
-bool g_new_best_score = false;
-bool g_new_best_kills = false;
 bool g_story_credits_applied = false;
 int g_story_credits_applied_slot = kNoProfileSelected;
 int g_story_credits_applied_amount = 0;
@@ -250,21 +268,33 @@ survival_core::Mode g_pending_launch_mode = survival_core::Mode::Endless;
 std::string g_pending_launch_chapter;
 std::string g_pending_chapter_level;
 std::string g_active_chapter_level;
-bool g_pending_retry = false;
-bool g_pending_quit_to_menu = false;
-bool g_quitting_to_menu = false;
+bool g_pending_results_replay = false;
 u32 g_layer_game_world = 0;
 bool g_saved_update_range_valid = false;
 u32 g_saved_update_range_bits = 0;
-std::atomic<bool> g_pending_play_menu_back{false};
+std::atomic<bool> g_pending_menu_back{false};
 
-// Native UI_PLAY state (accessed only on the guest main thread).
+// Native UI_PLAY + retail Select menu state (accessed only on the guest main thread).
 u32 g_main_menu = 0;
 std::array<u32, 4> g_play_mode_btns{};  // Story, Chapter, Endless, Timed LargeButton*
 u32 g_play_info_sublayout = 0;
 PlayModeChoice g_play_mode_selected = PlayModeChoice::Story;
 bool g_play_menu_needs_init = false;
-std::atomic<bool> g_on_play_menu{false};
+MainMenuState g_active_select_state = MainMenuState::MainMenu;
+int g_select_page = 0;
+int g_select_item = 0;
+std::array<u32, survival_core::kCardsPerPage> g_select_card_btns{};
+std::array<u32, survival_core::kCardsPerPage> g_select_card_entities{};
+u32 g_select_arrow_left_btn = 0;
+u32 g_select_arrow_left_ent = 0;
+u32 g_select_arrow_right_btn = 0;
+u32 g_select_arrow_right_ent = 0;
+u32 g_select_ok_btn = 0;
+bool g_select_needs_init = false;
+u32 g_return_to_menu_state = 0;  // Non-zero when BTN_LEVELS on Survival Results returns to Select
+int g_return_to_arena_idx = 0;
+int g_return_to_menu_stage = 0;  // 1: trigger Profile camera pan from MainMenu, 2: enter Select on arrival
+std::atomic<bool> g_on_custom_menu{false};
 
 // Cached guest function addresses resolved in install().
 u32 fn_spawnzone_spawn = 0;
@@ -292,16 +322,36 @@ u32 fn_stretch_btn_ctor = 0;
 u32 fn_stretch_btn_set_text = 0;
 u32 fn_small_btn_ctor = 0;
 u32 fn_small_btn_set_icon = 0;
+u32 fn_arrow_btn_ctor = 0;
+u32 fn_bg_fog_ctor = 0;
+u32 fn_sp_widget_default_ctor = 0;
 u32 fn_sp_widget_from_large = 0;
 u32 fn_sp_widget_from_stretch = 0;
 u32 fn_sp_widget_from_small = 0;
+u32 fn_sp_fog_dtor = 0;
+u32 fn_sp_entity_dtor = 0;
+u32 fn_sp_teximg_dtor = 0;
 u32 fn_text_mgr_inst = 0;
 u32 fn_text_mgr_get_cstr = 0;
 u32 fn_btn_set_selected = 0;
+u32 fn_btn_set_enabled = 0;
+u32 fn_btn_get_active_rect = 0;
 u32 fn_layout_set_entity_visible = 0;
+u32 fn_layout_set_mutable_text = 0;
+u32 fn_layout_get_entity = 0;
+u32 fn_entity_set_anchor_offset = 0;
+u32 fn_texpack_get_image = 0;
+u32 fn_sg_push = 0;
+u32 fn_sg_pop = 0;
+u32 fn_sg_set_blending = 0;
+u32 fn_sg_set_color = 0;
+u32 fn_sg_draw_image = 0;
 u32 fn_menu_state_transition = 0;
 u32 fn_menu_set_layout_name = 0;
 u32 fn_menu_set_layout_title = 0;
+u32 fn_gw_state_transition = 0;
+u32 g_gw_state_trans_get_layout_ret = 0;
+u32 g_gw_state_trans_btn_no_ret = 0;
 u32 fn_settings_inst = 0;
 u32 fn_settings_profile_active = 0;
 u32 fn_settings_get_profile = 0;
@@ -312,7 +362,6 @@ u32 fn_save_get_current_level = 0;
 u32 fn_save_load_checkpoint = 0;
 u32 fn_save_load_level = 0;
 u32 fn_wstring_dealloc = 0;
-u32 fn_layer_fade_to_main_menu = 0;
 u32 fn_action_get_owner = 0;
 u32 fn_action_get_player = 0;
 u32 fn_player_is_grappling = 0;
@@ -335,6 +384,8 @@ u32 g_brute_intro_animend_end = 0;
 
 std::shared_ptr<const std::vector<u8>> g_patched_level_index;
 std::shared_ptr<const std::vector<u8>> g_ipad_ui_frontend;
+std::shared_ptr<const std::vector<u8>> g_ipad_ui_ingame;
+std::shared_ptr<const std::vector<u8>> g_ipad_checkpoints;
 std::unordered_map<std::string, std::shared_ptr<const std::vector<u8>>> g_map_cache;
 
 std::vector<u8> read_host_file(const std::string& path) {
@@ -358,6 +409,9 @@ int get_best_kills(int arena_num, bool timed = false) {
 int get_best_score(int arena_num, bool timed = false) {
     return settings::get_int(best_key("best_score", arena_num, timed), 0);
 }
+int get_best_combo(int arena_num, bool timed = false) {
+    return settings::get_int(best_key("best_combo", arena_num, timed), 0);
+}
 
 void save_personal_bests_locked() {
     if (g_best_updated || g_active_arena_num < 1 || g_active_arena_num > 4) return;
@@ -366,17 +420,18 @@ void save_personal_bests_locked() {
     const int sec = int(g_sched.elapsed_ms() / 1000u);
     const int kills = g_sched.kills();
     const int score = g_sched.score();
+    const int best_combo = g_sched.best_combo();
     if (!timed && sec > get_best_time_sec(g_active_arena_num)) {
         settings::set_int(best_key("best_time", g_active_arena_num, false), sec);
-        g_new_best_time = true;
     }
     if (kills > get_best_kills(g_active_arena_num, timed)) {
         settings::set_int(best_key("best_kills", g_active_arena_num, timed), kills);
-        g_new_best_kills = true;
     }
     if (score > get_best_score(g_active_arena_num, timed)) {
         settings::set_int(best_key("best_score", g_active_arena_num, timed), score);
-        g_new_best_score = true;
+    }
+    if (best_combo > get_best_combo(g_active_arena_num, timed)) {
+        settings::set_int(best_key("best_combo", g_active_arena_num, timed), best_combo);
     }
 }
 
@@ -415,8 +470,6 @@ void bank_survival_credits_locked() {
         return;
     }
     const int total = add_pending_survival_credits(g_survival_credit_slot, earned);
-    g_last_banked_credits = earned;
-    g_last_banked_slot_total = total;
     LOGI("[survival] banked +%d Survival credits to slot %d (pending total=%d)", earned, g_survival_credit_slot,
          total);
 }
@@ -576,20 +629,230 @@ int query_unlocked_chapters_for_profile(u32 menu) {
     return survival_core::unlocked_chapter_count(read_save_current_level(save), completed, true);
 }
 
-void open_picker(PickerKind kind, int unlocked_chapters = 0) {
-    if (kind == PickerKind::Chapter) {
-        g_unlocked_chapters = std::clamp(unlocked_chapters, 0, int(survival_core::kChapters.size()));
-        g_picker_cursor = g_unlocked_chapters > 0 ? 0 : -1;
-    } else if (kind == PickerKind::Endless || kind == PickerKind::Timed) {
-        g_picker_cursor = 0;
-        for (int i = 0; i < 4; ++i) {
-            if (g_arena_present[std::size_t(i)]) {
-                g_picker_cursor = i;
+bool is_select_state(u32 state) {
+    return state == static_cast<u32>(MainMenuState::SurvivalSelectEndless) ||
+           state == static_cast<u32>(MainMenuState::SurvivalSelectTimed) ||
+           state == static_cast<u32>(MainMenuState::ChapterSelect);
+}
+
+bool is_custom_menu_state(u32 state) {
+    return state == static_cast<u32>(MainMenuState::PlayModeSelect) || is_select_state(state);
+}
+
+std::string get_localized_or_fallback(const char* string_id, const char* fallback) {
+    if (fn_text_mgr_inst && fn_text_mgr_get_cstr) {
+        const u32 tm = cpu::call(fn_text_mgr_inst, {});
+        if (tm >= kMinValidGuestPtr) {
+            static u32 ws_buf = 0;
+            if (!ws_buf) ws_buf = mem::data_alloc(kGuestWstringStructSize, 4);
+            for (u32 off = 0; off < kGuestWstringStructSize; off += 4) mem::w32(ws_buf + off, 0);
+            cpu::call(fn_text_mgr_get_cstr, {ws_buf, tm, alloc_guest_ascii_cstr(string_id)});
+            std::string text = read_guest_wstring(ws_buf);
+            if (fn_wstring_dealloc) cpu::call(fn_wstring_dealloc, {ws_buf});
+            if (!text.empty()) return text;
+        }
+    }
+    return fallback;
+}
+
+u32 get_child_entity(u32 layout, const char* name) {
+    if (!fn_layout_get_entity || layout < kMinValidGuestPtr) return 0;
+    static u32 sp_buf = 0;
+    if (!sp_buf) sp_buf = mem::data_alloc(12, 4);
+    mem::w32(sp_buf, 0);
+    mem::w32(sp_buf + 4, 0);
+    cpu::call(fn_layout_get_entity, {sp_buf, layout, alloc_guest_wide_cstr(name)});
+    const u32 ent = mem::r32(sp_buf);
+    if (fn_sp_entity_dtor) cpu::call(fn_sp_entity_dtor, {sp_buf});
+    return ent;
+}
+
+u32 get_sublayout_layout(u32 sublayout_entity) {
+    if (sublayout_entity < kMinValidGuestPtr || !mem::range_mapped(sublayout_entity + kSubLayoutLayoutOffset, 4))
+        return 0;
+    return mem::r32(sublayout_entity + kSubLayoutLayoutOffset);
+}
+
+void set_layout_mutable_text(u32 layout, const char* entity_name, const std::string& text) {
+    if (!fn_layout_set_mutable_text || layout < kMinValidGuestPtr) return;
+    cpu::call(fn_layout_set_mutable_text, {layout, alloc_guest_wide_cstr(entity_name), guest::wstring(text)});
+}
+
+void set_layout_entity_vis(u32 layout, const char* entity_name, bool visible) {
+    if (!fn_layout_set_entity_visible || layout < kMinValidGuestPtr) return;
+    cpu::call(fn_layout_set_entity_visible, {layout, alloc_guest_wide_cstr(entity_name), visible ? 1u : 0u});
+}
+
+void set_entity_vis_flag(u32 entity, bool visible) {
+    if (entity >= kMinValidGuestPtr && mem::range_mapped(entity + kEntityVisibleOffset, 1)) {
+        mem::w8(entity + kEntityVisibleOffset, visible ? 1u : 0u);
+    }
+}
+
+// ProfileUIAnimator / BorderUIAnimator slides the shared UI_HEADER_MAIN's HEADER_TOP and
+// HEADER_BOTTOM off-screen and hides them when leaving UI_PROFILE. Because Android stripped
+// custom animators for states 0x0b..0x0e (falling back to DefaultUIAnimator), reset the header
+// bars back to zero offset and visible whenever entering UI_PLAY, Survival Select, or Chapter Select.
+void ensure_header_main_visible(u32 menu) {
+    if (menu < kMinValidGuestPtr || !mem::range_mapped(menu + kMainMenuLayoutOffset, 4)) return;
+    const u32 root_lay = mem::r32(menu + kMainMenuLayoutOffset);
+    if (root_lay < kMinValidGuestPtr) return;
+    const u32 hdr_ent = get_child_entity(root_lay, "HEADER_MAIN");
+    if (hdr_ent < kMinValidGuestPtr) return;
+    set_entity_vis_flag(hdr_ent, true);
+    const u32 hdr_lay = get_sublayout_layout(hdr_ent);
+    if (hdr_lay < kMinValidGuestPtr) return;
+    for (const char* part : {"HEADER_TOP", "HEADER_BOTTOM"}) {
+        const u32 ent = get_child_entity(hdr_lay, part);
+        if (ent < kMinValidGuestPtr) continue;
+        if (fn_entity_set_anchor_offset) {
+            cpu::call(fn_entity_set_anchor_offset, {ent, 0u, 0u});
+        }
+        set_entity_vis_flag(ent, true);
+        if (std::strcmp(part, "HEADER_TOP") == 0) {
+            set_layout_entity_vis(get_sublayout_layout(ent), "TEXT_HEADER", true);
+        }
+    }
+}
+
+int select_total_items(MainMenuState st) {
+    if (st == MainMenuState::ChapterSelect) return int(survival_core::kChapters.size());
+    if (st == MainMenuState::SurvivalSelectEndless || st == MainMenuState::SurvivalSelectTimed) {
+        return int(survival_core::kArenas.size());
+    }
+    return 0;
+}
+
+bool select_item_enabled(MainMenuState st, int item_idx) {
+    if (item_idx < 0 || item_idx >= select_total_items(st)) return false;
+    if (st == MainMenuState::ChapterSelect) return item_idx < g_unlocked_chapters;
+    if (st == MainMenuState::SurvivalSelectEndless || st == MainMenuState::SurvivalSelectTimed) {
+        return g_arena_present[std::size_t(item_idx)];
+    }
+    return false;
+}
+
+void refresh_select_screen(u32 menu) {
+    const MainMenuState st = g_active_select_state;
+    const int total = select_total_items(st);
+    if (total <= 0) return;
+
+    const int pages = survival_core::select_page_count(total);
+    g_select_page = std::clamp(g_select_page, 0, pages - 1);
+
+    ensure_header_main_visible(menu);
+    if (fn_menu_set_layout_title && menu >= kMinValidGuestPtr) {
+        const std::string title = (st == MainMenuState::ChapterSelect)
+                                      ? get_localized_or_fallback("CHAP_TITLE", "//Chapter Select")
+                                      : get_localized_or_fallback("SURV_LEVEL", "//Level Select");
+        cpu::call(fn_menu_set_layout_title, {menu, guest::wstring(title)});
+    }
+
+    const bool is_chapter = (st == MainMenuState::ChapterSelect);
+    const bool is_timed = (st == MainMenuState::SurvivalSelectTimed);
+
+    for (int slot = 0; slot < survival_core::kCardsPerPage; ++slot) {
+        const u32 btn = g_select_card_btns[std::size_t(slot)];
+        const u32 ent = g_select_card_entities[std::size_t(slot)];
+        const int item_idx = survival_core::select_item_index(g_select_page, slot);
+        const bool has_item = (item_idx >= 0 && item_idx < total);
+        set_entity_vis_flag(ent, has_item);
+        if (!has_item) {
+            if (btn >= kMinValidGuestPtr && fn_btn_set_enabled) cpu::call(fn_btn_set_enabled, {btn, 0u});
+            continue;
+        }
+
+        const bool enabled = select_item_enabled(st, item_idx);
+        const bool selected = enabled && (item_idx == g_select_item);
+        if (btn >= kMinValidGuestPtr) {
+            if (fn_btn_set_enabled) cpu::call(fn_btn_set_enabled, {btn, enabled ? 1u : 0u});
+            if (fn_btn_set_selected) cpu::call(fn_btn_set_selected, {btn, selected ? 1u : 0u});
+        }
+
+        const u32 card_lay = get_sublayout_layout(ent);
+        if (card_lay < kMinValidGuestPtr) continue;
+        for (const char* sub_name : {"BTN_ON", "BTN_OFF"}) {
+            const u32 sub_lay = get_sublayout_layout(get_child_entity(card_lay, sub_name));
+            if (sub_lay < kMinValidGuestPtr) continue;
+            if (is_chapter) {
+                const auto& ch = survival_core::kChapters[std::size_t(item_idx)];
+                set_layout_mutable_text(sub_lay, "TEXT_DECRIPTION",
+                                        std::to_string(ch.number) + ". " + ch.title);
+                set_layout_entity_vis(sub_lay, "ICON_LOCK", false);
+            } else {
+                const auto& a = survival_core::kArenas[std::size_t(item_idx)];
+                set_layout_mutable_text(sub_lay, "TEXT_DECRIPTION", a.title);
+                set_layout_entity_vis(sub_lay, "ICON", false);
+                if (is_timed) {
+                    set_layout_entity_vis(sub_lay, "TEXT_HEADER_TIME_BEST", false);
+                    set_layout_entity_vis(sub_lay, "TEXT_AMOUNT_TIME", false);
+                } else {
+                    set_layout_entity_vis(sub_lay, "TEXT_HEADER_TIME_BEST", true);
+                    set_layout_entity_vis(sub_lay, "TEXT_AMOUNT_TIME", true);
+                    const int bt = get_best_time_sec(a.number);
+                    set_layout_mutable_text(sub_lay, "TEXT_AMOUNT_TIME",
+                                            survival_core::format_time(u64(bt) * 1000u));
+                }
+                set_layout_entity_vis(sub_lay, "TEXT_HEADER_TOTAL_BEST", true);
+                set_layout_entity_vis(sub_lay, "TEXT_AMOUNT_TOTAL", true);
+                set_layout_mutable_text(sub_lay, "TEXT_AMOUNT_TOTAL",
+                                        std::to_string(get_best_score(a.number, is_timed)));
+            }
+        }
+    }
+
+    const bool show_left = (g_select_page > 0);
+    const bool show_right = (g_select_page + 1 < pages);
+    if (g_select_arrow_left_ent >= kMinValidGuestPtr) {
+        set_layout_entity_vis(get_sublayout_layout(g_select_arrow_left_ent), "BTN_INACTIVE", false);
+    }
+    set_entity_vis_flag(g_select_arrow_left_ent, show_left);
+    if (g_select_arrow_left_btn >= kMinValidGuestPtr && fn_btn_set_enabled) {
+        cpu::call(fn_btn_set_enabled, {g_select_arrow_left_btn, show_left ? 1u : 0u});
+    }
+    if (g_select_arrow_right_ent >= kMinValidGuestPtr) {
+        set_layout_entity_vis(get_sublayout_layout(g_select_arrow_right_ent), "BTN_INACTIVE", false);
+    }
+    set_entity_vis_flag(g_select_arrow_right_ent, show_right);
+    if (g_select_arrow_right_btn >= kMinValidGuestPtr && fn_btn_set_enabled) {
+        cpu::call(fn_btn_set_enabled, {g_select_arrow_right_btn, show_right ? 1u : 0u});
+    }
+    if (g_select_ok_btn >= kMinValidGuestPtr && fn_btn_set_enabled) {
+        cpu::call(fn_btn_set_enabled, {g_select_ok_btn, select_item_enabled(st, g_select_item) ? 1u : 0u});
+    }
+}
+
+void enter_select_screen(u32 menu, MainMenuState target, int initial_item = -1) {
+    if (!fn_menu_state_transition) return;
+    if (target == MainMenuState::ChapterSelect) {
+        g_unlocked_chapters = std::clamp(query_unlocked_chapters_for_profile(menu), 0,
+                                         int(survival_core::kChapters.size()));
+    }
+    int item = initial_item;
+    if (!select_item_enabled(target, item)) {
+        item = -1;
+        const int total = select_total_items(target);
+        for (int i = 0; i < total; ++i) {
+            if (select_item_enabled(target, i)) {
+                item = i;
                 break;
             }
         }
     }
-    g_picker_kind.store(static_cast<int>(kind), std::memory_order_relaxed);
+    g_select_item = item;
+    g_select_page = item >= 0 ? (item / survival_core::kCardsPerPage) : 0;
+    cpu::call(fn_menu_state_transition, {menu, static_cast<u32>(target)});
+}
+
+void launch_select_item(MainMenuState st, int item_idx) {
+    if (!select_item_enabled(st, item_idx)) return;
+    if (st == MainMenuState::ChapterSelect) {
+        std::lock_guard lk(g_mu);
+        g_pending_launch_chapter = survival_core::kChapters[std::size_t(item_idx)].level_id;
+        g_pending_launch_arena = 0;
+        return;
+    }
+    launch_arena(item_idx + 1, st == MainMenuState::SurvivalSelectTimed);
 }
 
 void confirm_play_mode_choice(u32 menu, PlayModeChoice choice) {
@@ -598,14 +861,138 @@ void confirm_play_mode_choice(u32 menu, PlayModeChoice choice) {
         trigger_story_for_selected_profile(menu);
         break;
     case PlayModeChoice::Chapter:
-        open_picker(PickerKind::Chapter, query_unlocked_chapters_for_profile(menu));
+        enter_select_screen(menu, MainMenuState::ChapterSelect);
         break;
     case PlayModeChoice::Endless:
-        open_picker(PickerKind::Endless);
+        enter_select_screen(menu, MainMenuState::SurvivalSelectEndless);
         break;
     case PlayModeChoice::Timed:
-        open_picker(PickerKind::Timed);
+        enter_select_screen(menu, MainMenuState::SurvivalSelectTimed);
         break;
+    }
+}
+
+u32 make_arrow_button(u32 name_ws, u32 entity_sp) {
+    if (!fn_arrow_btn_ctor) return 0;
+    const u32 obj = alloc_game_mem(kArrowButtonSize);
+    if (!obj) return 0;
+    cpu::call(fn_arrow_btn_ctor, {obj, name_ws, 0, entity_sp});
+    return obj;
+}
+
+void draw_texpack_image(u32 sg, u32 texpack, const char* image_path, float x0, float y0, float x1, float y1,
+                        u32 color) {
+    if (!fn_texpack_get_image || !fn_sg_draw_image || !fn_sg_set_color || sg < kMinValidGuestPtr ||
+        texpack < kMinValidGuestPtr) {
+        return;
+    }
+    static u32 img_sp = 0;
+    if (!img_sp) img_sp = mem::data_alloc(12, 4);
+    mem::w32(img_sp, 0);
+    mem::w32(img_sp + 4, 0);
+    cpu::call(fn_texpack_get_image, {img_sp, texpack, guest::wstring(image_path)});
+    if (mem::r32(img_sp) >= kMinValidGuestPtr) {
+        cpu::call(fn_sg_set_color, {sg, color});
+        u32 bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+        std::memcpy(&bx0, &x0, 4);
+        std::memcpy(&by0, &y0, 4);
+        std::memcpy(&bx1, &x1, 4);
+        std::memcpy(&by1, &y1, 4);
+        cpu::call(fn_sg_draw_image, {sg, img_sp, bx0, by0, bx1, by1});
+    }
+    if (fn_sp_teximg_dtor) cpu::call(fn_sp_teximg_dtor, {img_sp});
+}
+
+void on_widget_handler_draw_widgets(cpu::Ctx& c) {
+    if (!is_select_state(static_cast<u32>(g_active_select_state))) return;
+    if (g_main_menu < kMinValidGuestPtr || !fn_btn_get_active_rect || !fn_sg_push || !fn_sg_pop ||
+        !fn_sg_set_blending) {
+        return;
+    }
+    const u32 wh = c.reg(0);
+    const u32 sg = c.reg(1);
+    if (wh < kMinValidGuestPtr || sg < kMinValidGuestPtr ||
+        !mem::range_mapped(wh + kWidgetHandlerLayoutOffset, 4) ||
+        !mem::range_mapped(g_main_menu + kMainMenuCheckpointsPackOffset, 4)) {
+        return;
+    }
+    const u32 root_lay = mem::r32(wh + kWidgetHandlerLayoutOffset);
+    if (root_lay < kMinValidGuestPtr) return;
+    const std::string root_id = read_guest_wstring(root_lay + kLayoutIdOffset);
+    if (root_id != "UI_SURVIVAL_SELECT_ENDLESS" && root_id != "UI_SURVIVAL_SELECT_TIMED" &&
+        root_id != "UI_CHAPTER_SELECT") {
+        return;
+    }
+
+    const u32 ui_pack = mem::r32(wh + kWidgetHandlerTexturePackOffset);
+    const u32 ck_pack = mem::r32(g_main_menu + kMainMenuCheckpointsPackOffset);
+    float root_alpha = 1.0f;
+    if (mem::range_mapped(root_lay + kLayoutAlphaOffset, 4)) {
+        const u32 abits = mem::r32(root_lay + kLayoutAlphaOffset);
+        std::memcpy(&root_alpha, &abits, 4);
+        if (!std::isfinite(root_alpha)) root_alpha = 1.0f;
+    }
+    const u32 alpha_u8 = u32(std::clamp(int(std::lround(root_alpha * 255.0f)), 0, 255));
+    if (alpha_u8 == 0) return;
+
+    static u32 rect_buf = 0;
+    if (!rect_buf) rect_buf = mem::data_alloc(16, 8);
+    const int total = select_total_items(g_active_select_state);
+    const bool is_chapter = (g_active_select_state == MainMenuState::ChapterSelect);
+
+    for (int slot = 0; slot < survival_core::kCardsPerPage; ++slot) {
+        const u32 btn = g_select_card_btns[std::size_t(slot)];
+        const u32 ent = g_select_card_entities[std::size_t(slot)];
+        const int item_idx = survival_core::select_item_index(g_select_page, slot);
+        if (btn < kMinValidGuestPtr || ent < kMinValidGuestPtr || item_idx < 0 || item_idx >= total) continue;
+
+        const u32 card_lay = get_sublayout_layout(ent);
+        const u32 on_lay = get_sublayout_layout(get_child_entity(card_lay, "BTN_ON"));
+        const u32 thumb_ent = get_child_entity(on_lay, "THUMBNAIL_REGION");
+        if (thumb_ent < kMinValidGuestPtr || !mem::range_mapped(thumb_ent, 4)) continue;
+        const u32 tvt = mem::r32(thumb_ent);
+        if (tvt < kMinValidGuestPtr || !mem::range_mapped(tvt + kEntityVtblGetRectSlot, 4)) continue;
+        const u32 fn_get_rect = mem::r32(tvt + kEntityVtblGetRectSlot);
+        if (fn_get_rect < kMinValidGuestPtr) continue;
+
+        cpu::call(fn_btn_get_active_rect, {rect_buf, btn});
+        const u32 cx = mem::r32(rect_buf);
+        const u32 cy = mem::r32(rect_buf + 4);
+        const u32 cw = mem::r32(rect_buf + 8);
+        const u32 ch = mem::r32(rect_buf + 12);
+        cpu::call(fn_get_rect, {rect_buf, thumb_ent, cx, cy, cw, ch});
+
+        float r[4] = {};
+        std::memcpy(r, mem::host(rect_buf), 16);
+        if (!std::isfinite(r[0]) || !std::isfinite(r[1]) || !std::isfinite(r[2]) || !std::isfinite(r[3]) ||
+            r[2] <= 1.0f || r[3] <= 1.0f) {
+            continue;
+        }
+        const float tx0 = r[0], ty0 = r[1], tx1 = r[0] + r[2], ty1 = r[1] + r[3];
+        const bool locked = is_chapter && !select_item_enabled(g_active_select_state, item_idx);
+        const bool selected = !locked && (item_idx == g_select_item);
+        const char* thumb_path = is_chapter ? survival_core::kChapters[std::size_t(item_idx)].thumbnail
+                                            : survival_core::kArenas[std::size_t(item_idx)].thumbnail;
+        const u32 full_white = (alpha_u8 << 24) | 0x00ffffffu;
+        const u32 thumb_col = locked ? ((alpha_u8 << 24) | 0x00606060u) : full_white;
+
+        cpu::call(fn_sg_push, {sg});
+        cpu::call(fn_sg_set_blending, {sg, kSpriteGraphicsAlphaBlend});
+        if (ck_pack >= kMinValidGuestPtr) {
+            draw_texpack_image(sg, ck_pack, thumb_path, tx0, ty0, tx1, ty1, thumb_col);
+        }
+        if (ui_pack >= kMinValidGuestPtr) {
+            const char* frame_path =
+                selected ? "framework_mainmenu/prfl_on_frame.tif" : "framework_mainmenu/prfl_off_frame.tif";
+            draw_texpack_image(sg, ui_pack, frame_path, tx0, ty0, tx1, ty1, full_white);
+            if (locked) {
+                const float lx0 = tx0 + (r[2] - kChapterLockIconSize) * 0.5f;
+                const float ly0 = ty0 + (r[3] - kChapterLockIconSize) * 0.5f;
+                draw_texpack_image(sg, ui_pack, "icons/icon_lock.tif", lx0, ly0, lx0 + kChapterLockIconSize,
+                                   ly0 + kChapterLockIconSize, full_white);
+            }
+        }
+        cpu::call(fn_sg_pop, {sg});
     }
 }
 
@@ -618,63 +1005,122 @@ void on_get_layout_widget(cpu::Ctx& c) {
     const u32 layout = mem::r32(layout_sp);
     const u32 entity = mem::r32(entity_sp);
     if (layout < kMinValidGuestPtr || entity < kMinValidGuestPtr) return;
-    if (read_guest_wstring(layout + kLayoutIdOffset) != "UI_PLAY") return;
+    const std::string lid = read_guest_wstring(layout + kLayoutIdOffset);
     if (!fn_entity_get_id) return;
     const u32 name_ws = cpu::call(fn_entity_get_id, {entity});
     const std::string name = read_guest_wstring(name_ws);
 
-    if (name == "INFO_DESCRIPTIONS") {
-        g_play_info_sublayout = entity;
+    if (lid == "UI_PLAY") {
+        if (name == "INFO_DESCRIPTIONS") {
+            g_play_info_sublayout = entity;
+            return;
+        }
+        int mode_idx = -1;
+        if (name == "BTN_STORY") mode_idx = static_cast<int>(PlayModeChoice::Story);
+        else if (name == "BTN_CHAPTER") mode_idx = static_cast<int>(PlayModeChoice::Chapter);
+        else if (name == "BTN_ENDLESS" && g_arena_count > 0) mode_idx = static_cast<int>(PlayModeChoice::Endless);
+        else if (name == "BTN_TIMED" && g_arena_count > 0) mode_idx = static_cast<int>(PlayModeChoice::Timed);
+
+        if (mode_idx >= 0) {
+            if (g_arena_count > 0 && fn_large_btn_ctor && fn_sp_widget_from_large) {
+                const u32 obj = alloc_game_mem(kLargeButtonSize);
+                if (!obj) return;
+                cpu::call(fn_large_btn_ctor, {obj, name_ws, 0, entity_sp});
+                g_play_mode_btns[std::size_t(mode_idx)] = obj;
+                cpu::call(fn_sp_widget_from_large, {sret_out, obj});
+                cpu::skip_function(c, sret_out);
+                return;
+            }
+            if (g_arena_count == 0 && fn_stretch_btn_ctor && fn_sp_widget_from_stretch) {
+                const u32 obj = alloc_game_mem(kStretchButtonSize);
+                if (!obj) return;
+                cpu::call(fn_stretch_btn_ctor, {obj, name_ws, 0, entity_sp});
+                if (mode_idx == static_cast<int>(PlayModeChoice::Story)) {
+                    set_stretch_button_localized_text(obj, "BTN_STORY", "Story");
+                } else if (mode_idx == static_cast<int>(PlayModeChoice::Chapter)) {
+                    set_stretch_button_localized_text(obj, "CHAP_SEL", "Chapter Select");
+                }
+                g_play_mode_btns[std::size_t(mode_idx)] = obj;
+                cpu::call(fn_sp_widget_from_stretch, {sret_out, obj});
+                cpu::skip_function(c, sret_out);
+                return;
+            }
+        }
+        if ((name == "BTN_OK" || name == "BTN_BACK") && fn_small_btn_ctor && fn_small_btn_set_icon &&
+            fn_sp_widget_from_small) {
+            const u32 obj = alloc_game_mem(kSmallButtonSize);
+            if (!obj) return;
+            cpu::call(fn_small_btn_ctor, {obj, name_ws, 0, entity_sp});
+            const SmallButtonIcon icon = (name == "BTN_OK") ? SmallButtonIcon::Ok : SmallButtonIcon::Back;
+            cpu::call(fn_small_btn_set_icon, {obj, static_cast<u32>(icon)});
+            cpu::call(fn_sp_widget_from_small, {sret_out, obj});
+            cpu::skip_function(c, sret_out);
+            return;
+        }
         return;
     }
-    int mode_idx = -1;
-    if (name == "BTN_STORY") mode_idx = static_cast<int>(PlayModeChoice::Story);
-    else if (name == "BTN_CHAPTER") mode_idx = static_cast<int>(PlayModeChoice::Chapter);
-    else if (name == "BTN_ENDLESS" && g_arena_count > 0) mode_idx = static_cast<int>(PlayModeChoice::Endless);
-    else if (name == "BTN_TIMED" && g_arena_count > 0) mode_idx = static_cast<int>(PlayModeChoice::Timed);
 
-    if (mode_idx >= 0) {
-        if (g_arena_count > 0 && fn_large_btn_ctor && fn_sp_widget_from_large) {
-            const u32 obj = alloc_game_mem(kLargeButtonSize);
+    if (lid == "UI_SURVIVAL_SELECT_ENDLESS" || lid == "UI_SURVIVAL_SELECT_TIMED" || lid == "UI_CHAPTER_SELECT") {
+        if ((name == "BTN_BACK" || name == "BTN_OK" || name == "BTN_HOME") && fn_small_btn_ctor &&
+            fn_small_btn_set_icon && fn_sp_widget_from_small) {
+            const u32 obj = alloc_game_mem(kSmallButtonSize);
             if (!obj) return;
-            cpu::call(fn_large_btn_ctor, {obj, name_ws, 0, entity_sp});
-            g_play_mode_btns[std::size_t(mode_idx)] = obj;
-            cpu::call(fn_sp_widget_from_large, {sret_out, obj});
+            cpu::call(fn_small_btn_ctor, {obj, name_ws, 0, entity_sp});
+            SmallButtonIcon icon = SmallButtonIcon::Ok;
+            if (name == "BTN_BACK") icon = SmallButtonIcon::Back;
+            else if (name == "BTN_HOME") icon = SmallButtonIcon::Home;
+            else if (name == "BTN_OK") g_select_ok_btn = obj;
+            cpu::call(fn_small_btn_set_icon, {obj, static_cast<u32>(icon)});
+            cpu::call(fn_sp_widget_from_small, {sret_out, obj});
             cpu::skip_function(c, sret_out);
             return;
         }
-        if (g_arena_count == 0 && fn_stretch_btn_ctor && fn_sp_widget_from_stretch) {
-            const u32 obj = alloc_game_mem(kStretchButtonSize);
+        if ((name == "BTN_PAGE_LEFT" || name == "BTN_PAGE_RIGHT") && fn_sp_widget_from_small) {
+            const u32 obj = make_arrow_button(name_ws, entity_sp);
             if (!obj) return;
-            cpu::call(fn_stretch_btn_ctor, {obj, name_ws, 0, entity_sp});
-            if (mode_idx == static_cast<int>(PlayModeChoice::Story)) {
-                set_stretch_button_localized_text(obj, "BTN_STORY", "Story");
-            } else if (mode_idx == static_cast<int>(PlayModeChoice::Chapter)) {
-                set_stretch_button_localized_text(obj, "CHAP_SEL", "Chapter Select");
+            if (name == "BTN_PAGE_LEFT") {
+                g_select_arrow_left_btn = obj;
+                g_select_arrow_left_ent = entity;
+            } else {
+                g_select_arrow_right_btn = obj;
+                g_select_arrow_right_ent = entity;
             }
-            g_play_mode_btns[std::size_t(mode_idx)] = obj;
-            cpu::call(fn_sp_widget_from_stretch, {sret_out, obj});
+            cpu::call(fn_sp_widget_from_small, {sret_out, obj});
             cpu::skip_function(c, sret_out);
             return;
         }
-    }
-    if ((name == "BTN_OK" || name == "BTN_BACK") && fn_small_btn_ctor && fn_small_btn_set_icon &&
-        fn_sp_widget_from_small) {
-        const u32 obj = alloc_game_mem(kSmallButtonSize);
-        if (!obj) return;
-        cpu::call(fn_small_btn_ctor, {obj, name_ws, 0, entity_sp});
-        const SmallButtonIcon icon = (name == "BTN_OK") ? SmallButtonIcon::Ok : SmallButtonIcon::Back;
-        cpu::call(fn_small_btn_set_icon, {obj, static_cast<u32>(icon)});
-        cpu::call(fn_sp_widget_from_small, {sret_out, obj});
-        cpu::skip_function(c, sret_out);
+        int slot = -1;
+        if (name == "BTN_CARD_0") slot = 0;
+        else if (name == "BTN_CARD_1") slot = 1;
+        if (slot >= 0 && fn_sp_widget_from_small) {
+            const u32 obj = make_arrow_button(name_ws, entity_sp);
+            if (!obj) return;
+            g_select_card_btns[std::size_t(slot)] = obj;
+            g_select_card_entities[std::size_t(slot)] = entity;
+            cpu::call(fn_sp_widget_from_small, {sret_out, obj});
+            cpu::skip_function(c, sret_out);
+            return;
+        }
         return;
     }
 }
 
-void on_main_menu_clear_layout(cpu::Ctx&) {
+void clear_custom_menu_widgets() {
     g_play_mode_btns = {};
     g_play_info_sublayout = 0;
     g_play_menu_needs_init = false;
+    g_select_card_btns = {};
+    g_select_card_entities = {};
+    g_select_arrow_left_btn = 0;
+    g_select_arrow_left_ent = 0;
+    g_select_arrow_right_btn = 0;
+    g_select_arrow_right_ent = 0;
+    g_select_ok_btn = 0;
+    g_select_needs_init = false;
+}
+
+void on_main_menu_clear_layout(cpu::Ctx&) {
+    clear_custom_menu_widgets();
 }
 
 bool is_non_story_session() {
@@ -870,17 +1316,230 @@ void tick_story_credit_toast() {
     if (g_story_credit_toast_ms == 0) g_story_credit_toast_amount = 0;
 }
 
+void trigger_level_load_now(int arena_num, survival_core::Mode mode);
+
+void populate_survival_results_layout(u32 results_layout, bool is_timed) {
+    if (results_layout < kMinValidGuestPtr) return;
+    survival_core::KillBreakdown kb{};
+    int limb_bonus = 0, run_combo = 0, run_score = 0, credits = 0, arena_num = 0;
+    u64 elapsed_ms = 0;
+    {
+        std::lock_guard lk(g_mu);
+        save_personal_bests_locked();
+        bank_survival_credits_locked();
+        kb = g_sched.kill_breakdown();
+        limb_bonus = g_sched.limb_bonus_score();
+        run_combo = g_sched.best_combo();
+        run_score = g_sched.score();
+        credits = g_sched.credits_earned();
+        elapsed_ms = g_sched.elapsed_ms();
+        arena_num = g_active_arena_num;
+    }
+    const int best_combo = (arena_num >= 1 && arena_num <= 4) ? std::max(run_combo, get_best_combo(arena_num, is_timed))
+                                                              : run_combo;
+    const int best_score = (arena_num >= 1 && arena_num <= 4) ? std::max(run_score, get_best_score(arena_num, is_timed))
+                                                              : run_score;
+    const int best_time_sec = (arena_num >= 1 && arena_num <= 4)
+                                  ? std::max(int(elapsed_ms / 1000u), get_best_time_sec(arena_num))
+                                  : int(elapsed_ms / 1000u);
+
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SLASHERS1", std::to_string(kb.slashers));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SLASHERS2", std::to_string(kb.uber_slashers));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_LURKERS1", std::to_string(kb.lurkers));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_LURKERS2", std::to_string(kb.uber_lurkers));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_EXPLODERS1", std::to_string(kb.exploders));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_EXPLODERS2", std::to_string(kb.uber_exploders));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_PREGNANTS1", std::to_string(kb.pregnants));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_PREGNANTS2", std::to_string(kb.uber_pregnants));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SWARMS1", std::to_string(kb.swarms));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SWARMS2", std::to_string(kb.uber_swarms));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_BRUTES1", std::to_string(kb.brutes));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_BRUTES2", std::to_string(kb.uber_brutes));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_LIMB_BONUS", std::to_string(limb_bonus));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_COMBO1", std::to_string(run_combo));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_COMBO2", std::to_string(best_combo));
+    if (!is_timed) {
+        set_layout_mutable_text(results_layout, "TEXT_AMOUNT_TIME1", survival_core::format_time(elapsed_ms));
+        set_layout_mutable_text(results_layout, "TEXT_AMOUNT_TIME2",
+                                survival_core::format_time(u64(best_time_sec) * 1000u));
+    }
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_TOTAL1", std::to_string(run_score));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_TOTAL2", std::to_string(best_score));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_CREDITS1", std::to_string(credits));
+}
+
+void on_layout_data_get_layout(cpu::Ctx& c) {
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    if (!g_gw_state_trans_get_layout_ret || c.lr() != g_gw_state_trans_get_layout_ret) return;
+    if (read_guest_wstring(c.reg(2)) != "UI_ENDSCREEN_DEAD") return;
+    bool is_timed = false;
+    {
+        std::lock_guard lk(g_mu);
+        is_timed = g_sched.is_timed();
+    }
+    c.set_reg(2, guest::wstring(is_timed ? "UI_SURVIVAL_RESULTS_TIMED" : "UI_SURVIVAL_RESULTS_ENDLESS"));
+}
+
+void on_widget_handler_get_layout_widget(cpu::Ctx& c) {
+    // LayerGameWorld::stateTransition(3) looks up "BTN_NO" without a null check to assign its
+    // back sound. On UI_SURVIVAL_RESULTS_* redirect that lookup to "BTN_HOME".
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    if (!g_gw_state_trans_btn_no_ret || c.lr() != g_gw_state_trans_btn_no_ret) return;
+    c.set_reg(2, guest::wstring("BTN_HOME"));
+}
+
+void on_game_world_state_transition(cpu::Ctx& c) {
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    const u32 target = c.reg(1);
+    if (target == static_cast<u32>(GameWorldState::EndScreenFadeIn)) {
+        g_results_freeze.store(true, std::memory_order_relaxed);
+        std::lock_guard lk(g_mu);
+        if (!g_sched.is_run_over()) g_sched.mark_dead();
+    } else if (target == static_cast<u32>(GameWorldState::DeadScreen)) {
+        // After BackgroundFog finishes fading in, enter Survival Results state (6) instead of
+        // Story Dead state (4).
+        c.set_reg(1, static_cast<u32>(GameWorldState::SurvivalResults));
+    }
+}
+
+void on_game_world_get_layout_widget(cpu::Ctx& c) {
+    const u32 sret_out = c.reg(0);
+    const u32 layer = c.reg(1);
+    const u32 layout_sp = c.reg(2);
+    const u32 entity_sp = c.reg(3);
+    if (layout_sp < kMinValidGuestPtr || entity_sp < kMinValidGuestPtr ||
+        !mem::range_mapped(layout_sp, 4) || !mem::range_mapped(entity_sp, 4)) return;
+    const u32 layout = mem::r32(layout_sp);
+    const u32 entity = mem::r32(entity_sp);
+    if (layout < kMinValidGuestPtr || entity < kMinValidGuestPtr || !fn_entity_get_id) return;
+    const std::string lid = read_guest_wstring(layout + kLayoutIdOffset);
+    const bool is_endless = (lid == "UI_SURVIVAL_RESULTS_ENDLESS");
+    const bool is_timed = (lid == "UI_SURVIVAL_RESULTS_TIMED");
+    if (!is_endless && !is_timed) return;
+
+    const u32 name_ws = cpu::call(fn_entity_get_id, {entity});
+    const std::string name = read_guest_wstring(name_ws);
+
+    if (name == "FOG" && fn_bg_fog_ctor && fn_sp_widget_from_small && fn_sp_widget_default_ctor &&
+        layer >= kMinValidGuestPtr && mem::range_mapped(layer + kGameWorldFogOffset, 8)) {
+        const u32 fog = alloc_game_mem(kBackgroundFogSize);
+        if (fog) {
+            cpu::call(fn_bg_fog_ctor, {fog, name_ws, 0, entity_sp});
+            static u32 tmp_sp = 0;
+            if (!tmp_sp) tmp_sp = mem::data_alloc(12, 4);
+            mem::w32(tmp_sp, 0);
+            mem::w32(tmp_sp + 4, 0);
+            cpu::call(fn_sp_widget_from_small, {tmp_sp, fog});
+            if (fn_sp_fog_dtor && mem::r32(layer + kGameWorldFogOffset) != 0) {
+                cpu::call(fn_sp_fog_dtor, {layer + kGameWorldFogOffset});
+            }
+            mem::w32(layer + kGameWorldFogOffset, mem::r32(tmp_sp));
+            mem::w32(layer + kGameWorldFogOffset + 4, mem::r32(tmp_sp + 4));
+        }
+        cpu::call(fn_sp_widget_default_ctor, {sret_out});
+        cpu::skip_function(c, sret_out);
+        return;
+    }
+
+    if ((name == "BTN_REPLAY" || name == "BTN_LEVELS" || name == "BTN_HOME") && fn_sp_widget_from_small) {
+        const u32 btn = make_arrow_button(name_ws, entity_sp);
+        if (!btn) return;
+        cpu::call(fn_sp_widget_from_small, {sret_out, btn});
+        cpu::skip_function(c, sret_out);
+        return;
+    }
+
+    if ((name == "RESULTS_ENDLESS" || name == "RESULTS_TIMED") && fn_sp_widget_default_ctor) {
+        populate_survival_results_layout(get_sublayout_layout(entity), is_timed);
+        cpu::call(fn_sp_widget_default_ctor, {sret_out});
+        cpu::skip_function(c, sret_out);
+        return;
+    }
+}
+
+void on_game_world_string_event(cpu::Ctx& c) {
+    if (!g_active.load(std::memory_order_relaxed) || !fn_gw_state_transition) return;
+    const u32 layer = c.reg(0);
+    const u32 ev = c.reg(1);
+    if (layer < kMinValidGuestPtr || ev < kMinValidGuestPtr ||
+        !mem::range_mapped(layer + kGameWorldStateOffset, 4)) return;
+    if (mem::r32(layer + kGameWorldStateOffset) != static_cast<u32>(GameWorldState::SurvivalResults)) return;
+
+    const std::string id = read_guest_wstring(ev + kStringIdEventNameOffset);
+    if (id == "BTN_REPLAY") {
+        {
+            std::lock_guard lk(g_mu);
+            g_pending_results_replay = true;
+        }
+        cpu::call(fn_gw_state_transition, {layer, static_cast<u32>(GameWorldState::RestartLevel)});
+        cpu::skip_function(c, 1);
+    } else if (id == "BTN_LEVELS") {
+        bool timed = false;
+        int arena_num = 1;
+        {
+            std::lock_guard lk(g_mu);
+            timed = g_sched.is_timed();
+            arena_num = std::clamp(g_active_arena_num, 1, int(survival_core::kArenas.size()));
+            g_pending_results_replay = false;
+        }
+        g_return_to_menu_state =
+            static_cast<u32>(timed ? MainMenuState::SurvivalSelectTimed : MainMenuState::SurvivalSelectEndless);
+        g_return_to_arena_idx = arena_num - 1;
+        g_return_to_menu_stage = 1;
+        cpu::call(fn_gw_state_transition, {layer, static_cast<u32>(GameWorldState::QuitToMainMenu)});
+        cpu::skip_function(c, 1);
+    } else if (id == "BTN_HOME") {
+        {
+            std::lock_guard lk(g_mu);
+            g_pending_results_replay = false;
+        }
+        g_return_to_menu_state = 0;
+        g_return_to_menu_stage = 0;
+        cpu::call(fn_gw_state_transition, {layer, static_cast<u32>(GameWorldState::QuitToMainMenu)});
+        cpu::skip_function(c, 1);
+    }
+}
+
+void on_limb_dismemberment(cpu::Ctx& c) {
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    const int count = std::max(1, int(c.reg(1)));
+    std::lock_guard lk(g_mu);
+    g_sched.record_limb_dismemberment(count);
+}
+
 void on_game_world_fade_out_finished(cpu::Ctx& c) {
+    const u32 layer = c.reg(0);
+    if (layer < kMinValidGuestPtr || !mem::range_mapped(layer + kGameWorldStateOffset, 4)) return;
+    const u32 action = mem::r32(layer + kGameWorldStateOffset);
+
+    // Handle BTN_REPLAY on Survival Results: reload the current Survival arena cleanly after fade-out.
+    if (g_active.load(std::memory_order_relaxed) && action == static_cast<u32>(GameWorldState::RestartLevel)) {
+        bool do_replay = false;
+        int arena_num = 0;
+        survival_core::Mode mode = survival_core::Mode::Endless;
+        {
+            std::lock_guard lk(g_mu);
+            if (g_pending_results_replay && g_active_arena_num > 0) {
+                do_replay = true;
+                g_pending_results_replay = false;
+                arena_num = g_active_arena_num;
+                mode = g_sched.mode();
+            }
+        }
+        if (do_replay) {
+            trigger_level_load_now(arena_num, mode);
+            cpu::skip_function(c, 0);
+            return;
+        }
+    }
+
     // Match EA's iPad LayerGameWorld::OnFadeOutFinished(): when completing a replayed chapter
     // via Chapter Select, return cleanly to the main menu instead of advancing the Story save
     // to the next chapter or rolling credits.
     if (!g_chapter_replay_active.load(std::memory_order_relaxed)) return;
-    const u32 layer = c.reg(0);
-    if (layer < kMinValidGuestPtr || !mem::range_mapped(layer + kGameWorldFadeActionOffset, 4)) return;
-    const u32 action = mem::r32(layer + kGameWorldFadeActionOffset);
-    if (action == static_cast<u32>(GameWorldFadeAction::EndLevel) ||
-        action == static_cast<u32>(GameWorldFadeAction::StartCredits)) {
-        mem::w32(layer + kGameWorldFadeActionOffset, static_cast<u32>(GameWorldFadeAction::QuitToMainMenu));
+    if (action == static_cast<u32>(GameWorldState::EndLevel) ||
+        action == static_cast<u32>(GameWorldState::StartCredits)) {
+        mem::w32(layer + kGameWorldStateOffset, static_cast<u32>(GameWorldState::QuitToMainMenu));
         LOGI("[survival] chapter replay finished -> returning to main menu without altering Story save");
     }
 }
@@ -888,12 +1547,24 @@ void on_game_world_fade_out_finished(cpu::Ctx& c) {
 void on_main_menu_init_widgets(cpu::Ctx& c) {
     const u32 menu = c.reg(0);
     g_main_menu = menu;
-    g_play_mode_btns = {};
-    g_play_info_sublayout = 0;
-    const bool on_play = (menu >= kMinValidGuestPtr && mem::range_mapped(menu + kMainMenuStateOffset, 4) &&
-                          mem::r32(menu + kMainMenuStateOffset) == static_cast<u32>(MainMenuState::PlayModeSelect));
+    clear_custom_menu_widgets();
+    u32 cur_state = 0;
+    if (menu >= kMinValidGuestPtr && mem::range_mapped(menu + kMainMenuStateOffset, 4)) {
+        cur_state = mem::r32(menu + kMainMenuStateOffset);
+    }
+    const bool on_play = (cur_state == static_cast<u32>(MainMenuState::PlayModeSelect));
+    const bool on_select = is_select_state(cur_state);
     g_play_menu_needs_init = on_play;
-    g_on_play_menu.store(on_play, std::memory_order_relaxed);
+    g_select_needs_init = on_select;
+    g_active_select_state = on_select ? static_cast<MainMenuState>(cur_state) : MainMenuState::MainMenu;
+    g_on_custom_menu.store(on_play || on_select, std::memory_order_relaxed);
+    if (g_return_to_menu_state != 0) {
+        if (g_return_to_menu_stage == 1 && cur_state == static_cast<u32>(MainMenuState::MainMenu)) {
+            g_return_to_menu_stage = 2;
+        } else if (g_return_to_menu_stage == 3 && cur_state == static_cast<u32>(MainMenuState::Profile)) {
+            g_return_to_menu_stage = 4;
+        }
+    }
 
     // When returning to the main menu from Survival or Chapter Replay, clear non-story flags
     // and restore SaveGame::m_isChapterReplay to 0 so Story Mode resumes normally.
@@ -901,8 +1572,7 @@ void on_main_menu_init_widgets(cpu::Ctx& c) {
     g_layer_game_world = 0;
     {
         std::lock_guard lk(g_mu);
-        g_pending_quit_to_menu = false;
-        g_quitting_to_menu = false;
+        g_pending_results_replay = false;
     }
     reset_story_credit_state(true);
     if (!g_pending_survival.load(std::memory_order_relaxed) &&
@@ -925,42 +1595,94 @@ void on_main_menu_init_widgets(cpu::Ctx& c) {
 void on_main_menu_update_layout(cpu::Ctx& c) {
     const u32 menu = c.reg(0);
     g_main_menu = menu;
-    if (!g_play_menu_needs_init) return;
-    if (menu < kMinValidGuestPtr || !mem::range_mapped(menu + kMainMenuStateOffset, 4) ||
-        mem::r32(menu + kMainMenuStateOffset) != static_cast<u32>(MainMenuState::PlayModeSelect)) {
+    if (menu < kMinValidGuestPtr || !mem::range_mapped(menu + kMainMenuStateOffset, 4)) return;
+    const u32 st = mem::r32(menu + kMainMenuStateOffset);
+
+    // When returning from Survival Results via BTN_LEVELS, wait for LayerMainMenu's intro to
+    // finish (initLayoutWidgets on MainMenu -> stage 2), glide the camera to the monitor via
+    // Profile, and wait for the camera arrival (initLayoutWidgets on Profile -> stage 4) before
+    // entering the exact Survival Level Select screen with the last-played arena selected.
+    if (g_return_to_menu_state != 0) {
+        if (g_return_to_menu_stage == 2 && st == static_cast<u32>(MainMenuState::MainMenu) &&
+            fn_menu_state_transition) {
+            g_return_to_menu_stage = 3;
+            cpu::call(fn_menu_state_transition, {menu, static_cast<u32>(MainMenuState::Profile)});
+            return;
+        }
+        if (g_return_to_menu_stage == 4 && st == static_cast<u32>(MainMenuState::Profile)) {
+            const auto redir = static_cast<MainMenuState>(g_return_to_menu_state);
+            const int arena_idx = g_return_to_arena_idx;
+            g_return_to_menu_state = 0;
+            g_return_to_arena_idx = 0;
+            g_return_to_menu_stage = 0;
+            if (is_select_state(static_cast<u32>(redir))) {
+                enter_select_screen(menu, redir, arena_idx);
+                return;
+            }
+        }
+    }
+
+    if (g_play_menu_needs_init) {
         g_play_menu_needs_init = false;
-        return;
+        if (st == static_cast<u32>(MainMenuState::PlayModeSelect)) {
+            ensure_header_main_visible(menu);
+            if (fn_menu_set_layout_title) {
+                cpu::call(fn_menu_set_layout_title, {menu, guest::wstring("//Play")});
+            }
+            apply_play_mode_selection();
+        }
     }
-    g_play_menu_needs_init = false;
-    if (fn_menu_set_layout_title) {
-        cpu::call(fn_menu_set_layout_title, {menu, guest::wstring("//Play")});
+    if (g_select_needs_init) {
+        g_select_needs_init = false;
+        if (is_select_state(st)) {
+            g_active_select_state = static_cast<MainMenuState>(st);
+            refresh_select_screen(menu);
+        }
     }
-    apply_play_mode_selection();
 }
 
 void on_main_menu_state_transition(cpu::Ctx& c) {
     const u32 menu = c.reg(0);
-    const u32 target = c.reg(1);
+    u32 target = c.reg(1);
     g_main_menu = menu;
+
     if (target == static_cast<u32>(MainMenuState::PlayModeSelect)) {
         if (menu >= kMinValidGuestPtr && mem::range_mapped(menu + kMainMenuStateTimeOffset, 4)) {
             mem::w32(menu + kMainMenuStateOffset, target);
             mem::w32(menu + kMainMenuStateTimeOffset, 0);
         }
         g_play_mode_selected = PlayModeChoice::Story;
-        g_on_play_menu.store(true, std::memory_order_relaxed);
-        g_picker_kind.store(static_cast<int>(PickerKind::None), std::memory_order_relaxed);
+        g_active_select_state = MainMenuState::MainMenu;
+        g_on_custom_menu.store(true, std::memory_order_relaxed);
         if (fn_menu_set_layout_name) {
             cpu::call(fn_menu_set_layout_name, {menu, guest::wstring("UI_PLAY")});
         }
         cpu::skip_function(c, 0);
         return;
     }
-    g_on_play_menu.store(false, std::memory_order_relaxed);
-    if (g_picker_kind.load(std::memory_order_relaxed) != static_cast<int>(PickerKind::None) &&
-        !g_active.load(std::memory_order_relaxed)) {
-        g_picker_kind.store(static_cast<int>(PickerKind::None), std::memory_order_relaxed);
+
+    if (is_select_state(target)) {
+        if (menu >= kMinValidGuestPtr && mem::range_mapped(menu + kMainMenuStateTimeOffset, 4)) {
+            mem::w32(menu + kMainMenuStateOffset, target);
+            mem::w32(menu + kMainMenuStateTimeOffset, 0);
+        }
+        g_active_select_state = static_cast<MainMenuState>(target);
+        g_on_custom_menu.store(true, std::memory_order_relaxed);
+        const char* lay = "UI_CHAPTER_SELECT";
+        if (target == static_cast<u32>(MainMenuState::SurvivalSelectEndless)) {
+            lay = "UI_SURVIVAL_SELECT_ENDLESS";
+        } else if (target == static_cast<u32>(MainMenuState::SurvivalSelectTimed)) {
+            lay = "UI_SURVIVAL_SELECT_TIMED";
+        }
+        if (fn_menu_set_layout_name) {
+            cpu::call(fn_menu_set_layout_name, {menu, guest::wstring(lay)});
+        }
+        cpu::skip_function(c, 0);
+        return;
     }
+
+    g_active_select_state = MainMenuState::MainMenu;
+    g_on_custom_menu.store(false, std::memory_order_relaxed);
 }
 
 void on_main_menu_string_event(cpu::Ctx& c) {
@@ -989,38 +1711,90 @@ void on_main_menu_string_event(cpu::Ctx& c) {
         return;
     }
 
-    if (state != static_cast<u32>(MainMenuState::PlayModeSelect)) return;
-    if (g_picker_kind.load(std::memory_order_relaxed) != static_cast<int>(PickerKind::None)) {
-        cpu::skip_function(c, 1);
+    if (state == static_cast<u32>(MainMenuState::PlayModeSelect)) {
+        if (id == "BTN_BACK") {
+            if (fn_menu_state_transition) {
+                cpu::call(fn_menu_state_transition, {menu, static_cast<u32>(MainMenuState::Profile)});
+            }
+            cpu::skip_function(c, 1);
+            return;
+        }
+        if (id == "BTN_OK") {
+            confirm_play_mode_choice(menu, g_play_mode_selected);
+            cpu::skip_function(c, 1);
+            return;
+        }
+
+        int clicked = -1;
+        if (id == "BTN_STORY") clicked = static_cast<int>(PlayModeChoice::Story);
+        else if (id == "BTN_CHAPTER") clicked = static_cast<int>(PlayModeChoice::Chapter);
+        else if (id == "BTN_ENDLESS" && g_arena_count > 0) clicked = static_cast<int>(PlayModeChoice::Endless);
+        else if (id == "BTN_TIMED" && g_arena_count > 0) clicked = static_cast<int>(PlayModeChoice::Timed);
+
+        if (clicked >= 0) {
+            const auto choice = static_cast<PlayModeChoice>(clicked);
+            if (choice == g_play_mode_selected) {
+                confirm_play_mode_choice(menu, choice);
+            } else {
+                g_play_mode_selected = choice;
+                apply_play_mode_selection();
+            }
+            cpu::skip_function(c, 1);
+        }
         return;
     }
 
+    if (!is_select_state(state)) return;
+    const auto st = static_cast<MainMenuState>(state);
+    const int total = select_total_items(st);
+    const int pages = survival_core::select_page_count(total);
+
     if (id == "BTN_BACK") {
         if (fn_menu_state_transition) {
-            cpu::call(fn_menu_state_transition, {menu, static_cast<u32>(MainMenuState::Profile)});
+            cpu::call(fn_menu_state_transition, {menu, static_cast<u32>(MainMenuState::PlayModeSelect)});
+        }
+        cpu::skip_function(c, 1);
+        return;
+    }
+    if (id == "BTN_HOME") {
+        if (fn_menu_state_transition) {
+            cpu::call(fn_menu_state_transition, {menu, static_cast<u32>(MainMenuState::MainMenu)});
+        }
+        cpu::skip_function(c, 1);
+        return;
+    }
+    if (id == "BTN_PAGE_LEFT" || id == "BTN_PAGE_RIGHT") {
+        const int delta = (id == "BTN_PAGE_RIGHT") ? 1 : -1;
+        const int next_page = std::clamp(g_select_page + delta, 0, pages - 1);
+        if (next_page != g_select_page) {
+            g_select_page = next_page;
+            // Select the first enabled card on the new page if current selection is off-page.
+            const int c0 = survival_core::select_item_index(g_select_page, 0);
+            const int c1 = survival_core::select_item_index(g_select_page, 1);
+            if (g_select_item != c0 && g_select_item != c1) {
+                if (select_item_enabled(st, c0)) g_select_item = c0;
+                else if (select_item_enabled(st, c1)) g_select_item = c1;
+            }
+            refresh_select_screen(menu);
         }
         cpu::skip_function(c, 1);
         return;
     }
     if (id == "BTN_OK") {
-        confirm_play_mode_choice(menu, g_play_mode_selected);
+        launch_select_item(st, g_select_item);
         cpu::skip_function(c, 1);
         return;
     }
-
-    int clicked = -1;
-    if (id == "BTN_STORY") clicked = static_cast<int>(PlayModeChoice::Story);
-    else if (id == "BTN_CHAPTER") clicked = static_cast<int>(PlayModeChoice::Chapter);
-    else if (id == "BTN_ENDLESS" && g_arena_count > 0) clicked = static_cast<int>(PlayModeChoice::Endless);
-    else if (id == "BTN_TIMED" && g_arena_count > 0) clicked = static_cast<int>(PlayModeChoice::Timed);
-
-    if (clicked >= 0) {
-        const auto choice = static_cast<PlayModeChoice>(clicked);
-        if (choice == g_play_mode_selected) {
-            confirm_play_mode_choice(menu, choice);
-        } else {
-            g_play_mode_selected = choice;
-            apply_play_mode_selection();
+    if (id == "BTN_CARD_0" || id == "BTN_CARD_1") {
+        const int slot = (id == "BTN_CARD_1") ? 1 : 0;
+        const int item_idx = survival_core::select_item_index(g_select_page, slot);
+        if (select_item_enabled(st, item_idx)) {
+            if (item_idx == g_select_item) {
+                launch_select_item(st, item_idx);
+            } else {
+                g_select_item = item_idx;
+                refresh_select_screen(menu);
+            }
         }
         cpu::skip_function(c, 1);
     }
@@ -1692,71 +2466,6 @@ void bind_spawn_zones_locked(u32 world) {
          bound, zones.size(), g_sched.plan().waves.size(), path_nodes, path_conn_half / 2);
 }
 
-std::string format_picker_row(PickerKind kind, int i) {
-    char line[160];
-    if (kind == PickerKind::Chapter) {
-        const auto& ch = survival_core::kChapters[std::size_t(i)];
-        if (ch.number <= g_unlocked_chapters) {
-            std::snprintf(line, sizeof line, "%2d. %s", ch.number, ch.title);
-        } else {
-            std::snprintf(line, sizeof line, "%2d. %s  [LOCKED]", ch.number, ch.title);
-        }
-        return line;
-    }
-    const auto& a = survival_core::kArenas[std::size_t(i)];
-    if (!g_arena_present[std::size_t(i)]) {
-        std::snprintf(line, sizeof line, "%d. %-13s (MISSING)", a.number, a.title);
-        return line;
-    }
-    if (kind == PickerKind::Timed) {
-        const int bs = get_best_score(a.number, true);
-        const int bk = get_best_kills(a.number, true);
-        if (bs > 0 || bk > 0) {
-            std::snprintf(line, sizeof line, "%d. %-13s (%s)  BEST %d PTS / %d KILLS", a.number, a.title, a.env_desc,
-                          bs, bk);
-        } else {
-            std::snprintf(line, sizeof line, "%d. %-13s (%s)", a.number, a.title, a.env_desc);
-        }
-        return line;
-    }
-    const int bt = get_best_time_sec(a.number);
-    const int bs = get_best_score(a.number, false);
-    if (bt > 0 || bs > 0) {
-        std::snprintf(line, sizeof line, "%d. %-13s (%s)  BEST %s / %d", a.number, a.title, a.env_desc,
-                      survival_core::format_time(u64(bt) * 1000u).c_str(), bs);
-    } else {
-        std::snprintf(line, sizeof line, "%d. %-13s (%s)", a.number, a.title, a.env_desc);
-    }
-    return line;
-}
-
-int picker_row_count(PickerKind kind) {
-    if (kind == PickerKind::Chapter) return int(survival_core::kChapters.size());
-    if (kind == PickerKind::Endless || kind == PickerKind::Timed) return int(survival_core::kArenas.size());
-    return 0;
-}
-
-bool picker_row_enabled(PickerKind kind, int i) {
-    if (kind == PickerKind::Chapter) return i >= 0 && i < g_unlocked_chapters;
-    if (kind == PickerKind::Endless || kind == PickerKind::Timed) {
-        return i >= 0 && i < int(g_arena_present.size()) && g_arena_present[std::size_t(i)];
-    }
-    return false;
-}
-
-struct PickerLayout {
-    float px = 2.0f;
-    float bx = 0.0f;
-    float by = 0.0f;
-    float box_w = 0.0f;
-    float box_h = 0.0f;
-    float row0_y = 0.0f;
-    float row_h = 0.0f;
-    int rows = 0;
-    std::string header;
-    const char* footer = "";
-};
-
 // Matches EA's iPad GameObjectPlayable::FromSerialized Survival starter logic:
 // preserves any weapons/upgrades/ammo already carried over from the selected profile,
 // fills in only missing essentials (Plasma Cutter + 1 full clip + 1 spare clip, Plasma Saw,
@@ -1855,42 +2564,6 @@ void apply_survival_starter_kit(u32 player) {
          g_used_profile_loadout ? 1 : 0, granted_cutter ? 1 : 0);
 }
 
-PickerLayout compute_picker_layout(PickerKind kind, float sw, float sh) {
-    PickerLayout l;
-    l.rows = picker_row_count(kind);
-    if (kind == PickerKind::Chapter) {
-        l.header = "// CHAPTER SELECT";
-        l.footer = g_unlocked_chapters > 0 ? "ENTER / CLICK: LAUNCH CHAPTER   ESC: BACK"
-                                           : "START STORY ON THIS SLOT TO UNLOCK CHAPTERS   ESC: BACK";
-        l.px = std::max(1.35f, sh / 360.0f);
-    } else if (kind == PickerKind::Timed) {
-        l.header = "// SURVIVAL: 5 MINUTES TO KILL";
-        const int banked = get_pending_survival_credits(g_selected_profile_slot);
-        if (banked > 0) l.header += "   [BANKED: " + std::to_string(banked) + " CR]";
-        l.footer = "ENTER / CLICK / 1-4: LAUNCH   TAB: ENDLESS   ESC: BACK";
-        l.px = std::max(1.5f, sh / 300.0f);
-    } else {
-        l.header = "// SURVIVAL: ENDLESS";
-        const int banked = get_pending_survival_credits(g_selected_profile_slot);
-        if (banked > 0) l.header += "   [BANKED: " + std::to_string(banked) + " CR]";
-        l.footer = "ENTER / CLICK / 1-4: LAUNCH   TAB: 5 MIN   ESC: BACK";
-        l.px = std::max(1.5f, sh / 300.0f);
-    }
-    float max_w = hle::overlay_text(-10000, -10000, l.px * 1.15f, l.header.c_str(), 0);
-    max_w = std::max(max_w, hle::overlay_text(-10000, -10000, l.px * 0.8f, l.footer, 0));
-    for (int i = 0; i < l.rows; ++i) {
-        const std::string row = format_picker_row(kind, i);
-        max_w = std::max(max_w, hle::overlay_text(-10000, -10000, l.px, row.c_str(), 0));
-    }
-    l.box_w = std::min(sw - 16.0f * l.px, max_w + 22.0f * l.px);
-    l.row_h = (kind == PickerKind::Chapter ? 13.5f : 16.0f) * l.px;
-    l.box_h = 26.0f * l.px + float(l.rows) * l.row_h + 16.0f * l.px;
-    l.bx = (sw - l.box_w) * 0.5f;
-    l.by = (sh - l.box_h) * 0.5f;
-    l.row0_y = l.by + 24.0f * l.px;
-    return l;
-}
-
 void trigger_level_load_now(int arena_num, survival_core::Mode mode) {
     const auto* arena = survival_core::find_arena_by_number(arena_num);
     if (!arena || !arena_available(arena_num)) return;
@@ -1903,8 +2576,7 @@ void trigger_level_load_now(int arena_num, survival_core::Mode mode) {
         g_next_launch_mode = mode;
         g_pending_chapter_level.clear();
         g_active_chapter_level.clear();
-        g_pending_quit_to_menu = false;
-        g_quitting_to_menu = false;
+        g_pending_results_replay = false;
     }
     g_results_freeze.store(false, std::memory_order_relaxed);
     g_layer_game_world = 0;
@@ -1943,8 +2615,7 @@ void trigger_chapter_load_now(const std::string& level_id) {
     {
         std::lock_guard lk(g_mu);
         g_pending_chapter_level = level_id;
-        g_pending_quit_to_menu = false;
-        g_quitting_to_menu = false;
+        g_pending_results_replay = false;
     }
     g_results_freeze.store(false, std::memory_order_relaxed);
     g_layer_game_world = 0;
@@ -1966,19 +2637,6 @@ void trigger_chapter_load_now(const std::string& level_id) {
     cpu::call(fn_load_level_cheated, {cpu::call(fn_app_inst, {}), guest::wstring(level_id)});
 }
 
-bool queue_picker_selection(PickerKind kind, int row) {
-    if (!picker_row_enabled(kind, row)) return false;
-    if (kind == PickerKind::Chapter) {
-        std::lock_guard lk(g_mu);
-        g_pending_launch_chapter = survival_core::kChapters[std::size_t(row)].level_id;
-        g_pending_launch_arena = 0;
-        g_pending_retry = false;
-        g_picker_kind.store(static_cast<int>(PickerKind::None), std::memory_order_relaxed);
-        return true;
-    }
-    return launch_arena(row + 1, kind == PickerKind::Timed);
-}
-
 }  // namespace
 
 void init(const std::string& ios_assets_dir) {
@@ -1988,8 +2646,12 @@ void init(const std::string& ios_assets_dir) {
     g_arena_count = 0;
     g_ipad_level_index_path.clear();
     g_ipad_ui_frontend_path.clear();
+    g_ipad_ui_ingame_path.clear();
+    g_ipad_checkpoints_path.clear();
     g_patched_level_index.reset();
     g_ipad_ui_frontend.reset();
+    g_ipad_ui_ingame.reset();
+    g_ipad_checkpoints.reset();
     g_map_cache.clear();
     if (ios_assets_dir.empty()) return;
 
@@ -2003,6 +2665,16 @@ void init(const std::string& ios_assets_dir) {
     if (fs::is_regular_file(ui_path, ec)) {
         g_ipad_ui_frontend_path = host_file::utf8(ui_path);
     }
+    const fs::path ig_path =
+        host_file::path(ios_assets_dir) / "published" / "texturepacks_ui" / "ui_ingame.m3g";
+    if (fs::is_regular_file(ig_path, ec)) {
+        g_ipad_ui_ingame_path = host_file::utf8(ig_path);
+    }
+    const fs::path ck_path =
+        host_file::path(ios_assets_dir) / "published" / "texturepacks_ui" / "checkpoints.m3g";
+    if (fs::is_regular_file(ck_path, ec)) {
+        g_ipad_checkpoints_path = host_file::utf8(ck_path);
+    }
 
     for (std::size_t i = 0; i < survival_core::kArenas.size(); ++i) {
         const fs::path mp = host_file::path(ios_assets_dir) / "published" / "maps" / survival_core::kArenas[i].map_file;
@@ -2012,7 +2684,7 @@ void init(const std::string& ios_assets_dir) {
         }
     }
     if (g_arena_count > 0) {
-        LOGI("[survival] %d/4 iPad Survival arenas available (select Save Slot -> Play menu, F4, /survival, --survival 1..4)",
+        LOGI("[survival] %d/4 iPad Survival arenas available (select Save Slot -> Play menu, /survival, --survival 1..4)",
              g_arena_count);
     }
 }
@@ -2049,21 +2721,48 @@ void install() {
     fn_small_btn_ctor = elf::find(
         "_ZN11SmallButtonC1ERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEPNS0_6vectorINS0_10shared_ptrINS2_6layout6EntityENS0_9allocatorENS0_17smart_ptr_deleterISA_EEEESB_EERSE_");
     fn_small_btn_set_icon = elf::find("_ZN11SmallButton7setIconENS_8IconTypeE");
+    fn_arrow_btn_ctor = elf::find(
+        "_ZN11ArrowButtonC1ERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEPNS0_6vectorINS0_10shared_ptrINS2_6layout6EntityENS0_9allocatorENS0_17smart_ptr_deleterISA_EEEESB_EERSE_");
+    fn_bg_fog_ctor = elf::find(
+        "_ZN13BackgroundFogC1ERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEPNS0_6vectorINS0_10shared_ptrINS2_6layout6EntityENS0_9allocatorENS0_17smart_ptr_deleterISA_EEEESB_EERSE_");
+    fn_sp_widget_default_ctor = elf::find(
+        "_ZN5eastl10shared_ptrI12LayoutWidgetNS_9allocatorENS_17smart_ptr_deleterIS1_EEEC1Ev");
     fn_sp_widget_from_large = elf::find(
         "_ZN5eastl10shared_ptrI12LayoutWidgetNS_9allocatorENS_17smart_ptr_deleterIS1_EEEC1I11LargeButtonEEPT_");
     fn_sp_widget_from_stretch = elf::find(
         "_ZN5eastl10shared_ptrI12LayoutWidgetNS_9allocatorENS_17smart_ptr_deleterIS1_EEEC1I13StretchButtonEEPT_");
     fn_sp_widget_from_small = elf::find(
         "_ZN5eastl10shared_ptrI12LayoutWidgetNS_9allocatorENS_17smart_ptr_deleterIS1_EEEC1I11SmallButtonEEPT_");
+    fn_sp_fog_dtor = elf::find(
+        "_ZN5eastl10shared_ptrI13BackgroundFogNS_9allocatorENS_17smart_ptr_deleterIS1_EEED1Ev");
+    fn_sp_entity_dtor = elf::find(
+        "_ZN5eastl10shared_ptrIN2im6layout6EntityENS_9allocatorENS_17smart_ptr_deleterIS3_EEED1Ev");
+    fn_sp_teximg_dtor = elf::find(
+        "_ZN5eastl10shared_ptrIN2im12TextureImageENS_9allocatorENS_17smart_ptr_deleterIS2_EEED1Ev");
     fn_text_mgr_inst = elf::find("_ZN2im11TextManager11getInstanceEv");
     fn_text_mgr_get_cstr = elf::find("_ZN2im11TextManager9getStringEPKc");
     fn_btn_set_selected = elf::find("_ZN12LayoutButton11setSelectedEa");
+    fn_btn_set_enabled = elf::find("_ZN12LayoutButton10setEnabledEa");
+    fn_btn_get_active_rect = elf::find("_ZN12LayoutButton13getActiveRectEv");
     fn_layout_set_entity_visible = elf::find("_ZN2im6layout6Layout16setEntityVisibleEPKwa");
+    fn_layout_set_mutable_text = elf::find(
+        "_ZN2im6layout6Layout14setMutableTextEPKwRKN5eastl12basic_stringIwNS_20StringEASTLAllocatorEEE");
+    fn_layout_get_entity = elf::find("_ZN2im6layout6Layout9getEntityEPKw");
+    fn_entity_set_anchor_offset = elf::find("_ZN2im6layout6Entity15setAnchorOffsetEff");
+    fn_texpack_get_image = elf::find(
+        "_ZNK2im11TexturePack8getImageERKN5eastl12basic_stringIwNS_20StringEASTLAllocatorEEE");
+    fn_sg_push = elf::find("_ZN2im14SpriteGraphics4pushEv");
+    fn_sg_pop = elf::find("_ZN2im14SpriteGraphics3popEv");
+    fn_sg_set_blending = elf::find("_ZN2im14SpriteGraphics11setBlendingEi");
+    fn_sg_set_color = elf::find("_ZN2im14SpriteGraphics8setColorENS_5ColorE");
+    fn_sg_draw_image = elf::find(
+        "_ZN2im14SpriteGraphics9drawImageERKN5eastl10shared_ptrINS_12TextureImageENS1_9allocatorENS1_17smart_ptr_deleterIS3_EEEEffff");
     fn_menu_state_transition = elf::find("_ZN13LayerMainMenu15stateTransitionENS_5StateE");
     fn_menu_set_layout_name =
         elf::find("_ZN13LayerMainMenu9setLayoutERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEE");
     fn_menu_set_layout_title =
         elf::find("_ZN13LayerMainMenu14setLayoutTitleERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEE");
+    fn_gw_state_transition = elf::find("_ZN14LayerGameWorld15stateTransitionENS_5StateE");
     fn_settings_inst = elf::find("_ZN8Settings11getInstanceEv");
     fn_settings_profile_active = elf::find("_ZN8Settings15isProfileActiveEi");
     fn_settings_get_profile = elf::find("_ZNK8Settings10getProfileEi");
@@ -2075,7 +2774,6 @@ void install() {
     fn_save_load_level = elf::find("_ZN8SaveGame13loadLevelSaveEv");
     fn_wstring_dealloc =
         elf::find("_ZN5eastl12basic_stringIwN2im20StringEASTLAllocatorEE14DeallocateSelfEv");
-    fn_layer_fade_to_main_menu = elf::find("_ZN14LayerGameWorld14fadeToMainMenuEv");
     fn_action_get_owner = elf::find("_ZN2ai6Action8getOwnerEv");
     fn_action_get_player = elf::find("_ZN2ai6Action9getPlayerEv");
     fn_player_is_grappling = elf::find("_ZNK18GameObjectPlayable11isGrapplingEa");
@@ -2105,6 +2803,10 @@ void install() {
     if (u32 fn = elf::find("_ZN18GameObjectPlayable3dieENS_11DeathMethodE")) {
         if (!cpu::hook_entry(fn, "GameObjectPlayable::die", on_player_die))
             LOGW("[survival] could not hook GameObjectPlayable::die");
+    }
+    if (u32 fn = elf::find("_ZN15AchievementData25registerLimbDismembermentEi")) {
+        if (!cpu::hook_entry(fn, "AchievementData::registerLimbDismemberment", on_limb_dismemberment))
+            LOGW("[survival] could not hook AchievementData::registerLimbDismemberment");
     }
     if (u32 fn_can_attack = elf::find("_ZN2ai19ActionDecideSlasher9canAttackEv")) {
         const u32 fn_resume = elf::find(
@@ -2233,6 +2935,52 @@ void install() {
         if (!cpu::hook_entry(fn, "LayerMainMenu::clearLayout", on_main_menu_clear_layout))
             LOGW("[survival] could not hook LayerMainMenu::clearLayout");
     }
+    if (u32 fn = elf::find("_ZN13WidgetHandler11drawWidgetsERN2im14SpriteGraphicsE")) {
+        if (!cpu::hook_entry(fn, "WidgetHandler::drawWidgets", on_widget_handler_draw_widgets))
+            LOGW("[survival] could not hook WidgetHandler::drawWidgets");
+    }
+
+    // Hook LayerGameWorld to present native retail Survival Results screens (UI_SURVIVAL_RESULTS_*)
+    // on both death and 5 Minutes to Kill completion, with Replay / Levels / Home buttons.
+    if (fn_gw_state_transition) {
+        if (!cpu::hook_entry(fn_gw_state_transition, "LayerGameWorld::stateTransition",
+                             on_game_world_state_transition)) {
+            LOGW("[survival] could not hook LayerGameWorld::stateTransition");
+        }
+        if (u32 fn_get_layout = elf::find(
+                "_ZN2im6layout10LayoutData9getLayoutERKN5eastl12basic_stringIwNS_20StringEASTLAllocatorEEE")) {
+            const u32 ret = fn_gw_state_transition + kGameWorldStateTransGetLayoutOff;
+            if (is_arm_bl_to(ret - 4u, fn_get_layout)) {
+                g_gw_state_trans_get_layout_ret = ret;
+                if (!cpu::hook_entry(fn_get_layout, "LayoutData::getLayout", on_layout_data_get_layout))
+                    LOGW("[survival] could not hook LayoutData::getLayout");
+            } else {
+                LOGW("[survival] LayerGameWorld::stateTransition getLayout call site did not match expected bl");
+            }
+        }
+        if (u32 fn_wh_get_widget = elf::find(
+                "_ZN13WidgetHandler15getLayoutWidgetERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEE")) {
+            const u32 ret = fn_gw_state_transition + kGameWorldStateTransBtnNoOff;
+            if (is_arm_bl_to(ret - 4u, fn_wh_get_widget)) {
+                g_gw_state_trans_btn_no_ret = ret;
+                if (!cpu::hook_entry(fn_wh_get_widget, "WidgetHandler::getLayoutWidget",
+                                     on_widget_handler_get_layout_widget)) {
+                    LOGW("[survival] could not hook WidgetHandler::getLayoutWidget");
+                }
+            } else {
+                LOGW("[survival] LayerGameWorld::stateTransition BTN_NO call site did not match expected bl");
+            }
+        }
+    }
+    if (u32 fn = elf::find(
+            "_ZN14LayerGameWorld15getLayoutWidgetEN5eastl10shared_ptrIN2im6layout6LayoutENS0_9allocatorENS0_17smart_ptr_deleterIS4_EEEENS1_INS3_6EntityES5_NS6_IS9_EEEE")) {
+        if (!cpu::hook_entry(fn, "LayerGameWorld::getLayoutWidget", on_game_world_get_layout_widget))
+            LOGW("[survival] could not hook LayerGameWorld::getLayoutWidget");
+    }
+    if (u32 fn = elf::find("_ZN14LayerGameWorld15onStringIdEventERK13StringIdEvent")) {
+        if (!cpu::hook_entry(fn, "LayerGameWorld::onStringIdEvent", on_game_world_string_event))
+            LOGW("[survival] could not hook LayerGameWorld::onStringIdEvent");
+    }
 
     // Hook SaveGame and LayerGameWorld so Chapter Select and Survival Mode carry over the
     // selected profile's character stats non-destructively without touching Story saves.
@@ -2271,7 +3019,6 @@ bool results_freeze_active() {
     return g_active.load(std::memory_order_relaxed) && g_results_freeze.load(std::memory_order_relaxed);
 }
 bool suppress_campaign_saves() { return is_non_story_session(); }
-bool picker_open() { return g_picker_kind.load(std::memory_order_relaxed) != static_cast<int>(PickerKind::None); }
 
 void set_startup_arena(int n) {
     if (const auto* a = survival_core::find_arena_by_number(n)) {
@@ -2314,6 +3061,30 @@ std::shared_ptr<const std::vector<u8>> asset(const std::string& normalized_path)
         return g_ipad_ui_frontend;
     }
 
+    if (normalized_path == "published/texturepacks_ui/ui_ingame.m3g" && !g_ipad_ui_ingame_path.empty()) {
+        if (!g_ipad_ui_ingame) {
+            auto bytes = read_host_file(g_ipad_ui_ingame_path);
+            if (!bytes.empty()) {
+                g_ipad_ui_ingame = std::make_shared<const std::vector<u8>>(std::move(bytes));
+                LOGI("[survival] serving iPad ui_ingame.m3g with Survival Results UI sprites (%zu bytes)",
+                     g_ipad_ui_ingame->size());
+            }
+        }
+        return g_ipad_ui_ingame;
+    }
+
+    if (normalized_path == "published/texturepacks_ui/checkpoints.m3g" && !g_ipad_checkpoints_path.empty()) {
+        if (!g_ipad_checkpoints) {
+            auto bytes = read_host_file(g_ipad_checkpoints_path);
+            if (!bytes.empty()) {
+                g_ipad_checkpoints = std::make_shared<const std::vector<u8>>(std::move(bytes));
+                LOGI("[survival] serving iPad checkpoints.m3g with Chapter + Survival arena thumbnails (%zu bytes)",
+                     g_ipad_checkpoints->size());
+            }
+        }
+        return g_ipad_checkpoints;
+    }
+
     constexpr std::string_view kMapsPrefix = "published/maps/";
     if (normalized_path.starts_with(kMapsPrefix)) {
         const std::string_view fname = std::string_view(normalized_path).substr(kMapsPrefix.size());
@@ -2347,17 +3118,15 @@ void append_map_listings(std::vector<std::string>& filenames) {
 
 void on_level_load(const std::string& level_id) {
     g_main_menu = 0;
-    g_play_mode_btns = {};
-    g_play_info_sublayout = 0;
-    g_play_menu_needs_init = false;
-    g_on_play_menu.store(false, std::memory_order_relaxed);
-    g_pending_play_menu_back.store(false, std::memory_order_relaxed);
+    clear_custom_menu_widgets();
+    g_active_select_state = MainMenuState::MainMenu;
+    g_on_custom_menu.store(false, std::memory_order_relaxed);
+    g_pending_menu_back.store(false, std::memory_order_relaxed);
     g_results_freeze.store(false, std::memory_order_relaxed);
     g_layer_game_world = 0;
     {
         std::lock_guard lk(g_mu);
-        g_pending_quit_to_menu = false;
-        g_quitting_to_menu = false;
+        g_pending_results_replay = false;
     }
     reset_story_credit_state(false);
 
@@ -2449,11 +3218,6 @@ void on_level_load(const std::string& level_id) {
     g_best_updated = false;
     g_credits_banked = false;
     g_survival_credit_slot = credit_slot;
-    g_last_banked_credits = 0;
-    g_last_banked_slot_total = 0;
-    g_new_best_time = false;
-    g_new_best_score = false;
-    g_new_best_kills = false;
     g_pending_heal_frac = 0.0f;
     g_last_ticks = SDL_GetTicks();
     g_last_ai_diag_ticks = 0;
@@ -2461,7 +3225,7 @@ void on_level_load(const std::string& level_id) {
     g_bound_world = 0;
     g_zone_addrs.clear();
     g_counted_deaths.clear();
-    g_picker_kind.store(static_cast<int>(PickerKind::None), std::memory_order_relaxed);
+    g_wander_retry.clear();
     g_active.store(true, std::memory_order_relaxed);
     g_pending_survival.store(false, std::memory_order_relaxed);
     apply_survival_update_range(true);
@@ -2475,24 +3239,27 @@ bool launch_arena(int n, bool timed) {
     g_pending_launch_arena = n;
     g_pending_launch_mode = timed ? survival_core::Mode::Timed : survival_core::Mode::Endless;
     g_pending_launch_chapter.clear();
-    g_pending_retry = false;
-    g_picker_kind.store(static_cast<int>(PickerKind::None), std::memory_order_relaxed);
+    g_pending_results_replay = false;
     g_pending_survival.store(true, std::memory_order_relaxed);
     return true;
 }
 
 void game_frame(u32 world, u32 player) {
-    // Handle deferred Escape -> Back on native UI_PLAY screen.
-    if (g_pending_play_menu_back.exchange(false, std::memory_order_relaxed)) {
+    // Handle deferred Escape -> Back on native UI_PLAY / Survival Select / Chapter Select screens.
+    if (g_pending_menu_back.exchange(false, std::memory_order_relaxed)) {
         if (!world && g_main_menu >= kMinValidGuestPtr && fn_menu_state_transition &&
-            mem::range_mapped(g_main_menu + kMainMenuStateOffset, 4) &&
-            mem::r32(g_main_menu + kMainMenuStateOffset) == static_cast<u32>(MainMenuState::PlayModeSelect)) {
-            cpu::call(fn_menu_state_transition, {g_main_menu, static_cast<u32>(MainMenuState::Profile)});
+            mem::range_mapped(g_main_menu + kMainMenuStateOffset, 4)) {
+            const u32 st = mem::r32(g_main_menu + kMainMenuStateOffset);
+            if (st == static_cast<u32>(MainMenuState::PlayModeSelect)) {
+                cpu::call(fn_menu_state_transition, {g_main_menu, static_cast<u32>(MainMenuState::Profile)});
+            } else if (is_select_state(st)) {
+                cpu::call(fn_menu_state_transition, {g_main_menu, static_cast<u32>(MainMenuState::PlayModeSelect)});
+            }
         }
         return;
     }
 
-    // Handle deferred arena launches, retries, or chapter launches on the main/game thread.
+    // Handle deferred arena or chapter launches on the main/game thread.
     int to_launch = 0;
     survival_core::Mode to_launch_mode = survival_core::Mode::Endless;
     std::string to_launch_chapter;
@@ -2502,10 +3269,6 @@ void game_frame(u32 world, u32 player) {
             to_launch = g_pending_launch_arena;
             to_launch_mode = g_pending_launch_mode;
             g_pending_launch_arena = 0;
-        } else if (g_pending_retry && g_active_arena_num > 0) {
-            to_launch = g_active_arena_num;
-            to_launch_mode = g_sched.mode();
-            g_pending_retry = false;
         } else if (!g_pending_launch_chapter.empty()) {
             to_launch_chapter = std::move(g_pending_launch_chapter);
             g_pending_launch_chapter.clear();
@@ -2517,27 +3280,6 @@ void game_frame(u32 world, u32 player) {
     }
     if (!to_launch_chapter.empty()) {
         trigger_chapter_load_now(to_launch_chapter);
-        return;
-    }
-
-    // Handle deferred [ESC] -> Main Menu from the frozen 5 Minutes to Kill results screen
-    // before the `if (!world || !player)` guard (player stops ticking while GameWorld::update is paused).
-    bool do_quit_to_menu = false;
-    {
-        std::lock_guard lk(g_mu);
-        if (g_pending_quit_to_menu) {
-            g_pending_quit_to_menu = false;
-            if (!g_quitting_to_menu) {
-                g_quitting_to_menu = true;
-                do_quit_to_menu = true;
-            }
-        }
-    }
-    if (do_quit_to_menu) {
-        if (g_layer_game_world >= kMinValidGuestPtr && fn_layer_fade_to_main_menu) {
-            LOGI("[survival] returning to main menu from Survival results screen");
-            cpu::call(fn_layer_fade_to_main_menu, {g_layer_game_world});
-        }
         return;
     }
 
@@ -2573,8 +3315,8 @@ void game_frame(u32 world, u32 player) {
         apply_survival_starter_kit(player);
     }
 
-    // Do not advance survival timers or spawn enemies while paused/menus/picker are open.
-    if (!input::controls_active() || picker_open()) return;
+    // Do not advance survival timers or spawn enemies while paused or menus are open.
+    if (!input::controls_active()) return;
 
     float pending_heal = 0.0f;
     {
@@ -2639,8 +3381,12 @@ void game_frame(u32 world, u32 player) {
     }
     if (just_finished) {
         g_results_freeze.store(true, std::memory_order_relaxed);
-        LOGI("[survival] 5 Minutes to Kill complete: arena=%d kills=%d score=%d credits=%d (gameplay frozen)",
+        LOGI("[survival] 5 Minutes to Kill complete: arena=%d kills=%d score=%d credits=%d -> opening retail results screen",
              fin_arena, fin_kills, fin_score, fin_credits);
+        if (g_layer_game_world >= kMinValidGuestPtr && fn_gw_state_transition) {
+            cpu::call(fn_gw_state_transition,
+                      {g_layer_game_world, static_cast<u32>(GameWorldState::EndScreenFadeIn)});
+        }
         return;
     }
     if (due_waves.empty() || !fn_spawnzone_spawn) return;
@@ -2786,163 +3532,13 @@ void game_frame(u32 world, u32 player) {
 }
 
 bool event(const SDL_Event& e) {
-    const PickerKind cur_kind = static_cast<PickerKind>(g_picker_kind.load(std::memory_order_relaxed));
-
-    // F4 toggles the Survival Arena Picker overlay from anywhere when iPad Survival assets are staged.
-    if (available() && e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym == SDLK_F4) {
-        if (cur_kind != PickerKind::None) {
-            g_picker_kind.store(static_cast<int>(PickerKind::None), std::memory_order_relaxed);
-        } else {
-            const bool cur_timed = g_active.load(std::memory_order_relaxed) && g_sched.is_timed();
-            open_picker(cur_timed ? PickerKind::Timed : PickerKind::Endless);
-        }
+    // Handle Escape -> Back while on native UI_PLAY / Survival Select / Chapter Select screens.
+    if (g_on_custom_menu.load(std::memory_order_relaxed) && e.type == SDL_KEYDOWN && !e.key.repeat &&
+        e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+        g_pending_menu_back.store(true, std::memory_order_relaxed);
         return true;
-    }
-
-    // Handle Escape -> Back while on the native UI_PLAY screen (when no picker overlay is open).
-    if (cur_kind == PickerKind::None && g_on_play_menu.load(std::memory_order_relaxed) &&
-        e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
-        g_pending_play_menu_back.store(true, std::memory_order_relaxed);
-        return true;
-    }
-
-    // While frozen on the 5 Minutes to Kill results screen (no picker open), accept Retry (R / A),
-    // Main Menu (ESC / B), and function keys (F1..F12), and swallow other gameplay/menu inputs.
-    if (results_freeze_active() && cur_kind == PickerKind::None) {
-        if (e.type == SDL_KEYDOWN) {
-            const SDL_Scancode sc = e.key.keysym.scancode;
-            if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F12) return false;
-            if (!e.key.repeat && sc == SDL_SCANCODE_R) {
-                std::lock_guard lk(g_mu);
-                g_pending_retry = true;
-            } else if (!e.key.repeat && sc == SDL_SCANCODE_ESCAPE) {
-                std::lock_guard lk(g_mu);
-                g_pending_quit_to_menu = true;
-            }
-            return true;
-        }
-        if (e.type == SDL_CONTROLLERBUTTONDOWN) {
-            if (e.cbutton.button == SDL_CONTROLLER_BUTTON_A) {
-                std::lock_guard lk(g_mu);
-                g_pending_retry = true;
-            } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_B) {
-                std::lock_guard lk(g_mu);
-                g_pending_quit_to_menu = true;
-            }
-            return true;
-        }
-        if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
-            return true;
-        }
-    }
-
-    // Handle instant Retry hotkey (R) when dead in Endless/Timed Survival.
-    if (available() && g_active.load(std::memory_order_relaxed) && cur_kind == PickerKind::None) {
-        bool run_over = false;
-        {
-            std::lock_guard lk(g_mu);
-            run_over = g_sched.is_run_over();
-        }
-        if (run_over && e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_R) {
-            std::lock_guard lk(g_mu);
-            g_pending_retry = true;
-            return true;
-        }
-    }
-
-    if (cur_kind == PickerKind::None) return false;
-
-    const int rows = picker_row_count(cur_kind);
-    auto move_cursor = [&](int delta) {
-        if (rows <= 0) return;
-        if (cur_kind == PickerKind::Chapter && g_unlocked_chapters <= 0) {
-            g_picker_cursor = -1;
-            return;
-        }
-        const int start = g_picker_cursor < 0 ? 0 : g_picker_cursor;
-        for (int tries = 0; tries < rows; ++tries) {
-            const int cand = (start + delta * (tries + 1) + rows * 2) % rows;
-            if (picker_row_enabled(cur_kind, cand)) {
-                g_picker_cursor = cand;
-                break;
-            }
-        }
-    };
-
-    if (e.type == SDL_KEYDOWN && !e.key.repeat) {
-        switch (e.key.keysym.scancode) {
-        case SDL_SCANCODE_ESCAPE:
-            g_picker_kind.store(static_cast<int>(PickerKind::None), std::memory_order_relaxed);
-            return true;
-        case SDL_SCANCODE_TAB:
-            if (cur_kind == PickerKind::Endless) open_picker(PickerKind::Timed);
-            else if (cur_kind == PickerKind::Timed) open_picker(PickerKind::Endless);
-            return true;
-        case SDL_SCANCODE_UP:
-        case SDL_SCANCODE_W:
-            move_cursor(-1);
-            return true;
-        case SDL_SCANCODE_DOWN:
-        case SDL_SCANCODE_S:
-            move_cursor(1);
-            return true;
-        case SDL_SCANCODE_RETURN:
-        case SDL_SCANCODE_KP_ENTER:
-        case SDL_SCANCODE_SPACE:
-            queue_picker_selection(cur_kind, g_picker_cursor);
-            return true;
-        case SDL_SCANCODE_1:
-            if (cur_kind != PickerKind::Chapter) queue_picker_selection(cur_kind, 0);
-            return true;
-        case SDL_SCANCODE_2:
-            if (cur_kind != PickerKind::Chapter) queue_picker_selection(cur_kind, 1);
-            return true;
-        case SDL_SCANCODE_3:
-            if (cur_kind != PickerKind::Chapter) queue_picker_selection(cur_kind, 2);
-            return true;
-        case SDL_SCANCODE_4:
-            if (cur_kind != PickerKind::Chapter) queue_picker_selection(cur_kind, 3);
-            return true;
-        default: return true;
-        }
-    }
-    if (e.type == SDL_CONTROLLERBUTTONDOWN) {
-        switch (e.cbutton.button) {
-        case SDL_CONTROLLER_BUTTON_B:
-            g_picker_kind.store(static_cast<int>(PickerKind::None), std::memory_order_relaxed);
-            return true;
-        case SDL_CONTROLLER_BUTTON_DPAD_UP:
-            move_cursor(-1);
-            return true;
-        case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
-            move_cursor(1);
-            return true;
-        case SDL_CONTROLLER_BUTTON_A:
-            queue_picker_selection(cur_kind, g_picker_cursor);
-            return true;
-        default: return true;
-        }
     }
     return false;
-}
-
-bool click(float gx, float gy) {
-    const PickerKind kind = static_cast<PickerKind>(g_picker_kind.load(std::memory_order_relaxed));
-    if (kind == PickerKind::None) return false;
-    const PickerLayout l = compute_picker_layout(kind, float(g_config.screen_w), float(g_config.screen_h));
-    if (gx < l.bx || gx > l.bx + l.box_w || gy < l.by || gy > l.by + l.box_h) {
-        g_picker_kind.store(static_cast<int>(PickerKind::None), std::memory_order_relaxed);
-        return true;
-    }
-    for (int i = 0; i < l.rows; ++i) {
-        const float ry = l.row0_y + i * l.row_h;
-        if (gy >= ry && gy < ry + l.row_h && picker_row_enabled(kind, i)) {
-            g_picker_cursor = i;
-            queue_picker_selection(kind, i);
-            return true;
-        }
-    }
-    return true;
 }
 
 void draw(int screen_w, int screen_h) {
@@ -2967,13 +3563,13 @@ void draw(int screen_w, int screen_h) {
         }
     }
 
-    // 1. Active Survival HUD bar + Wave Banner + Game Over / Timed Victory Summary.
-    if (available() && g_active.load(std::memory_order_relaxed)) {
+    // 1. Active in-game Survival HUD bar + Wave Banner (hidden once the retail Results screen takes over).
+    if (available() && g_active.load(std::memory_order_relaxed) &&
+        !g_results_freeze.load(std::memory_order_relaxed)) {
         int arena_num = 0, kills = 0, score = 0, combo = 0, wave = 0, total_waves = 0, bonus_ms = 0;
-        int credits = 0, credit_bonus = 0, banked_cr = 0, banked_total = 0;
-        u64 elapsed_ms = 0, clock_ms = 0;
-        bool started = false, dead = false, finished = false, timed = false;
-        bool nb_time = false, nb_score = false, nb_kills = false;
+        int credits = 0, credit_bonus = 0;
+        u64 clock_ms = 0;
+        bool started = false, run_over = false, timed = false;
         std::string banner;
         {
             std::lock_guard lk(g_mu);
@@ -2984,23 +3580,15 @@ void draw(int screen_w, int screen_h) {
             combo = g_sched.combo();
             wave = g_sched.current_wave();
             total_waves = g_sched.total_waves();
-            elapsed_ms = g_sched.elapsed_ms();
             clock_ms = g_sched.display_clock_ms();
             bonus_ms = g_sched.last_time_bonus_ms();
             credits = g_sched.credits_earned();
             credit_bonus = g_sched.last_credits_bonus();
-            banked_cr = g_last_banked_credits;
-            banked_total = g_last_banked_slot_total;
-            dead = g_sched.is_dead();
-            finished = g_sched.is_finished();
+            run_over = g_sched.is_run_over();
             timed = g_sched.is_timed();
-            nb_time = g_new_best_time;
-            nb_score = g_new_best_score;
-            nb_kills = g_new_best_kills;
             banner = g_sched.banner_text();
         }
-        const bool run_over = dead || finished;
-        if (started || run_over) {
+        if (started && !run_over) {
             const auto* arena = survival_core::find_arena_by_number(arena_num);
             const char* title = arena ? arena->title : "SURVIVAL";
             const float px = std::max(1.5f, sh / 300.0f);
@@ -3011,11 +3599,11 @@ void draw(int screen_w, int screen_h) {
                 std::snprintf(wave_str, sizeof wave_str, "WAVE %d", wave);
             }
             std::string clock_str = survival_core::format_time(clock_ms);
-            if (timed && !run_over && bonus_ms > 0) {
+            if (timed && bonus_ms > 0) {
                 clock_str += " (" + survival_core::format_time_bonus(bonus_ms) + ")";
             }
             char credit_str[40];
-            if (!run_over && credit_bonus > 0) {
+            if (credit_bonus > 0) {
                 std::snprintf(credit_str, sizeof credit_str, "CR %d (+%d)", credits, credit_bonus);
             } else {
                 std::snprintf(credit_str, sizeof credit_str, "CR %d", credits);
@@ -3030,7 +3618,7 @@ void draw(int screen_w, int screen_h) {
                               clock_str.c_str(), wave_str, kills, score, credit_str);
             }
             const u32 hud_color =
-                (timed && !run_over && clock_ms <= kTimedLowClockWarningMs) ? 0xff9040ffu : 0x70e8ffffu;
+                (timed && clock_ms <= kTimedLowClockWarningMs) ? 0xff9040ffu : 0x70e8ffffu;
             float hud_px = px;
             float tw = hle::overlay_text(-10000, -10000, hud_px, hud, 0);
             const float max_hud_w = sw - 14.0f * px;
@@ -3043,7 +3631,7 @@ void draw(int screen_w, int screen_h) {
             hle::overlay_rect(hx - 4 * hud_px, hy - 3 * hud_px, tw + 8 * hud_px, 13 * hud_px, 0x061018c8u);
             hle::overlay_text(hx, hy, hud_px, hud, hud_color);
 
-            if (!banner.empty() && !run_over) {
+            if (!banner.empty()) {
                 const float bpx = px * 1.25f;
                 const float bw = hle::overlay_text(-10000, -10000, bpx, banner.c_str(), 0);
                 const float bx = (sw - bw) * 0.5f;
@@ -3051,81 +3639,13 @@ void draw(int screen_w, int screen_h) {
                 hle::overlay_rect(bx - 4 * bpx, by - 2 * bpx, bw + 8 * bpx, 11 * bpx, 0x180808c8u);
                 hle::overlay_text(bx, by, bpx, banner.c_str(), 0xffb060ffu);
             }
-
-            if (run_over) {
-                const float gpx = std::max(1.8f, sh / 280.0f);
-                const char* hdr = finished ? "TIME'S UP - SURVIVED!" : "SURVIVAL OVER";
-                const u32 hdr_color = finished ? 0x60ff90ffu : 0xff5040ffu;
-                const char* hint = finished ? "[R] RETRY ARENA   [F4] PICK ARENA   [ESC] MAIN MENU"
-                                            : "[R] RETRY ARENA   [F4] PICK ARENA";
-                char line1[96], line2[96], line3[112];
-                if (timed) {
-                    std::snprintf(line1, sizeof line1, "TIME: %s   KILLS: %d%s",
-                                  survival_core::format_time(elapsed_ms).c_str(), kills,
-                                  nb_kills ? " (NEW BEST!)" : "");
-                } else {
-                    std::snprintf(line1, sizeof line1, "TIME: %s%s   KILLS: %d",
-                                  survival_core::format_time(elapsed_ms).c_str(), nb_time ? " (NEW BEST!)" : "",
-                                  kills);
-                }
-                std::snprintf(line2, sizeof line2, "SCORE: %d%s   %s", score, nb_score ? " (NEW BEST!)" : "",
-                              wave_str);
-                line3[0] = '\0';
-                if (credits > 0) {
-                    if (banked_cr > 0 && banked_total > banked_cr) {
-                        std::snprintf(line3, sizeof line3, "CREDITS: +%d (%d BANKED FOR STORY)", banked_cr,
-                                      banked_total);
-                    } else if (banked_cr > 0) {
-                        std::snprintf(line3, sizeof line3, "CREDITS: +%d BANKED FOR STORY", banked_cr);
-                    } else {
-                        std::snprintf(line3, sizeof line3, "CREDITS EARNED: +%d", credits);
-                    }
-                }
-                const bool has_credits_line = line3[0] != '\0';
-                const float hw = hle::overlay_text(-10000, -10000, gpx * 1.4f, hdr, 0);
-                const float w1 = hle::overlay_text(-10000, -10000, gpx, line1, 0);
-                const float w2 = hle::overlay_text(-10000, -10000, gpx, line2, 0);
-                const float w3 = has_credits_line ? hle::overlay_text(-10000, -10000, gpx, line3, 0) : 0.0f;
-                const float wh = hle::overlay_text(-10000, -10000, gpx * 0.9f, hint, 0);
-                const float gw = std::min(sw - 12.0f * gpx, std::max({hw, w1, w2, w3, wh}) + 22.0f * gpx);
-                const float gh = (has_credits_line ? 92.0f : 78.0f) * gpx;
-                const float gx = (sw - gw) * 0.5f, gy = sh * 0.24f;
-                hle::overlay_rect(gx, gy, gw, gh, 0x080c12e0u);
-                hle::overlay_text(gx + (gw - hw) * 0.5f, gy + 8 * gpx, gpx * 1.4f, hdr, hdr_color);
-                hle::overlay_text(gx + 10 * gpx, gy + 28 * gpx, gpx, line1, 0xe8f4ffffu);
-                hle::overlay_text(gx + 10 * gpx, gy + 42 * gpx, gpx, line2, 0xe8f4ffffu);
-                if (has_credits_line) {
-                    hle::overlay_text(gx + 10 * gpx, gy + 56 * gpx, gpx, line3, 0xffd860ffu);
-                }
-                hle::overlay_text(gx + (gw - wh) * 0.5f, gy + (has_credits_line ? 74.0f : 60.0f) * gpx, gpx * 0.9f,
-                                  hint, 0x70e8ffffu);
-            }
         }
     }
-
-    // 2. Survival / Chapter Select Picker overlay.
-    const PickerKind kind = static_cast<PickerKind>(g_picker_kind.load(std::memory_order_relaxed));
-    if (kind == PickerKind::None) return;
-    const PickerLayout l = compute_picker_layout(kind, sw, sh);
-    hle::overlay_rect(l.bx, l.by, l.box_w, l.box_h, 0x060e16e8u);
-    hle::overlay_text(l.bx + 9 * l.px, l.by + 7 * l.px, l.px * 1.15f, l.header.c_str(), 0x70e8ffffu);
-
-    for (int i = 0; i < l.rows; ++i) {
-        const float ry = l.row0_y + i * l.row_h;
-        const bool sel = (i == g_picker_cursor);
-        const bool ok = picker_row_enabled(kind, i);
-        if (sel) hle::overlay_rect(l.bx + 5 * l.px, ry - 2 * l.px, l.box_w - 10 * l.px, l.row_h - 2 * l.px, 0x1a4a68d8u);
-        const std::string line = format_picker_row(kind, i);
-        hle::overlay_text(l.bx + 10 * l.px, ry + 2 * l.px, l.px, line.c_str(),
-                          !ok ? 0x667078ffu : (sel ? 0xffffffffu : 0x9ad8f0ffu));
-    }
-
-    hle::overlay_text(l.bx + 9 * l.px, l.by + l.box_h - 12 * l.px, l.px * 0.8f, l.footer, 0x80b0c8ffu);
 }
 
 std::string status_summary() {
     if (!available()) return "survival mode unavailable: import an iPad IPA with --ipa first";
-    std::string out = "Survival arenas (use /survival_1 .. /survival_4 or press F4):";
+    std::string out = "Survival arenas (use /survival_1 .. /survival_4 or Play menu):";
     for (int i = 0; i < 4; ++i) {
         const auto& a = survival_core::kArenas[std::size_t(i)];
         if (!g_arena_present[std::size_t(i)]) continue;

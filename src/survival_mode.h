@@ -1,8 +1,11 @@
-// iPad Survival Mode runtime integration:
-// - Bridges staged <game-dir>/ios_assets/ survival maps & level_index.sb into Android's engine.
-// - Drives DSSurvivalComponent escalating waves via native GameObjectSpawnZone instances.
-// - Tracks kills, combos, score, personal bests (in port_settings.ini), protects campaign saves,
-//   and renders the Survival HUD and F4 Arena Picker overlay.
+// iPad Survival Mode & Chapter Select runtime integration:
+// - Bridges staged <game-dir>/ios_assets/ survival maps, level_index.sb, ui_frontend.m3g, and
+//   checkpoints.m3g into Android's engine.
+// - Drives native retail UI_PLAY, UI_SURVIVAL_SELECT_ENDLESS, UI_SURVIVAL_SELECT_TIMED,
+//   UI_CHAPTER_SELECT, and UI_SURVIVAL_RESULTS_* screens with real thumbnails and stats.
+// - Drives DSSurvivalComponent escalating waves via native GameObjectSpawnZone instances,
+//   tracks kills/dismemberments/combos/score/personal bests (in port_settings.ini), and protects
+//   campaign saves.
 #pragma once
 
 #include <memory>
@@ -18,7 +21,7 @@ namespace survival {
 // Scans <ios_assets_dir>/published/ for the 4 iPad Survival arenas and level_index.sb.
 void init(const std::string& ios_assets_dir);
 
-// Installs guest hooks (Necromorph kill counting and player death detection).
+// Installs guest hooks (UI screens, Necromorph kills, limb dismemberments, and player death).
 void install();
 
 // True if at least one iPad Survival arena + level_index.sb were found in ios_assets.
@@ -43,20 +46,19 @@ void on_level_load(const std::string& level_id);
 void set_startup_arena(int number_1_to_4);
 int startup_arena();
 
-// Launches Survival arena 1..4 immediately (safe from console or picker).
+// Launches Survival arena 1..4 immediately (safe from console or menu).
 bool launch_arena(int number_1_to_4, bool timed = false);
 
 // Called on the game thread every gameplay frame (from input::frame / NativeOnDrawFrame).
 void game_frame(u32 world, u32 player);
 
-// Handles F4 arena picker and Survival Game Over Retry/Menu hotkeys.
+// Handles Escape -> Back on native Play / Survival Select / Chapter Select menu screens.
 bool event(const SDL_Event& e);
-bool click(float gx, float gy);
-bool picker_open();
-// True while gameplay is frozen behind the 5 Minutes to Kill completion results screen.
+
+// True while gameplay is frozen behind the native Survival Results screen.
 bool results_freeze_active();
 
-// Draws Survival HUD, wave banner, Game Over summary, or F4 Arena Picker overlay.
+// Draws in-game Survival HUD bar, wave banner, and Story banked-credits toast.
 void draw(int screen_w, int screen_h);
 
 // Console summary text for /survival.

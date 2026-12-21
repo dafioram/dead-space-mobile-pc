@@ -288,21 +288,22 @@ struct ChapterInfo {
     int number;            // 1..12
     const char* level_id;  // "01_gov_01".."06_titan_reactor_01"
     const char* title;     // Chapter display name
+    const char* thumbnail; // checkpoints.m3g image path
 };
 
 inline constexpr std::array<ChapterInfo, 12> kChapters = {{
-    {1, "01_gov_01", "Honorable Intentions"},
-    {2, "01_gov_02", "Exit Wounds"},
-    {3, "01_gov_03", "Willing Accomplice"},
-    {4, "02_mines_01", "Identity Crisis"},
-    {5, "02_mines_02", "Leaving Traces"},
-    {6, "03_water_01", "Lumbering Beast"},
-    {7, "03_water_02", "Bounds and Leaps"},
-    {8, "04_food_01", "Encroachment"},
-    {9, "04_food_02", "Trading Up"},
-    {10, "05_tube_01", "Reversal"},
-    {11, "06_titan_01", "Acute Psychosis"},
-    {12, "06_titan_reactor_01", "Yesterday's Problem"},
+    {1, "01_gov_01", "Honorable Intentions", "checkpoints/01_gov_01.tif"},
+    {2, "01_gov_02", "Exit Wounds", "checkpoints/01_gov_02.tif"},
+    {3, "01_gov_03", "Willing Accomplice", "checkpoints/01_gov_03.tif"},
+    {4, "02_mines_01", "Identity Crisis", "checkpoints/02_mines_01.tif"},
+    {5, "02_mines_02", "Leaving Traces", "checkpoints/02_mines_02.tif"},
+    {6, "03_water_01", "Lumbering Beast", "checkpoints/03_water_01.tif"},
+    {7, "03_water_02", "Bounds and Leaps", "checkpoints/03_water_02.tif"},
+    {8, "04_food_01", "Encroachment", "checkpoints/04_food_01.tif"},
+    {9, "04_food_02", "Trading Up", "checkpoints/04_food_02.tif"},
+    {10, "05_tube_01", "Reversal", "checkpoints/05_tube_01.tif"},
+    {11, "06_titan_01", "Acute Psychosis", "checkpoints/06_titan_01.tif"},
+    {12, "06_titan_reactor_01", "Yesterday's Problem", "checkpoints/06_titan_reactor_01.tif"},
 }};
 
 // Returns how many chapters (0..12) are unlocked for a save profile.
@@ -330,14 +331,30 @@ struct ArenaInfo {
     const char* map_file;  // "01_survival.scene.sb".."04_survival.scene.sb"
     const char* title;     // Display name
     const char* env_desc;  // Short environment subtitle
+    const char* thumbnail; // iPad checkpoints.m3g image path
 };
 
 inline constexpr std::array<ArenaInfo, 4> kArenas = {{
-    {1, "survival_01", "01_survival.scene.sb", "Miner Threat", "Mining Deck"},
-    {2, "survival_02", "02_survival.scene.sb", "Boom Room", "Exterior Hull"},
-    {3, "survival_03", "03_survival.scene.sb", "Waterworks", "Water Plant"},
-    {4, "survival_04", "04_survival.scene.sb", "No Pressure", "Exterior Deck"},
+    {1, "survival_01", "01_survival.scene.sb", "Miner Threat", "Mining Deck",
+     "checkpoints/07_survival_minerthreat_01.tif"},
+    {2, "survival_02", "02_survival.scene.sb", "The Boom Room", "Exterior Hull",
+     "checkpoints/07_survival_boomroom_01.tif"},
+    {3, "survival_03", "03_survival.scene.sb", "Waterworks", "Water Plant",
+     "checkpoints/07_survival_waterworks_01.tif"},
+    {4, "survival_04", "04_survival.scene.sb", "No Pressure", "Exterior Deck",
+     "checkpoints/07_survival_nopressure_01.tif"},
 }};
+
+// Retail 2-card/page pagination shared by Survival Level Select and Chapter Select.
+inline constexpr int kCardsPerPage = 2;
+
+inline constexpr int select_page_count(int total_items) {
+    return total_items > 0 ? (total_items + kCardsPerPage - 1) / kCardsPerPage : 1;
+}
+
+inline constexpr int select_item_index(int page, int card_slot) {
+    return page * kCardsPerPage + card_slot;
+}
 
 inline const ArenaInfo* find_arena_by_number(int n) {
     if (n < 1 || n > int(kArenas.size())) return nullptr;
@@ -684,6 +701,308 @@ inline bool patch_android_play_layout(sbin::Database& db) {
     return true;
 }
 
+// Retail 2-card centered geometry inside HEADER_MAIN (anchored at 0.5, 0.5 so every aspect ratio
+// keeps both cards symmetrically centered inside the retail frame).
+inline constexpr float kSurvCardW = 156.0f;
+inline constexpr float kSurvCardH = 171.0f;
+inline constexpr float kSurvCardGap = 14.0f;
+inline constexpr float kSurvCardTopY = -85.0f;
+inline constexpr float kSurvCard0LeftX = -(kSurvCardW + kSurvCardGap * 0.5f);  // -163
+inline constexpr float kSurvCard0RightX = -kSurvCardGap * 0.5f;                // -7
+inline constexpr float kSurvCard1LeftX = kSurvCardGap * 0.5f;                  // +7
+inline constexpr float kSurvCard1RightX = kSurvCardW + kSurvCardGap * 0.5f;    // +163
+
+inline constexpr float kChapCardW = 155.0f;
+inline constexpr float kChapCardH = 143.0f;
+inline constexpr float kChapCardGap = 14.0f;
+inline constexpr float kChapCardTopY = -72.0f;
+inline constexpr float kChapCard0LeftX = -(kChapCardW + kChapCardGap * 0.5f);  // -162
+inline constexpr float kChapCard0RightX = -kChapCardGap * 0.5f;                // -7
+inline constexpr float kChapCard1LeftX = kChapCardGap * 0.5f;                  // +7
+inline constexpr float kChapCard1RightX = kChapCardW + kChapCardGap * 0.5f;    // +162
+
+// Patches Android/iPad layouts.xml.sb so the retail UI_SURVIVAL_SELECT_ENDLESS,
+// UI_SURVIVAL_SELECT_TIMED, and UI_CHAPTER_SELECT screens render 2 centered clickable cards
+// (BTN_CARD_0 / BTN_CARD_1) directly inside their native WINDOW_CONTENT panes, fix card hit
+// regions (BTN_REGION), hide placeholder icons, and name ICON_LOCK on chapter cards.
+inline bool patch_retail_select_layouts(sbin::Database& db) {
+    const int s_layout = db.find_struct("Layout");
+    const int s_entity = db.find_struct("Entity");
+    const int s_vertex = db.find_struct("Vertex");
+    if (s_layout < 0 || s_entity < 0 || s_vertex < 0) return false;
+
+    const int o_id = db.field_offset(s_layout, "layoutId");
+    const int o_ents = db.field_offset(s_layout, "entities");
+    const int o_name = db.field_offset(s_entity, "entityName");
+    const int o_lay = db.field_offset(s_entity, "layout");
+    const int o_img = db.field_offset(s_entity, "image");
+    const int o_vis = db.field_offset(s_entity, "isVisible");
+    const int o_verts = db.field_offset(s_entity, "vertices");
+    const int o_x = db.field_offset(s_vertex, "x");
+    const int o_y = db.field_offset(s_vertex, "y");
+    const int o_ax = db.field_offset(s_vertex, "anchorx");
+    const int o_ay = db.field_offset(s_vertex, "anchory");
+    if (o_id < 0 || o_ents < 0 || o_name < 0 || o_lay < 0 || o_verts < 0 || o_x < 0 || o_y < 0 || o_ax < 0 || o_ay < 0)
+        return false;
+
+    const int esize = db.struct_size(s_entity);
+    if (esize <= 0) return false;
+
+    auto find_layout_ents = [&](const char* layout_name, std::size_t& ents_arr_out) -> bool {
+        const std::uint16_t lid = db.find_string(layout_name);
+        if (lid == 0) return false;
+        for (std::size_t i = 0; i < db.object_count(); ++i) {
+            if (db.kind(i) == 0 && int(db.struct_of(i)) == s_layout &&
+                detail::read_le<std::uint16_t>(db.body(i) + o_id) == lid) {
+                const std::int32_t eref = detail::read_le<std::int32_t>(db.body(i) + o_ents);
+                if (eref < 0 || std::size_t(eref) >= db.object_count()) return false;
+                const std::size_t arr = std::size_t(eref);
+                if (db.kind(arr) != 2 || db.array_elem_type(arr) != 16 || int(db.array_struct(arr)) != s_entity)
+                    return false;
+                ents_arr_out = arr;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto make_rect_verts = [&](std::int32_t tmpl_ref, float x0, float y0, float ax0, float ay0, float x1, float y1,
+                               float ax1, float ay1) -> std::int32_t {
+        if (tmpl_ref < 0 || std::size_t(tmpl_ref) >= db.object_count()) return tmpl_ref;
+        const std::size_t arr = std::size_t(tmpl_ref);
+        const std::uint32_t vn = db.array_count(arr);
+        const std::uint32_t vstride = db.array_stride(arr);
+        if (vn < 2u || vstride == 0u) return tmpl_ref;
+        std::vector<std::uint8_t> vd(db.body(arr), db.body(arr) + std::size_t(vn) * std::size_t(vstride));
+        detail::write_le<float>(vd.data() + o_x, x0);
+        detail::write_le<float>(vd.data() + o_y, y0);
+        detail::write_le<float>(vd.data() + o_ax, ax0);
+        detail::write_le<float>(vd.data() + o_ay, ay0);
+        detail::write_le<float>(vd.data() + vstride + o_x, x1);
+        detail::write_le<float>(vd.data() + vstride + o_y, y1);
+        detail::write_le<float>(vd.data() + vstride + o_ax, ax1);
+        detail::write_le<float>(vd.data() + vstride + o_ay, ay1);
+        return std::int32_t(db.add_array(db.array_elem_type(arr), db.array_struct(arr), vn, vd));
+    };
+
+    int patched = 0;
+
+    // 1. Patch the 3 root Select layouts directly:
+    //    - Replace SURVIVAL_*_WINDOW with a direct HEADER_MAIN (UI_HEADER_MAIN) so
+    //      LayerMainMenu::setLayoutTitle renders the retail "//Level Select" / "//Chapter Select"
+    //      header bar & frame and no ghost template card from WINDOW_CONTENT is drawn.
+    //    - Rename BTN_ARROW_LEFT/RIGHT -> BTN_PAGE_LEFT/RIGHT so LayerMainMenu::onUpdateEvent does
+    //      not disable/hide them every frame, and center-anchor them to HEADER_MAIN for widescreen.
+    //    - Add two centered side-by-side card sublayouts (BTN_CARD_0, BTN_CARD_1) directly on the
+    //      root layout so WidgetHandler::initLayout instantiates, draws, and hit-tests them.
+    const std::uint16_t header_main_name = db.add_string("HEADER_MAIN");
+    const std::uint16_t header_main_lay = db.add_string("UI_HEADER_MAIN");
+    const std::uint16_t page_left_name = db.add_string("BTN_PAGE_LEFT");
+    const std::uint16_t page_right_name = db.add_string("BTN_PAGE_RIGHT");
+    const std::uint16_t card0_name = db.add_string("BTN_CARD_0");
+    const std::uint16_t card1_name = db.add_string("BTN_CARD_1");
+
+    auto patch_root_select = [&](const char* root_lay, const char* card_lay, float x0_l, float x0_r, float x1_l,
+                                 float x1_r, float top_y, float bot_y) {
+        std::size_t arr = 0;
+        if (!find_layout_ents(root_lay, arr)) return;
+        const std::uint32_t n = db.array_count(arr);
+        if (n == 0) return;
+        const std::vector<std::uint8_t> orig(db.body(arr), db.body(arr) + std::size_t(n) * std::size_t(esize));
+        const std::uint16_t card_lay_str = db.add_string(card_lay);
+
+        // Clone any existing SUBLAYOUT entity (such as BTN_ARROW_LEFT or first entity) as template.
+        std::vector<std::uint8_t> tmpl(orig.begin(), orig.begin() + std::size_t(esize));
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const std::uint8_t* e = &orig[std::size_t(i) * std::size_t(esize)];
+            const std::string en = db.string(detail::read_le<std::uint16_t>(e + o_name));
+            if (en == "BTN_ARROW_LEFT" || en == "BTN_OK") {
+                tmpl.assign(e, e + esize);
+                break;
+            }
+        }
+        const std::int32_t tmpl_vref = detail::read_le<std::int32_t>(tmpl.data() + o_verts);
+
+        std::vector<std::uint8_t> c0 = tmpl;
+        detail::write_le<std::uint16_t>(c0.data() + o_name, card0_name);
+        detail::write_le<std::uint16_t>(c0.data() + o_lay, card_lay_str);
+        if (o_vis >= 0) c0[std::size_t(o_vis)] = 1;
+        detail::write_le<std::int32_t>(c0.data() + o_verts,
+                                       make_rect_verts(tmpl_vref, x0_l, top_y, 0.5f, 0.5f, x0_r, bot_y, 0.5f, 0.5f));
+
+        std::vector<std::uint8_t> c1 = tmpl;
+        detail::write_le<std::uint16_t>(c1.data() + o_name, card1_name);
+        detail::write_le<std::uint16_t>(c1.data() + o_lay, card_lay_str);
+        if (o_vis >= 0) c1[std::size_t(o_vis)] = 1;
+        detail::write_le<std::int32_t>(c1.data() + o_verts,
+                                       make_rect_verts(tmpl_vref, x1_l, top_y, 0.5f, 0.5f, x1_r, bot_y, 0.5f, 0.5f));
+
+        std::vector<std::uint8_t> out;
+        out.reserve(std::size_t(esize) * std::size_t(n + 2u));
+        bool inserted_cards = false;
+        for (std::uint32_t i = 0; i < n; ++i) {
+            std::vector<std::uint8_t> e(&orig[std::size_t(i) * std::size_t(esize)],
+                                        &orig[std::size_t(i + 1u) * std::size_t(esize)]);
+            const std::string en = db.string(detail::read_le<std::uint16_t>(e.data() + o_name));
+            const bool is_win = en.ends_with("_WINDOW");
+            if (is_win) {
+                detail::write_le<std::uint16_t>(e.data() + o_name, header_main_name);
+                detail::write_le<std::uint16_t>(e.data() + o_lay, header_main_lay);
+                if (o_vis >= 0) e[std::size_t(o_vis)] = 1;
+                const std::int32_t vref = detail::read_le<std::int32_t>(e.data() + o_verts);
+                detail::write_le<std::int32_t>(
+                    e.data() + o_verts,
+                    make_rect_verts(vref, -208.0f, -127.0f, 0.5f, 0.5f, 205.0f, 108.0f, 0.5f, 0.5f));
+            } else if (en == "BTN_ARROW_LEFT") {
+                detail::write_le<std::uint16_t>(e.data() + o_name, page_left_name);
+                const std::int32_t vref = detail::read_le<std::int32_t>(e.data() + o_verts);
+                detail::write_le<std::int32_t>(
+                    e.data() + o_verts,
+                    make_rect_verts(vref, -223.0f, -38.0f, 0.5f, 0.5f, -188.0f, -13.0f, 0.5f, 0.5f));
+            } else if (en == "BTN_ARROW_RIGHT") {
+                detail::write_le<std::uint16_t>(e.data() + o_name, page_right_name);
+                const std::int32_t vref = detail::read_le<std::int32_t>(e.data() + o_verts);
+                detail::write_le<std::int32_t>(
+                    e.data() + o_verts,
+                    make_rect_verts(vref, 188.0f, -38.0f, 0.5f, 0.5f, 223.0f, -13.0f, 0.5f, 0.5f));
+            }
+            out.insert(out.end(), e.begin(), e.end());
+            if (!inserted_cards && is_win) {
+                out.insert(out.end(), c0.begin(), c0.end());
+                out.insert(out.end(), c1.begin(), c1.end());
+                inserted_cards = true;
+            }
+        }
+        if (!inserted_cards) {
+            out.insert(out.end(), c0.begin(), c0.end());
+            out.insert(out.end(), c1.begin(), c1.end());
+        }
+        db.add_array(16, std::uint16_t(s_entity), n + 2u, out);
+        db.replace_with_last(arr);
+        ++patched;
+    };
+    patch_root_select("UI_SURVIVAL_SELECT_ENDLESS", "UI_SURVIVAL_MAIN", kSurvCard0LeftX, kSurvCard0RightX,
+                      kSurvCard1LeftX, kSurvCard1RightX, kSurvCardTopY, kSurvCardTopY + kSurvCardH);
+    patch_root_select("UI_SURVIVAL_SELECT_TIMED", "UI_SURVIVAL_MAIN", kSurvCard0LeftX, kSurvCard0RightX,
+                      kSurvCard1LeftX, kSurvCard1RightX, kSurvCardTopY, kSurvCardTopY + kSurvCardH);
+    patch_root_select("UI_CHAPTER_SELECT", "UI_CHAPTER_MAIN", kChapCard0LeftX, kChapCard0RightX, kChapCard1LeftX,
+                      kChapCard1RightX, kChapCardTopY, kChapCardTopY + kChapCardH);
+
+    // 2. Horizontally center the 480-unit Survival Results stats frame on widescreen displays.
+    for (const char* res_lay : {"UI_SURVIVAL_RESULTS_ENDLESS", "UI_SURVIVAL_RESULTS_TIMED"}) {
+        std::size_t arr = 0;
+        if (!find_layout_ents(res_lay, arr)) continue;
+        const std::uint32_t n = db.array_count(arr);
+        std::vector<std::uint8_t> d(db.body(arr), db.body(arr) + std::size_t(n) * std::size_t(esize));
+        bool changed = false;
+        for (std::uint32_t i = 0; i < n; ++i) {
+            std::uint8_t* e = &d[std::size_t(i) * std::size_t(esize)];
+            const std::string en = db.string(detail::read_le<std::uint16_t>(e + o_name));
+            if (en == "RESULTS_ENDLESS" || en == "RESULTS_TIMED") {
+                const std::int32_t vref = detail::read_le<std::int32_t>(e + o_verts);
+                detail::write_le<std::int32_t>(
+                    e + o_verts,
+                    make_rect_verts(vref, -240.0f, 0.0f, 0.5f, 0.0f, 240.0f, 0.0f, 0.5f, 1.0f));
+                changed = true;
+            }
+        }
+        if (changed) {
+            db.add_array(16, std::uint16_t(s_entity), n, d);
+            db.replace_with_last(arr);
+            ++patched;
+        }
+    }
+
+    // 3. Fix BTN_REGION bounds on UI_SURVIVAL_MAIN & UI_CHAPTER_MAIN so LayoutButton hit testing
+    //    and menu_nav highlights cover the exact full card.
+    auto fix_btn_region = [&](const char* card_lay, float w, float h) {
+        std::size_t arr = 0;
+        if (!find_layout_ents(card_lay, arr)) return;
+        const std::uint32_t n = db.array_count(arr);
+        std::vector<std::uint8_t> d(db.body(arr), db.body(arr) + std::size_t(n) * std::size_t(esize));
+        bool changed = false;
+        for (std::uint32_t i = 0; i < n; ++i) {
+            std::uint8_t* e = &d[std::size_t(i) * std::size_t(esize)];
+            if (db.string(detail::read_le<std::uint16_t>(e + o_name)) == "BTN_REGION") {
+                const std::int32_t vref = detail::read_le<std::int32_t>(e + o_verts);
+                detail::write_le<std::int32_t>(e + o_verts,
+                                               make_rect_verts(vref, 1.0f, 1.0f, 0.0f, 0.0f, w, h, 0.0f, 0.0f));
+                changed = true;
+            }
+        }
+        if (changed) {
+            db.add_array(16, std::uint16_t(s_entity), n, d);
+            db.replace_with_last(arr);
+            ++patched;
+        }
+    };
+    fix_btn_region("UI_SURVIVAL_MAIN", kSurvCardW, kSurvCardH);
+    fix_btn_region("UI_CHAPTER_MAIN", kChapCardW, kChapCardH);
+
+    // 4. Hide placeholder ICON on UI_SURVIVAL_ON / UI_SURVIVAL_OFF and name+hide ICON_LOCK on
+    //    UI_CHAPTER_ON / UI_CHAPTER_OFF (lock icon is drawn cleanly on top of the thumbnail when locked).
+    if (o_vis >= 0) {
+        for (const char* lay : {"UI_SURVIVAL_ON", "UI_SURVIVAL_OFF"}) {
+            std::size_t arr = 0;
+            if (!find_layout_ents(lay, arr)) continue;
+            const std::uint32_t n = db.array_count(arr);
+            std::vector<std::uint8_t> d(db.body(arr), db.body(arr) + std::size_t(n) * std::size_t(esize));
+            bool changed = false;
+            for (std::uint32_t i = 0; i < n; ++i) {
+                std::uint8_t* e = &d[std::size_t(i) * std::size_t(esize)];
+                if (db.string(detail::read_le<std::uint16_t>(e + o_name)) == "ICON") {
+                    e[std::size_t(o_vis)] = 0;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                db.add_array(16, std::uint16_t(s_entity), n, d);
+                db.replace_with_last(arr);
+                ++patched;
+            }
+        }
+        if (o_img >= 0) {
+            const std::uint16_t lock_name = db.add_string("ICON_LOCK");
+            for (const char* lay : {"UI_CHAPTER_ON", "UI_CHAPTER_OFF"}) {
+                std::size_t arr = 0;
+                if (!find_layout_ents(lay, arr)) continue;
+                const std::uint32_t n = db.array_count(arr);
+                std::vector<std::uint8_t> d(db.body(arr), db.body(arr) + std::size_t(n) * std::size_t(esize));
+                bool changed = false;
+                for (std::uint32_t i = 0; i < n; ++i) {
+                    std::uint8_t* e = &d[std::size_t(i) * std::size_t(esize)];
+                    if (db.string(detail::read_le<std::uint16_t>(e + o_img)) == "icons/icon_lock.tif") {
+                        detail::write_le<std::uint16_t>(e + o_name, lock_name);
+                        e[std::size_t(o_vis)] = 0;
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    db.add_array(16, std::uint16_t(s_entity), n, d);
+                    db.replace_with_last(arr);
+                    ++patched;
+                }
+            }
+        }
+    }
+    return patched > 0;
+}
+
+struct KillBreakdown {
+    int slashers = 0;
+    int uber_slashers = 0;
+    int lurkers = 0;
+    int uber_lurkers = 0;
+    int exploders = 0;
+    int uber_exploders = 0;
+    int pregnants = 0;
+    int uber_pregnants = 0;
+    int swarms = 0;
+    int uber_swarms = 0;
+    int brutes = 0;
+    int uber_brutes = 0;
+};
+
 class Scheduler {
 public:
     static constexpr int kDefaultMaxEnemies = 6;
@@ -709,6 +1028,8 @@ public:
     static constexpr int kCreditTier4Reward = 1000;
     static constexpr int kCreditTier5Reward = 5000;
     static constexpr int kCreditBruteBonus = 500;
+
+    static constexpr int kLimbDismemberBonusScore = 25;
 
     static constexpr int streak_credit_reward(int streak_kills) {
         switch (streak_kills) {
@@ -742,8 +1063,12 @@ public:
         remaining_ms_ = (mode_ == Mode::Timed) ? kTimedDurationMs : 0u;
         stagger_ms_ = 0;
         kills_ = 0;
+        kill_breakdown_ = KillBreakdown{};
         score_ = 0;
+        limb_dismemberments_ = 0;
+        limb_bonus_score_ = 0;
         streak_kills_ = 0;
+        best_combo_ = 0;
         combo_ = 0;
         combo_timer_ms_ = 0;
         credits_earned_ = 0;
@@ -874,7 +1199,47 @@ public:
         if (dead_ || finished_) return 0.0f;
         const bool is_brute = is_brute_enemy(kind);
         ++kills_;
+        switch (kind) {
+        case EnemyKind::Slasher:
+        case EnemyKind::SlasherAlt:
+        case EnemyKind::Unknown:
+        default:
+            ++kill_breakdown_.slashers;
+            break;
+        case EnemyKind::UberSlasher:
+            ++kill_breakdown_.uber_slashers;
+            break;
+        case EnemyKind::Lurker:
+            ++kill_breakdown_.lurkers;
+            break;
+        case EnemyKind::UberLurker:
+            ++kill_breakdown_.uber_lurkers;
+            break;
+        case EnemyKind::Exploder:
+            ++kill_breakdown_.exploders;
+            break;
+        case EnemyKind::UberExploder:
+            ++kill_breakdown_.uber_exploders;
+            break;
+        case EnemyKind::Pregnant:
+            ++kill_breakdown_.pregnants;
+            break;
+        case EnemyKind::UberPregnant:
+            ++kill_breakdown_.uber_pregnants;
+            break;
+        case EnemyKind::Swarm:
+            ++kill_breakdown_.swarms;
+            break;
+        case EnemyKind::Brute:
+        case EnemyKind::Boss:
+            ++kill_breakdown_.brutes;
+            break;
+        case EnemyKind::UberBrute:
+            ++kill_breakdown_.uber_brutes;
+            break;
+        }
         ++streak_kills_;
+        if (streak_kills_ > best_combo_) best_combo_ = streak_kills_;
         combo_ = std::min(kMaxCombo, streak_kills_);
         combo_timer_ms_ = kComboWindowMs;
         const int base = is_brute ? 500 : 100;
@@ -904,6 +1269,14 @@ public:
         return record_kill(is_brute ? EnemyKind::Brute : EnemyKind::Slasher);
     }
 
+    void record_limb_dismemberment(int count = 1) {
+        if (dead_ || finished_ || count <= 0) return;
+        limb_dismemberments_ += count;
+        const int bonus = count * kLimbDismemberBonusScore;
+        limb_bonus_score_ += bonus;
+        score_ += bonus;
+    }
+
     void mark_dead() { dead_ = true; }
 
     const ScenePlan& plan() const { return plan_; }
@@ -914,8 +1287,12 @@ public:
     std::uint64_t display_clock_ms() const { return is_timed() ? remaining_ms_ : elapsed_ms_; }
     int last_time_bonus_ms() const { return time_bonus_flash_ms_ > 0 ? last_time_bonus_ms_ : 0; }
     int kills() const { return kills_; }
+    const KillBreakdown& kill_breakdown() const { return kill_breakdown_; }
     int score() const { return score_; }
+    int limb_dismemberments() const { return limb_dismemberments_; }
+    int limb_bonus_score() const { return limb_bonus_score_; }
     int streak_kills() const { return streak_kills_; }
+    int best_combo() const { return best_combo_; }
     int combo() const { return combo_; }
     int credits_earned() const { return credits_earned_; }
     int last_credits_bonus() const { return credits_flash_ms_ > 0 ? last_credits_bonus_ : 0; }
@@ -960,8 +1337,12 @@ private:
     std::uint64_t remaining_ms_ = 0;
     int stagger_ms_ = 0;
     int kills_ = 0;
+    KillBreakdown kill_breakdown_{};
     int score_ = 0;
+    int limb_dismemberments_ = 0;
+    int limb_bonus_score_ = 0;
     int streak_kills_ = 0;
+    int best_combo_ = 0;
     int combo_ = 0;
     int combo_timer_ms_ = 0;
     int credits_earned_ = 0;

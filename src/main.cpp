@@ -760,7 +760,7 @@ int main(int argc, char** argv) {
 #endif
             case SDL_MOUSEBUTTONDOWN:
                 if (e.button.button == SDL_BUTTON_LEFT && to_game(e.button.x, e.button.y, gx, gy)) {
-                    if (survival::click(gx, gy) || patches::options_click(gx, gy) || menu_nav::click(gx, gy)) break;
+                    if (patches::options_click(gx, gy) || menu_nav::click(gx, gy)) break;
                     mouse_down = true;
                     send_touch(g_touch.down, 0, gx, gy);
                 }
