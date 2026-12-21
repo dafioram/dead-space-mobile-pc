@@ -31,6 +31,7 @@ port_settings.ini
 /symbols/
 *.exe
 *.dmp
+*.log
 
 # saves, test profiles, captures, logs
 /devrun/

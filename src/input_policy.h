@@ -200,4 +200,14 @@ inline bool stasis_action_allowed(bool query_available, bool stasis_owned) {
     return !query_available || stasis_owned;
 }
 
+// Native GameObjectPlayable::onEvent(ActionEventId::slash) plays the melee sound
+// unconditionally before calling startSlash(), which then checks canSlash()
+// (Plasma Saw unlocked, not locked/disabled, and currently in a slashable state).
+// Enforce canSlash() before native onEvent runs so pressing melee before getting
+// the saw, mid-swing, or during locked/busy states does not play a phantom sound;
+// fail open only if the native canSlash symbol is absent on an unrecognized binary.
+inline bool slash_action_allowed(bool query_available, bool can_slash) {
+    return !query_available || can_slash;
+}
+
 }  // namespace input

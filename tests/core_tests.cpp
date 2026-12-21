@@ -1063,6 +1063,12 @@ void test_grapple_start_recovery() {
             "stasis must be allowed once acquired or carried over in New Game+");
     require(input::stasis_action_allowed(false, false),
             "stasis fails open if the native weapon availability query symbol is absent");
+    require(!input::slash_action_allowed(true, false),
+            "melee must be blocked when canSlash() is false (saw unowned, mid-swing, or busy)");
+    require(input::slash_action_allowed(true, true),
+            "melee must be allowed when canSlash() is true");
+    require(input::slash_action_allowed(false, false),
+            "melee fails open if the native canSlash query symbol is absent");
 
     input::GrappleStartRecovery recovery;
     // Never triggers while either intro animation is still playing, even across long ambush sequences.
