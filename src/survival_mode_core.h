@@ -100,6 +100,49 @@ inline std::string_view normalize_path_node_lookup_name(std::string_view name) {
     return name.substr(slash + 1u);
 }
 
+// Tracks how long each Necromorph has stayed in ActionWander during Survival Mode so enemies
+// (especially Brutes after a failed CHARGE) briefly clear obstacles (~2.5 s) and then retry
+// CHASE_PLAYER instead of wandering away forever while out of direct swept line-of-sight.
+class WanderRetryTracker {
+public:
+    static constexpr std::uint64_t kRetryAfterFirstCheckMs = 1500u;  // +1.0 s initial timer -> ~2.0..3.0 s total
+    static constexpr std::uint64_t kStaleGapMs = 2500u;
+    static constexpr std::size_t kPruneThreshold = 32u;
+
+    void clear() { entries_.clear(); }
+
+    bool should_retry(std::uint32_t owner, std::uint64_t now_ms) {
+        if (entries_.size() > kPruneThreshold) {
+            for (auto it = entries_.begin(); it != entries_.end();) {
+                if (now_ms < it->second.last_ms || now_ms - it->second.last_ms > kStaleGapMs) {
+                    it = entries_.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+        auto it = entries_.find(owner);
+        if (it == entries_.end() || now_ms < it->second.last_ms || now_ms - it->second.last_ms > kStaleGapMs) {
+            entries_[owner] = Entry{now_ms, now_ms};
+            return false;
+        }
+        it->second.last_ms = now_ms;
+        if (now_ms - it->second.first_ms >= kRetryAfterFirstCheckMs) {
+            entries_.erase(it);
+            return true;
+        }
+        return false;
+    }
+
+private:
+    struct Entry {
+        std::uint64_t first_ms = 0;
+        std::uint64_t last_ms = 0;
+    };
+
+    std::unordered_map<std::uint32_t, Entry> entries_;
+};
+
 inline std::vector<bool> find_upper_twin_nodes(
     const std::vector<PathNodePos>& nodes,
     const std::vector<std::pair<std::size_t, std::size_t>>& edges = {}) {

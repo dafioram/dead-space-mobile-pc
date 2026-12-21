@@ -121,6 +121,8 @@ constexpr u32 kAiCanSeeSweptMask = 0x9fu;
 constexpr u32 kSlasherResumeChaseCanAttackOff1 = 0x1a0u;  // 0x15a3c4 - 0x15a224 (out-of-range chase check)
 constexpr u32 kSlasherResumeChaseCanAttackOff2 = 0x308u;  // 0x15a52c - 0x15a224 (post-idle/strafe chase check)
 constexpr u32 kFollowPathAiCanSee2RetOff = 0x1a0u;        // 0x11f930 - 0x11f790 (lookahead corner-cut check)
+constexpr u32 kWanderAiCanSeeSweptRetOff1 = 0x4cu;        // 0x1501f0 - 0x1501a4 (1s periodic LOS check)
+constexpr u32 kWanderAiCanSeeSweptRetOff2 = 0xbcu;        // 0x150260 - 0x1501a4 (waypoint arrival LOS check)
 constexpr float kPathNodeMinUpDot = 0.85f;
 constexpr float kPathFallbackMaxDistSq = 25.0f * 25.0f;
 constexpr float kDirectGroundCheckMinHoriz = 1.25f;
@@ -239,7 +241,8 @@ u32 g_last_ticks = 0;
 u32 g_last_ai_diag_ticks = 0;
 u32 g_bound_world = 0;
 std::vector<u32> g_zone_addrs;  // parallel to g_sched.plan().zones
-std::unordered_map<u32, u64> g_counted_deaths;  // obj addr -> elapsed_ms of last counted death
+std::unordered_map<u32, u64> g_counted_deaths;
+survival_core::WanderRetryTracker g_wander_retry;  // obj addr -> elapsed_ms of last counted death
 std::mt19937 g_rng{kRngInitialSeed};
 
 int g_pending_launch_arena = 0;  // 1..4 to launch on main thread
@@ -323,6 +326,8 @@ u32 fn_behaviour_get_action_name = 0;
 u32 g_slasher_chase_can_attack_ret1 = 0;
 u32 g_slasher_chase_can_attack_ret2 = 0;
 u32 g_follow_path_can_see2_ret = 0;
+u32 g_wander_los_ret1 = 0;
+u32 g_wander_los_ret2 = 0;
 u32 g_brute_intro_begin = 0;
 u32 g_brute_intro_end = 0;
 u32 g_brute_intro_animend_begin = 0;
@@ -1332,6 +1337,25 @@ void on_chase_can_use_direct_path(cpu::Ctx& c) {
     cpu::skip_function(c, 1u);
 }
 
+void on_obj_ai_can_see_swept(cpu::Ctx& c) {
+    // In Survival Mode, cap ActionWander at ~2.5 s so Brutes (after a failed CHARGE) and other
+    // ground enemies briefly clear obstacles and then cleanly complete WANDER to retry CHASE_PLAYER
+    // via the pathfinding graph instead of wandering away indefinitely out of swept LOS.
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    const u32 lr = c.lr();
+    if (lr != g_wander_los_ret1 && lr != g_wander_los_ret2) return;
+    const u32 owner = c.reg(0);
+    if (owner < kMinValidGuestPtr) return;
+    bool retry = false;
+    {
+        std::lock_guard lk(g_mu);
+        retry = g_wander_retry.should_retry(owner, g_sched.elapsed_ms());
+    }
+    if (retry) {
+        cpu::skip_function(c, 1u);
+    }
+}
+
 void on_obj_ai_can_see2(cpu::Ctx& c) {
     // Prevent PathFollowingComponent2::followPath() from cutting corners across open chasms
     // or pits through open railings when its 2 m lookahead target passes visibility.
@@ -2110,6 +2134,21 @@ void install() {
         if (!cpu::hook_entry(fn, "ActionChasePlayer::canUseDirectPath", on_chase_can_use_direct_path))
             LOGW("[survival] could not hook ActionChasePlayer::canUseDirectPath");
     }
+    if (fn_obj_ai_can_see_swept) {
+        if (u32 fn_wander_update = elf::find("_ZN2ai12ActionWander6updateEi")) {
+            const u32 ret1 = fn_wander_update + kWanderAiCanSeeSweptRetOff1;
+            const u32 ret2 = fn_wander_update + kWanderAiCanSeeSweptRetOff2;
+            if (is_arm_bl_to(ret1 - 4u, fn_obj_ai_can_see_swept) &&
+                is_arm_bl_to(ret2 - 4u, fn_obj_ai_can_see_swept)) {
+                g_wander_los_ret1 = ret1;
+                g_wander_los_ret2 = ret2;
+                if (!cpu::hook_entry(fn_obj_ai_can_see_swept, "GameObject::aiCanSeeSwept", on_obj_ai_can_see_swept))
+                    LOGW("[survival] could not hook GameObject::aiCanSeeSwept");
+            } else {
+                LOGW("[survival] ActionWander::update aiCanSeeSwept call sites did not match expected bl targets");
+            }
+        }
+    }
     if (u32 fn_can_see2 = elf::find("_ZNK10GameObject9aiCanSee2ERK9btVector3afs")) {
         if (u32 fn_follow = elf::find("_ZN23PathFollowingComponent210followPathEiffff")) {
             const u32 ret = fn_follow + kFollowPathAiCanSee2RetOff;
@@ -2336,6 +2375,7 @@ void on_level_load(const std::string& level_id) {
             g_bound_world = 0;
             g_zone_addrs.clear();
             g_counted_deaths.clear();
+        g_wander_retry.clear();
             LOGI("[survival] exited Survival Mode");
         }
         apply_survival_update_range(false);

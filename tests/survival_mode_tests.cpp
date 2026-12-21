@@ -674,6 +674,23 @@ void test_survival_ai_pathing_and_spawn_helpers() {
             "plain node name unchanged");
     require(survival_core::normalize_path_node_lookup_name("").empty(), "empty lookup name unchanged");
 
+    // ActionWander retry cap (~2.5 s total wander before retrying chase)
+    {
+        survival_core::WanderRetryTracker wt;
+        const std::uint32_t brute = 0x20001000u;
+        const std::uint32_t slasher = 0x20002000u;
+        require(!wt.should_retry(brute, 1000u), "1st wander check (~1s) records start");
+        require(!wt.should_retry(brute, 2000u), "2nd wander check (~2s) waits for retry window");
+        require(!wt.should_retry(slasher, 2100u), "independent enemy tracks separately");
+        require(wt.should_retry(brute, 2600u), "wander retries once >=1500ms past first check (~2.5s total)");
+        require(!wt.should_retry(brute, 3600u), "subsequent wander starts fresh after retry");
+        // Stale gap (>2.5s) means the enemy left ActionWander naturally and re-entered later.
+        require(!wt.should_retry(slasher, 5000u), "stale gap resets wander timer instead of retrying immediately");
+        require(wt.should_retry(slasher, 6600u), "fresh wander after stale gap retries at >=1500ms");
+        wt.clear();
+        require(!wt.should_retry(brute, 6600u), "clear resets tracked wander state");
+    }
+
     // Nearest-band fallback selection (keeps large arenas from picking 60+ m far-wall spawners)
     require(survival_core::select_nearest_band_indices({}).empty(), "empty distances return empty band");
     {
