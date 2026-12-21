@@ -2964,11 +2964,11 @@ void draw(int screen_w, int screen_h) {
             const auto* arena = survival_core::find_arena_by_number(arena_num);
             const char* title = arena ? arena->title : "SURVIVAL";
             const float px = std::max(1.5f, sh / 300.0f);
-            char tier_str[24];
+            char wave_str[24];
             if (total_waves > 0 && wave >= total_waves) {
-                std::snprintf(tier_str, sizeof tier_str, "MAX");
+                std::snprintf(wave_str, sizeof wave_str, "WAVE MAX");
             } else {
-                std::snprintf(tier_str, sizeof tier_str, "TIER %d", wave);
+                std::snprintf(wave_str, sizeof wave_str, "WAVE %d", wave);
             }
             std::string clock_str = survival_core::format_time(clock_ms);
             if (timed && !run_over && bonus_ms > 0) {
@@ -2984,10 +2984,10 @@ void draw(int screen_w, int screen_h) {
             const char* prefix = timed ? "5 MIN | " : "";
             if (combo > 1) {
                 std::snprintf(hud, sizeof hud, "%s%s | %s | %s | KILLS %d (x%d) | SCORE %d | %s", prefix,
-                              title, clock_str.c_str(), tier_str, kills, combo, score, credit_str);
+                              title, clock_str.c_str(), wave_str, kills, combo, score, credit_str);
             } else {
                 std::snprintf(hud, sizeof hud, "%s%s | %s | %s | KILLS %d | SCORE %d | %s", prefix, title,
-                              clock_str.c_str(), tier_str, kills, score, credit_str);
+                              clock_str.c_str(), wave_str, kills, score, credit_str);
             }
             const u32 hud_color =
                 (timed && !run_over && clock_ms <= kTimedLowClockWarningMs) ? 0xff9040ffu : 0x70e8ffffu;
@@ -3029,7 +3029,7 @@ void draw(int screen_w, int screen_h) {
                                   kills);
                 }
                 std::snprintf(line2, sizeof line2, "SCORE: %d%s   %s", score, nb_score ? " (NEW BEST!)" : "",
-                              tier_str);
+                              wave_str);
                 line3[0] = '\0';
                 if (credits > 0) {
                     if (banked_cr > 0 && banked_total > banked_cr) {

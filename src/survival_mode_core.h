@@ -895,7 +895,7 @@ private:
 
     void set_wave_banner(int wave_num, const std::string& label) {
         if (wave_num >= int(plan_.waves.size()) && !plan_.waves.empty()) {
-            banner_text_ = "MAX INTENSITY";
+            banner_text_ = "MAX WAVE";
             banner_ms_ = kBannerDurationMs;
             return;
         }
@@ -903,9 +903,9 @@ private:
         for (char& c : pretty) c = char(std::toupper(static_cast<unsigned char>(c)));
         // Ignore generic map placeholders like "wave1".."wave10" (Boom Room / No Pressure).
         if (pretty.empty() || pretty.rfind("WAVE", 0) == 0) {
-            banner_text_ = "INTENSITY TIER " + std::to_string(wave_num);
+            banner_text_ = "WAVE " + std::to_string(wave_num);
         } else {
-            banner_text_ = "TIER " + std::to_string(wave_num) + " - " + pretty;
+            banner_text_ = "WAVE " + std::to_string(wave_num) + " - " + pretty;
         }
         banner_ms_ = kBannerDurationMs;
     }

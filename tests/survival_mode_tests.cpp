@@ -284,7 +284,7 @@ void test_scheduler_waves_caps_and_scoring() {
     // Cross 2000ms: wave 1 unlocks and immediately requests a spawn!
     sched.tick(200, 0, false, 6, 3, due);
     require(sched.current_wave() == 1, "wave 1 unlocked");
-    require(!sched.banner_text().empty(), "wave banner displayed");
+    require(sched.banner_text() == "WAVE 1 - SLASHERS", "wave 1 banner uses WAVE label");
     require(due.size() == 1 && due[0] == 0, "wave 1 due immediately on unlock");
     require(sched.zone_cursor(0) == 0, "zone cursor starts at 0");
     sched.on_wave_spawned(0);
