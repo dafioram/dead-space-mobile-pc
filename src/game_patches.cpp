@@ -16,6 +16,7 @@
 #include "control_prompts.h"
 #include "cpu.h"
 #include "elf_loader.h"
+#include "floor_drop_fixes.h"
 #include "frustum_culling.h"
 #include "guest_util.h"
 #include "high_fps_physics.h"
@@ -1598,6 +1599,7 @@ void install() {
             LOGI("zero-g: high-FPS jump landing arrival guard active");
         }
     }
+    floor_drop_fixes::install();
     // PortalCulling::updateViewCulling, after its updateCurrentSector call (this exact build)
     const u32 fn_update_view_culling =
         elf::find("_ZN13PortalCulling17updateViewCullingERKN5eastl10shared_ptrI16CameraControllerNS0_9allocatorENS0_"
