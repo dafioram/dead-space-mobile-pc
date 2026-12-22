@@ -46,6 +46,8 @@ u32 fn_rect = 0;
 int g_screen_w = 1, g_screen_h = 1;
 
 u32 g_focus = 0;          // highlighted button
+bool g_focus_auto = true;  // it was placed there by the port: a better start may still appear as the screen fades in
+u64 g_adjust_frame = 0;    // game frame from which an options row's arrow can be pressed again
 float g_fx = -1, g_fy = -1;  // its last centre
 int g_repick_tries = 0;   // frames spent waiting for the new page's rows
 int g_repick = 0;         // frames until the highlight is placed again (page turning)
@@ -230,6 +232,7 @@ std::vector<Button> all_buttons() {
             if (cx < w[0] || cx > w[0] + w[2] || cy < w[1] || cy > w[1] + w[3]) continue;
         }
         out.push_back({b, wname(b + 0x10), int(r[0] * k), int(r[1] * k), int(r[2] * k), int(r[3] * k), seen.window.address != 0});
+        out.back().selected = mem::r32(b + 0x64) == 4;
     }
     for (auto& [o, it] : g_items) {
         if (it.frame + 1 < g_frame || !item_in_view(it)) continue;
@@ -254,6 +257,16 @@ u32 next_item(u32 from, int dir) {
         if (d > 1.0f && d < bd) bd = d, best = o;
     }
     return best;
+}
+// After options_wheel: the page is drawn at its new place from the next frame on, but the next row is wanted now
+void sync_window_scroll(u32 button) {
+    const auto it = g_seen.find(button);
+    if (it == g_seen.end() || !it->second.window.address) return;
+    const auto* view = g_window_views.find(it->second.window, g_frame);
+    if (!view) return;
+    WindowView moved = *view;
+    moved.scroll_y = s32(mem::r32(moved.owner.address + 0xa0));
+    g_window_views.capture(moved);
 }
 // Scrolls the list so that the entry is in view (it is drawn there from the next frame on)
 void scroll_to_item(u32 obj) {
@@ -295,7 +308,7 @@ std::vector<Button> usable() {
         u32 sub = mem::r32(b.obj + 0x38);
         if (!mem::r8(b.obj + 0x24) || (sub && !mem::r8(sub + 0x54))) continue;  // disabled / hidden
         // the options screens' side arrows are for the mouse: Left / Right belong to the option rows, and
-        // Page Up / Down turn pages
+        // LB / RB and Page Up / Down turn pages
         if (options && b.name.rfind("BTN_ARROW_", 0) == 0) continue;
         // title screen: invisible links to EA's other games / store
         if (b.name == "BTN_DS" || b.name == "BTN_EA") continue;
@@ -329,57 +342,8 @@ std::vector<Button> usable() {
     return out;
 }
 
-const Button* find(const std::vector<Button>& v, u32 obj) {
-    for (auto& b : v)
-        if (b.obj == obj) return &b;
-    return nullptr;
-}
-
-// The button nearest (fx, fy), or the top-left one (of the game's own buttons: the first highlight on
-// the main menu is Play, not the port's Quit button)
-const Button* nearest(const std::vector<Button>& v, float fx, float fy) {
-    const Button* best = nullptr;
-    float bd = 1e30f;
-    bool own = false;
-    for (auto& b : v) own |= !b.virt;
-    for (auto& b : v) {
-        if (fx < 0 && own && b.virt) continue;
-        float cx = b.x + b.w * 0.5f, cy = b.y + b.h * 0.5f;
-        float d = fx < 0 ? cy * 4 + cx : (cx - fx) * (cx - fx) + (cy - fy) * (cy - fy);
-        if (d < bd) bd = d, best = &b;
-    }
-    return best;
-}
-
-// Next button from `from` in direction (dx, dy): must lie in that direction; prefers small
-// sideways offset
-const Button* step(const std::vector<Button>& v, const Button& from, int dx, int dy, bool same_row = false) {
-    float fx = from.x + from.w * 0.5f, fy = from.y + from.h * 0.5f;
-    const Button* best = nullptr;
-    float bd = 1e30f;
-    for (auto& b : v) {
-        if (b.obj == from.obj) continue;
-        if (same_row && (b.y >= from.y + from.h || b.y + b.h <= from.y)) continue;  // no vertical overlap
-        float ox = b.x + b.w * 0.5f - fx, oy = b.y + b.h * 0.5f - fy;
-        // sideways offset: how far apart the two are across the direction of travel (none when one is
-        // above / beside the other, however wide they are: a list row under a tab)
-        float gap = dy ? std::fabs(ox) - (b.w + from.w) * 0.5f : std::fabs(oy) - (b.h + from.h) * 0.5f;
-        float along = ox * dx + oy * dy, side = std::max(0.0f, gap) + (std::fabs(ox * dy) + std::fabs(oy * dx)) * 0.02f;
-        if (along <= 1) continue;
-        float d = along + side * 2.5f;
-        if (d < bd) bd = d, best = &b;
-    }
-    return best;
-}
-
-// The top-left button among the rows of a scrolling window (an options page), or null if none is shown.
-const Button* first_row(const std::vector<Button>& v) {
-    std::vector<Button> rows;
-    for (auto& b : v)
-        if (b.in_window) rows.push_back(b);
-    const Button* r = nearest(rows, -1, -1);
-    return r ? find(v, r->obj) : nullptr;
-}
+// What the highlight moves between: the usable buttons, with an options row counting as one
+std::vector<Button> targets() { return patches::options_open() ? merge_option_rows(usable()) : usable(); }
 
 void set_focus(const Button* b) {
     if (!b) return;
@@ -487,7 +451,7 @@ std::vector<Button> buttons() { return all_buttons(); }
 std::vector<Button> usable_buttons() { return usable(); }
 std::string focused() {
     if (!g_keyboard) return "";
-    auto v = usable();
+    auto v = targets();
     const Button* b = find(v, g_focus);
     return b ? b->name : "";
 }
@@ -551,44 +515,59 @@ bool event(const SDL_Event& e, bool gameplay_active) {
         }
         return true;
     }
-    auto v = usable();
+    auto v = targets();
     if (v.empty()) return false;
     if (patches::options_turning() || g_repick > 0) return true;  // page still turning
     const Button* cur = g_keyboard ? find(v, g_focus) : nullptr;
     if (!cur) {
-        // first key (or the highlighted button went away): highlight the top-left button
-        set_focus(nearest(v, -1, -1));  // top-left button
+        // first key, or the highlighted button went away: only show the highlight, so that a confirm never
+        // presses a button the player has not seen highlighted
+        const Button* first = patches::options_open() ? first_row(v) : nullptr;
+        set_focus(first ? first : start_button(v));
+        g_focus_auto = true;
         g_keyboard = true;
-        if (!confirm) return true;
-        cur = find(v, g_focus);
+        return true;
     }
-    if (cur && cur->item && !confirm) {
+    g_focus_auto = false;
+    if (cur->item && !confirm) {
         // along the list: the next entry, scrolled into view if need be
         const bool across = g_items[cur->obj].across;
         if (int dir = across ? dx : dy) {
             if (u32 to = next_item(cur->obj, dir)) {
                 scroll_to_item(to);
-                v = usable();
+                v = targets();
                 set_focus(find(v, to));
                 return true;
             }
         }
     }
     if (confirm) {
-        if (e.key.repeat || !cur || !g_tap) return true;
-        g_tap(cur->x + cur->w * 0.5f, cur->y + cur->h * 0.5f);
+        if (e.key.repeat || !g_tap) return true;
+        // (on an options row: its next value, or the row's action: wait for a key, reset)
+        g_tap(cur->right_obj ? float(cur->right_x) : cur->x + cur->w * 0.5f, cur->y + cur->h * 0.5f);
         return true;
     }
-    if (dx && cur && select_screen_step(v, *cur, dx)) return true;
-    // left / right: stay in the row; at its end an options page turns, elsewhere move to the nearest
-    // button that way
+    if (dx && select_screen_step(v, *cur, dx)) return true;
+    if (dx && patches::options_open()) {
+        const OptionsStep s = options_step(v, *cur, dx);
+        if (s.move) set_focus(s.move);
+        // a row that waits for a key or resets has no value to change: only confirm works it. A tap lasts
+        // four frames, so a held direction must not start the next one sooner.
+        if (s.adjust && g_tap && g_frame >= g_adjust_frame && !patches::options_row_is_action(cur->obj)) {
+            g_adjust_frame = g_frame + 4;
+            g_tap(float(dx < 0 ? cur->left_x : cur->right_x), cur->y + cur->h * 0.5f);
+        }
+        return true;
+    }
+    // left / right: stay in the row if possible, else move to the nearest button that way
     const Button* n = step(v, *cur, dx, dy, dx != 0);
     // up / down in a list of options rows: when the next row that way is not on screen, the page scrolls
     // one row and the highlight moves onto the row that comes into view
     if (dy && cur->in_window && patches::options_open() && (!n || !n->in_window)) {
         if (patches::options_wheel(-dy)) {
             const u32 obj = cur->obj;
-            v = usable();
+            sync_window_scroll(obj);
+            v = targets();
             cur = find(v, obj);
             const Button* m = cur ? step(v, *cur, 0, dy) : nullptr;
             if (m && m->in_window) set_focus(m);
@@ -600,14 +579,6 @@ bool event(const SDL_Event& e, bool gameplay_active) {
             }
             return true;
         }
-    }
-    if (!n && dx && patches::options_open()) {
-        if (patches::options_page(dx)) {
-            g_focus = 0;
-            g_repick = 1;  // focus picks up immediately once options_turning() clears
-            g_repick_tries = 0;
-        }
-        return true;
     }
     if (!n) n = step(v, *cur, dx, dy);
     if (n) set_focus(n);
@@ -625,27 +596,37 @@ void frame(bool gameplay_active) {
     g_drawing_windows.clear();
     for (auto it = g_items.begin(); it != g_items.end();)
         it = it->second.frame + 2 < g_frame ? g_items.erase(it) : std::next(it);
+    if (gameplay_active) g_focus = 0;  // the next menu starts afresh, not on the HUD's RIG icon
     if (gameplay_active || !g_keyboard) return;
     if (patches::options_turning()) return;
     if (g_repick > 0 && --g_repick > 0) return;
-    auto v = usable();
+    auto v = targets();
     for (const auto& name : std::exchange(g_want_focus, {})) {
-        const auto it = std::find_if(v.begin(), v.end(), [&](const Button& w) { return w.name == name; });
-        if (it == v.end()) continue;
-        set_focus(&*it);
+        const Button* want = find_name(v, name);
+        if (!want) continue;
+        set_focus(want);
+        g_focus_auto = false;
         break;
     }
     const Button* b = find(v, g_focus);
+    if (b && g_focus_auto && !patches::options_open()) {
+        // buttons of a new screen can come up one after the other
+        if (const Button* better = preferred_button(v); better && better != b) {
+            set_focus(better);
+            b = find(v, g_focus);
+        }
+    }
     if (!b) {
         if (v.empty()) return;
-        // highlighted button gone (new screen / page): the top-left one; on an options page its first
-        // row, waiting a little if the page's rows have not slid into view yet
+        // highlighted button gone (new screen / page): the screen's starting button; on an options page
+        // its first row, waiting a little if the page's rows have not slid into view yet
         const Button* first = patches::options_open() ? first_row(v) : nullptr;
         if (!first && patches::options_open() && g_repick_tries++ < 45) {
             g_repick = 1;
             return;
         }
-        set_focus(first ? first : nearest(v, -1, -1));
+        set_focus(first ? first : start_button(v));
+        g_focus_auto = true;
         b = find(v, g_focus);
     }
     // outline, pulsing

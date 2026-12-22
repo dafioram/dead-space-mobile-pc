@@ -1700,6 +1700,13 @@ void on_main_menu_state_transition(cpu::Ctx& c) {
     u32 target = c.reg(1);
     g_main_menu = menu;
 
+    // The game's Back on the difficulty screen goes to the profiles; Play Mode now sits in between.
+    if (target == static_cast<u32>(MainMenuState::Profile) && menu >= kMinValidGuestPtr &&
+        mem::range_mapped(menu + kMainMenuStateOffset, 4) &&
+        mem::r32(menu + kMainMenuStateOffset) == static_cast<u32>(MainMenuState::Difficulty)) {
+        target = static_cast<u32>(MainMenuState::PlayModeSelect);
+    }
+
     if (target == static_cast<u32>(MainMenuState::PlayModeSelect)) {
         if (menu >= kMinValidGuestPtr && mem::range_mapped(menu + kMainMenuStateTimeOffset, 4)) {
             mem::w32(menu + kMainMenuStateOffset, target);

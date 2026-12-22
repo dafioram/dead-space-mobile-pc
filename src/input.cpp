@@ -1601,10 +1601,11 @@ void release_all() {
 
 // ---- controller input
 constexpr Uint32 kSynth = 0x50414453;  // marks key events made from controller input (menus)
-void synth_key(SDL_Scancode sc, SDL_Keycode sym) {
+void synth_key(SDL_Scancode sc, SDL_Keycode sym, bool repeat = false) {
     SDL_Event e{};
     e.type = SDL_KEYDOWN;
     e.key.state = SDL_PRESSED;
+    e.key.repeat = repeat;
     e.key.keysym.scancode = sc;
     e.key.keysym.sym = sym;
     e.key.keysym.unused = kSynth;
@@ -1976,26 +1977,25 @@ bool frame(SDL_Window* win) {
         SDL_ShowCursor(SDL_ENABLE);
         g_cutscene_hid_cursor = false;
     }
-    if (!g_mouse_captured) {
-        // menus: the left stick moves the highlight like the D-pad (with repeat)
-        static int held = 0;
-        static u32 next = 0;
-        int dir = !g_pad_active ? 0 : g_axis[1] < -0.6f ? 1 : g_axis[1] > 0.6f ? 2 : g_axis[0] < -0.6f ? 3 : g_axis[0] > 0.6f ? 4 : 0;
-        u32 now = SDL_GetTicks();
-        if (capturing()) {  // Options waits for a binding: the highlight stays on that row
-            held = dir;
-            next = now + 400;
-            return false;
-        }
-        if (dir && (dir != held || now >= next)) {
-            static const SDL_Scancode sc[5] = {SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT};
-            static const SDL_Keycode ky[5] = {0, SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT};
-            synth_key(sc[dir], ky[dir]);
-            next = now + (dir != held ? 400u : 160u);
-        }
-        held = dir;
-        return false;
+    // menus: the D-pad and the left stick move the highlight, and repeat while held
+    static MenuRepeat repeat;
+    const auto dpad = [](int button) { return g_pad_down[button]; };
+    int dir = dpad(SDL_CONTROLLER_BUTTON_DPAD_UP)      ? 1
+              : dpad(SDL_CONTROLLER_BUTTON_DPAD_DOWN)  ? 2
+              : dpad(SDL_CONTROLLER_BUTTON_DPAD_LEFT)  ? 3
+              : dpad(SDL_CONTROLLER_BUTTON_DPAD_RIGHT) ? 4
+                                                       : 0;
+    const bool on_dpad = dir != 0;
+    if (!g_pad_active) dir = 0;
+    else if (!on_dpad) dir = g_axis[1] < -0.6f ? 1 : g_axis[1] > 0.6f ? 2 : g_axis[0] < -0.6f ? 3 : g_axis[0] > 0.6f ? 4 : 0;
+    if (g_mouse_captured || capturing()) {  // (playing, or Options waits for a binding)
+        repeat.block(dir);
+    } else if (const auto move = repeat.update(dir, SDL_GetTicks(), on_dpad); move != MenuRepeat::Move::none) {
+        static const SDL_Scancode sc[5] = {SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT};
+        static const SDL_Keycode ky[5] = {0, SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT};
+        synth_key(sc[dir], ky[dir], move == MenuRepeat::Move::repeat);
     }
+    if (!g_mouse_captured) return false;
 
     // movement: keys, or the left stick (how far it is pushed sets the pace up to a walk)
     const MoveVector mv = resolve_move_vector(

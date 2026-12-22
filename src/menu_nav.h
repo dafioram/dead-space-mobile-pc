@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "memory.h"
+#include "menu_focus.h"
 
 namespace menu_nav {
 
@@ -24,14 +25,6 @@ void hide();
 // Moves the highlight (if one is shown) to the first of these buttons that is usable after this frame.
 void request_focus(std::vector<std::string> names);
 
-struct Button {
-    u32 obj;
-    std::string name;
-    int x, y, w, h;  // game screen pixels
-    bool in_window = false;  // inside a scrolling window (an options row)
-    bool item = false;       // an entry of the bench's or the store's list (not a LayoutButton)
-    bool virt = false;       // drawn by a layout but no widget of the game's (the main menu's Quit): obj is not an address
-};
 // A tap at (x, y), game screen pixels, on a button of the port's own: true if it was one (and has been acted on)
 bool click(float x, float y);
 void set_quit(std::function<void()> ask_to_quit);  // what the main menu's Quit button does

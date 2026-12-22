@@ -517,6 +517,36 @@ void test_rebind_capture() {
             "A, the D-pad and the triggers are not recorded as keys");
 }
 
+void test_menu_repeat() {
+    using Move = input::MenuRepeat::Move;
+    input::MenuRepeat stick;
+    require(stick.update(0, 1000, false) == Move::none, "nothing held");
+    require(stick.update(2, 1000, false) == Move::press, "the stick moves at once");
+    require(stick.update(2, 1399, false) == Move::none, "a held direction waits before repeating");
+    require(stick.update(2, 1400, false) == Move::repeat, "then repeats");
+    require(stick.update(2, 1500, false) == Move::none && stick.update(2, 1560, false) == Move::repeat,
+            "at a steady rate");
+    require(stick.update(4, 1570, false) == Move::press, "another direction moves at once");
+    require(stick.update(0, 1580, false) == Move::none && stick.update(4, 1590, false) == Move::press,
+            "released and pushed again moves again");
+
+    input::MenuRepeat dpad;
+    require(dpad.update(3, 0, true) == Move::none, "the D-pad's own press already moved the highlight");
+    require(dpad.update(3, 400, true) == Move::repeat, "a held D-pad repeats too");
+
+    input::MenuRepeat walking;
+    walking.block(3);
+    require(walking.update(3, 5000, false) == Move::none && walking.update(3, 9000, false) == Move::none,
+            "a stick held since before the menu opened does not move the highlight");
+    require(walking.update(0, 9010, false) == Move::none && walking.update(3, 9020, false) == Move::press,
+            "until it is released");
+
+    input::MenuRepeat wrap;
+    require(wrap.update(1, 0xffffff00u, false) == Move::press && wrap.update(1, 0xffffff10u, false) == Move::none &&
+                wrap.update(1, 0xffffff00u + 400u, false) == Move::repeat,
+            "the timer survives the tick counter wrapping round");
+}
+
 }  // namespace
 
 int main() {
@@ -533,6 +563,7 @@ int main() {
         test_move_vector_resolution();
         test_pad_back();
         test_rebind_capture();
+        test_menu_repeat();
         std::cout << "Control dispatch, prompts, migration, PlayStation, run toggle, invert Y, move vector and weapon cycling tests passed; no game executed\n";
         return 0;
     } catch (const std::exception& error) {

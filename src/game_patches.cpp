@@ -1433,6 +1433,17 @@ void play_page_sound() {
 }
 bool options_page(int dir) { return window_open() && turn_page(g_window, dir); }
 bool options_open() { return window_open(); }
+// `button` is the left arrow of an options row that waits for a key or resets (it has no value to change).
+// Slider and Selector keep their arrow buttons at +0x58 (left) and +0x64 (right).
+bool options_row_is_action(u32 button) {
+    if (!window_open() || !button) return false;
+    for (size_t i = 0; i < port_rows().size() && i < g_port.size(); i++) {
+        const auto& r = port_rows()[i];
+        if (r.bind < 0 && r.key != "RESET_BINDS" && r.key != "PAD_RESET") continue;
+        if (g_port[i].w && mem::r32(g_port[i].w + 0x58) == button) return true;
+    }
+    return false;
+}
 bool options_turning() { return window_open() && mem::r32(g_window + 0xbc) != 0; }
 bool loading_wait() { return g_loading_wait_ticks && SDL_GetTicks() - g_loading_wait_ticks < 200; }
 

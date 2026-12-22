@@ -190,6 +190,32 @@ inline CapturePress capture_pad_press(bool capturing, bool controller_row, bool 
     return is_b || is_start ? CapturePress::cancel : CapturePress::ignore;
 }
 
+// Held D-pad / stick direction in menus: moves once, then repeats after a pause (options sliders, long lists).
+struct MenuRepeat {
+    enum class Move { none, press, repeat };
+    int held = 0;  // direction being held, 0 = none
+    unsigned next = 0;
+    bool blocked = false;
+
+    // `press_sent`: the first move of a new press was already sent (a D-pad button's own press event)
+    Move update(int dir, unsigned now, bool press_sent) {
+        if (dir != held) {
+            held = dir;
+            blocked = false;
+            next = now + 400;
+            return dir && !press_sent ? Move::press : Move::none;
+        }
+        if (!dir || blocked || int(now - next) < 0) return Move::none;
+        next = now + 160;
+        return Move::repeat;
+    }
+    // Held before the menu took over (walking, a rebind in progress): ignored until it changes
+    void block(int dir) {
+        held = dir;
+        blocked = true;
+    }
+};
+
 // Controller combat button dispatch (RT/R2 = fire + melee, RB/R1 = stomp + alt_fire):
 //   Held-object priority comes first: fire or melee button throws regardless of aiming,
 //   never also shooting, stomping, swinging or switching mode.

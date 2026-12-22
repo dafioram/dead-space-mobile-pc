@@ -1,0 +1,120 @@
+#include "menu_focus.h"
+
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+
+using menu_nav::Button;
+using Buttons = std::vector<Button>;
+
+void require(bool okay, const char* why) {
+    if (!okay) throw std::runtime_error(why);
+}
+
+Button at(std::uint32_t obj, const char* name, int x, int y, int w = 100, int h = 60) {
+    Button b;
+    b.obj = obj;
+    b.name = name;
+    b.x = x, b.y = y, b.w = w, b.h = h;
+    return b;
+}
+Button selected(Button b) {
+    b.selected = true;
+    return b;
+}
+Button arrow(std::uint32_t obj, bool right, int y) {
+    Button b = at(obj, right ? "BTN_RIGHT" : "BTN_LEFT", right ? 546 : 324, y, 65, 69);
+    b.in_window = true;
+    return b;
+}
+std::string start_of(const Buttons& v) {
+    const Button* b = menu_nav::start_button(v);
+    return b ? b->name : "";
+}
+
+void test_starting_highlight() {
+    require(start_of({}).empty(), "an empty screen has no starting button");
+    require(start_of({at(1, "BTN_NO", 67, 609), at(2, "BTN_YES", 1077, 609)}) == "BTN_YES",
+            "the death dialog starts on Yes (retry), not on the leftmost No");
+    require(start_of({at(1, "BTN_NO", 67, 609), at(2, "BTN_OK", 1077, 609)}) == "BTN_NO",
+            "quit and delete confirmations keep starting on No");
+    require(start_of({at(1, "BTN_RIG", 1130, 20), at(2, "BTN_PLAY_PAUSE", 20, 20), at(3, "BTN_RESTART", 10, 170),
+                      at(4, "BTN_OPTIONS", 10, 270), at(5, "BTN_QUIT", 10, 470)}) == "BTN_PLAY_PAUSE",
+            "the pause menu starts on Resume");
+    require(start_of({at(1, "BTN_LEVELS", 20, 600), at(2, "BTN_HOME", 600, 600), at(3, "BTN_REPLAY", 1100, 600)}) ==
+                "BTN_REPLAY",
+            "Survival Results start on Replay");
+    require(start_of({at(1, "BTN_PLAY", 20, 640), at(2, "BTN_OPTIONS", 270, 640)}) == "BTN_PLAY",
+            "a screen without a rule starts on its top-left button");
+}
+
+void test_difficulty_follows_selection() {
+    const auto screen = [](int chosen) {
+        Buttons v;
+        const char* names[] = {"BTN_NIGHTMARE", "BTN_HARD", "BTN_NORMAL", "BTN_EASY"};
+        for (int i = 0; i < 4; i++) {
+            v.push_back(at(std::uint32_t(i + 1), names[i], 130, 160 + 95 * i, 800, 70));
+            v.back().selected = i == chosen;
+        }
+        v.push_back(at(9, "BTN_OK", 1077, 609));
+        return v;
+    };
+    require(start_of(screen(2)) == "BTN_NORMAL", "a new game starts on the selected Normal, not on Nightmare");
+    require(start_of(screen(1)) == "BTN_HARD", "New Game+ starts on the difficulty it was last played on");
+    require(start_of(screen(0)) == "BTN_NIGHTMARE", "Nightmare is the start only when it is selected");
+    require(start_of(screen(3)) == "BTN_EASY", "Easy is found below the others");
+    Buttons list{at(1, "BENCH_ITEM", 100, 100), selected(at(2, "BENCH_ITEM", 300, 100))};
+    list[0].item = list[1].item = true;
+    require(menu_nav::preferred_button(list) == nullptr, "list entries select themselves as the highlight reaches them");
+}
+
+void test_option_rows() {
+    Buttons v{at(1, "BTN_BACK", 67, 609), at(2, "BTN_RESET", 477, 618, 326), at(3, "BTN_OK", 1077, 609),
+              arrow(10, false, 155), arrow(11, true, 155), arrow(21, true, 238), arrow(20, false, 238)};
+    const Buttons rows = menu_nav::merge_option_rows(v);
+    require(rows.size() == 5, "two rows and three bottom buttons remain");
+    const Button* first = menu_nav::first_row(rows);
+    require(first && first->obj == 10 && first->right_obj == 11, "the first row is made of its own two arrows");
+    require(first->x == 324 && first->w == 546 + 65 - 324 && first->left_x == 356 && first->right_x == 578,
+            "the highlight spans the row and remembers both arrows");
+    const Button* second = menu_nav::step(rows, *first, 0, 1);
+    require(second && second->obj == 20 && second->right_obj == 21, "Down goes to the next row");
+
+    require(menu_nav::options_step(rows, *first, 1).adjust && !menu_nav::options_step(rows, *first, 1).move,
+            "Right on a row changes its value");
+    require(menu_nav::options_step(rows, *second, -1).adjust, "Left on a row changes its value");
+
+    const Button* ok = menu_nav::find_name(rows, "BTN_OK");
+    const Button* reset = menu_nav::find_name(rows, "BTN_RESET");
+    const Button* back = menu_nav::find_name(rows, "BTN_BACK");
+    require(menu_nav::options_step(rows, *ok, -1).move == reset && menu_nav::options_step(rows, *reset, -1).move == back,
+            "Left walks along the bottom buttons");
+    require(menu_nav::options_step(rows, *back, 1).move == reset, "Right walks back");
+    const auto edge = menu_nav::options_step(rows, *ok, 1);
+    require(!edge.adjust && !edge.move, "Right on the last bottom button does nothing (it does not turn the page)");
+
+    // the pause menu's Options have no Reset
+    const Buttons paused = menu_nav::merge_option_rows({v[0], v[2], v[3], v[4]});
+    require(menu_nav::options_step(paused, paused[0], 1).move == &paused[1] &&
+                menu_nav::options_step(paused, paused[1], -1).move == &paused[0],
+            "Left / Right switch between the two bottom buttons in the pause menu");
+
+    const Buttons lone = menu_nav::merge_option_rows({arrow(10, false, 155), arrow(21, true, 238)});
+    require(lone.size() == 2 && !lone[0].right_obj && !lone[1].right_obj, "arrows of different rows are not joined");
+}
+
+}  // namespace
+
+int main() {
+    try {
+        test_starting_highlight();
+        test_difficulty_follows_selection();
+        test_option_rows();
+        std::cout << "Menu highlight start, difficulty selection and options row tests passed; no game executed\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

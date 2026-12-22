@@ -35,9 +35,11 @@ The **Options menu** (title screen or pause menu) has six pages, named in its he
 at the sides of the window or beside `//Options`, or press `Page Up` / `Page Down` (`LB` / `RB` on a
 controller), to turn pages; turning a page with the keyboard highlights its first row. The same keys
 turn pages on **Survival Select** and **Chapter Select**, where Left / Right past the last card also
-does. In Options, Left / Right stay on the setting rows and turn the page only at the end of a row. The
-last three pages are added by the port and scroll vertically (mouse wheel, drag, or moving past the
-last visible row; a bar on the right shows scroll position):
+does. In Options, Up / Down move by rows, Left / Right change the highlighted row's value (hold to
+repeat) and never turn the page; on the bottom buttons they move between them. Confirm (`Enter` /
+`Space` / `A`) picks a row's next value, or starts a rebind or reset. The last three pages are added by
+the port and scroll vertically (mouse wheel, drag, or moving past the last visible row; a bar on the
+right shows scroll position):
 
 - **General**, **Game**, **Camera**: the game's own options.
 - **Graphics**: **Anti-Aliasing** (MSAA Off/2x/4x/8x), **Renderer** (Legacy / Native), Native
@@ -119,9 +121,15 @@ Any controller SDL recognises works and can be plugged in or swapped at any time
   only; non-English prompt strings are left untouched) and tutorial touch graphics (arrows, hand,
   device pictures) are hidden. Prompts, loading hints, open tutorial boxes and grab prompts update
   live for custom bindings, `Combine Kinesis/Interact`, and Xbox, PS4/PS5, PS3 and keyboard/mouse.
+- **Rebinding with a controller:** a keyboard/mouse row waiting for a key ignores controller buttons,
+  and `B` / `Start` (or `Esc`) cancel it. A controller row takes any button, `B` included, except
+  `Start`, which cancels it (as does `Esc`).
 - **Menus, power-node locks, bench, store and quitting:** while any of these is open, the mouse is
   freed (moving it hides the keyboard highlight) and menu navigation keys / controller buttons drive
-  its widgets. **Quit** is appended to the main menu's bottom bar and triggers the game's own exit
+  its widgets. While no highlight is showing, the first key or button only shows it. It starts on the
+  choice that carries on (Yes after dying, Resume, Replay) or on what the game shows as selected (the
+  difficulty, profile or card), otherwise on the top-left button. `B` / `Start` go back like `Esc`, and
+  close the RIG when it is open by itself. **Quit** is appended to the main menu's bottom bar and triggers the game's own exit
   confirmation dialog.
 - **Fog banks and light shafts:** the original engine fades these over a ~2 m distance band; the
   port smooths opacity transitions over ~1.4 s (`src/lights.cpp`, `smooth_fades`).
