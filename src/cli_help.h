@@ -40,7 +40,8 @@ Game files and profiles:
                              slot's previous difficulty).
   --survival N               Start in iPad Survival Mode arena N (1-4: Miner Threat,
                              Boom Room, Waterworks, No Pressure; requires --ipa).
-                             Campaign saves are protected; press F4 in-game to switch.
+                             Campaign saves are protected; switch arenas from the
+                             main menu (Play > Survival) or with /survival_N.
 
 Display and graphics:
   --width W --height H       Game resolution (default: desktop resolution).
