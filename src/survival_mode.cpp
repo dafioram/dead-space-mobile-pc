@@ -1090,7 +1090,7 @@ void on_get_layout_widget(cpu::Ctx& c) {
                 if (mode_idx == static_cast<int>(PlayModeChoice::Story)) {
                     set_stretch_button_localized_text(obj, "BTN_STORY", "Story");
                 } else if (mode_idx == static_cast<int>(PlayModeChoice::Chapter)) {
-                    set_stretch_button_localized_text(obj, "CHAP_SEL", "Chapter Select");
+                    set_stretch_button_localized_text(obj, "CHAP_SEL", "Replay Chapter");
                 }
                 g_play_mode_btns[std::size_t(mode_idx)] = obj;
                 cpu::call(fn_sp_widget_from_stretch, {sret_out, obj});

@@ -521,6 +521,9 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
                 std::string formatted;
                 if (id == "CHAP_DESC") {
                     put<u16>(e + o_text, db.add_string("Play any unlocked chapter. No progress is saved."));
+                } else if (id == "CHAP_SEL" && !survival::available()) {
+                    // Android-only Story / Chapter buttons; with the iPad assets the four tiles keep "Chapter".
+                    put<u16>(e + o_text, db.add_string("Replay Chapter"));
                 } else if (id == "UNLOCK_HARD_TEXT") {
                     put<u16>(e + o_text,
                              db.add_string("You have unlocked Hard and Nightmare difficulties. True terror starts here."));
