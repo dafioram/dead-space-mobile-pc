@@ -1262,6 +1262,7 @@ void install_paging() {
 // debug: --level MAP_ID (e.g. 01_gov_02) replaces the first level loaded (the menu backdrop is
 // also the world a new game continues in)
 std::string g_level_override;
+bool g_titan_station_level = false;  // 06_titan_01 is loaded
 void on_load_level(cpu::Ctx& c) {
     std::string id;
     for (u32 p = mem::r32(c.reg(1)), e = mem::r32(c.reg(1) + 4); p && p < e && id.size() < 64; p += 2) id += char(mem::r16(p));
@@ -1274,6 +1275,7 @@ void on_load_level(cpu::Ctx& c) {
         c.set_reg(1, guest::wstring(g_level_override));
         g_level_override.clear();
     }
+    g_titan_station_level = effective_id == frustum_culling::titan_station::kLevelId;
     survival::on_level_load(effective_id);
 }
 
@@ -1309,6 +1311,39 @@ void on_frustum_ctor(cpu::Ctx& c) {
     wfval(br + 4, rect.y1);
 }
 
+bool g_hide_titan_corridor = false;  // this frame's decision (see frustum_culling::titan_station)
+float g_cull_point[3] = {};          // the point whose room the traversal starts from: the player
+
+bool read_vec(u32 a, float out[3]) {
+    if (a < 0x10000 || !mem::range_mapped(a, 12)) return false;
+    for (u32 k = 0; k < 3; k++) out[k] = fval(a + 4 * k);
+    return true;
+}
+
+// The exit door's portal is enabled from the frame the door starts to open until it has closed completely
+// (GameObjectDoor::stateTransition -> GameWorld::onPortalChanged).
+bool titan_exit_door_closed(u32 pc) {
+    if (!mem::range_mapped(pc + 4, 8)) return false;
+    for (u32 q = mem::r32(pc + 4), e = mem::r32(pc + 8); q && q < e && mem::range_mapped(q, 4); q += 4) {
+        const u32 portal = mem::r32(q);
+        float centre[3];
+        if (portal < 0x10000 || !mem::range_mapped(portal, 8) || !read_vec(mem::r32(portal + 4) + 0x18, centre)) continue;
+        if (frustum_culling::titan_station::is_exit_door(centre)) return mem::r8(portal) == 0;
+    }
+    return false;
+}
+
+// PortalCulling::updateViewCullingInternal(this, camera, sector, frustum): draws a room and follows its portals.
+void on_visit_sector(cpu::Ctx& c) {
+    if (!g_hide_titan_corridor) return;
+    const u32 sec = c.reg(2);
+    float lo[3], hi[3];
+    if (sec < 0x10000 || !mem::range_mapped(sec, 4)) return;
+    const u32 node = mem::r32(sec);
+    if (read_vec(node + 0x28, lo) && read_vec(node + 0x38, hi) && frustum_culling::titan_station::is_corridor_room(lo, hi))
+        cpu::skip_function(c, 0);
+}
+
 // Runs in PortalCulling::updateViewCulling immediately after createFrustum returns:
 //   1. Shifts near/side/vertical frustum planes outward in world metres so geometry and
 //      moving shadow casters beside or just behind the camera stay drawn.
@@ -1323,10 +1358,14 @@ void on_frustum_ready(cpu::Ctx& c) {
         if (frustum_culling::pad_frustum_planes(planes) > 0)
             std::memcpy(mem::host(frustum), planes, kPlanesBytes);
     }
+    g_hide_titan_corridor = false;
     if (!fn_update_view_culling_internal || pc < 0x10000 || cam_sp < 0x10000 || !mem::range_mapped(cam_sp, 4)) return;
     const u32 cam = mem::r32(cam_sp);
     if (cam < 0x10000 || !mem::range_mapped(cam + 8, 12)) return;
     const float eye[3] = {fval(cam + 8), fval(cam + 12), fval(cam + 16)};
+    g_hide_titan_corridor = g_titan_station_level &&
+                            frustum_culling::titan_station::on_station_side(g_cull_point, eye) &&
+                            titan_exit_door_closed(pc);
     const u32 player_sec = mem::r32(pc + 0x24);
     for (u32 q = mem::r32(pc + 0x14), e = mem::r32(pc + 0x18); q < e; q += 4) {
         const u32 sec = mem::r32(q);
@@ -1342,6 +1381,7 @@ void on_frustum_ready(cpu::Ctx& c) {
 
 bool g_cull_lost = false;
 void on_sector_found(cpu::Ctx& c) {
+    read_vec(c.sp() + 0xb0, g_cull_point);
     if (c.reg(0)) {
         if (g_cull_lost) LOGI("culling: camera back inside a room");
         g_cull_lost = false;
@@ -1702,6 +1742,9 @@ void install() {
         fn_update_view_culling == mem::ELF_BASE + 0x44f0c &&
         mem::r32(mem::ELF_BASE + 0x44ff8) == 0xE1A00006 && mem::r32(mem::ELF_BASE + 0x44ffc) == 0xE1A01004 &&
         cpu::hook_entry(mem::ELF_BASE + 0x44ff8, "PortalCulling::updateViewCulling (frustum)", on_frustum_ready);
+    if (!frustum_ready_hooked || !fn_update_view_culling_internal ||
+        !cpu::hook_entry(fn_update_view_culling_internal, "PortalCulling::updateViewCullingInternal", on_visit_sector))
+        LOGW("culling: rooms cannot be skipped; the corridor beside the 06_titan_01 tram stays visible");
     if (frustum_ctor_hooked && frustum_ready_hooked)
         LOGI("culling: widescreen frustum padding (+%.0f%% horiz, +%.1fm side/near) and camera-sector traversal active",
              frustum_culling::kOverscanX * 100.0f, frustum_culling::kSidePadMeters);

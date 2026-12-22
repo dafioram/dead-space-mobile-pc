@@ -100,6 +100,26 @@ void test_point_in_aabb() {
 }  // namespace
 
 int main() {
+    {
+        // Boxes as built by the game in 06_titan_01
+        namespace ts = frustum_culling::titan_station;
+        const float ramp[3] = {-47.4f, -93.0f, 60.0f}, ramp_eye[3] = {-48.8f, -91.9f, 60.9f};
+        const float corridor[3] = {-36.0f, -93.0f, 43.0f}, corridor_eye[3] = {-36.0f, -91.9f, 40.5f};
+        expect(ts::on_station_side(ramp, ramp_eye), "tram ramp is on the station side");
+        expect(!ts::on_station_side(corridor, corridor_eye), "corridor is not on the station side");
+        expect(!ts::on_station_side(corridor, ramp_eye), "player beyond the door is not on the station side");
+        expect(!ts::on_station_side(ramp, corridor_eye), "camera beyond the door is not on the station side");
+        const float rooms[][6] = {{-38.1f, -94.0f, 38.0f, -33.9f, -91.3f, 48.6f}, {-41.0f, -94.0f, 30.9f, -31.0f, -91.3f, 38.0f},
+                                  {-48.2f, -94.0f, 28.0f, -41.0f, -91.3f, 35.1f}, {-31.0f, -94.0f, 28.0f, -23.9f, -91.3f, 38.0f},
+                                  {-33.5f, -94.0f, 30.7f, -27.0f, -91.4f, 35.3f}, {-48.1f, -94.0f, 18.0f, -43.9f, -88.3f, 28.0f}};
+        for (const auto& r : rooms) expect(ts::is_corridor_room(r, r + 3), "corridor room is recognised");
+        const float station[6] = {-62.8f, -102.7f, 48.9f, -33.1f, -74.7f, 110.9f};
+        const float island[6] = {-141.4f, -129.1f, -74.6f, 61.0f, -92.1f, 62.9f};
+        expect(!ts::is_corridor_room(station, station + 3), "the station is never hidden");
+        expect(!ts::is_corridor_room(island, island + 3), "the outdoor area is never hidden");
+        const float door[3] = {-35.9f, -92.5f, 48.6f}, other[3] = {-36.0f, -92.6f, 38.0f};
+        expect(ts::is_exit_door(door) && !ts::is_exit_door(other), "only the exit door's portal is matched");
+    }
     test_expand_cull_rect();
     test_pad_frustum_planes();
     test_point_in_aabb();

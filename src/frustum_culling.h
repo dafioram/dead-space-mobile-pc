@@ -108,4 +108,36 @@ inline bool point_in_aabb(const float p[3], const float lo[3], const float hi[3]
     return true;
 }
 
+// 06_titan_01 opens in a tram station whose tram side has no wall, so the corridor behind the station's exit
+// door can be seen across the void. The closed door would hide it, but the box of env_island_02, the outdoor
+// area reached later, is inflated to ~200 m by its sky and sandstorm nodes: it contains the station and
+// overlaps the corridor, which links the two rooms permanently. While the player and the camera are on the
+// station side and the door is fully closed, these corridor rooms are left out of the traversal.
+namespace titan_station {
+
+inline constexpr const char* kLevelId = "06_titan_01";
+inline constexpr float kStationLo[3] = {-63.0f, -100.0f, 48.9f};
+inline constexpr float kStationHi[3] = {-33.0f, -74.0f, 111.0f};
+inline constexpr float kCorridorLo[3] = {-49.0f, -95.0f, 17.5f};
+inline constexpr float kCorridorHi[3] = {-23.5f, -88.0f, 49.0f};
+inline constexpr float kExitDoor[3] = {-35.9f, -92.5f, 48.6f};  // centre of the door's portal
+inline constexpr float kExitDoorTolerance = 1.0f;
+
+inline bool on_station_side(const float player[3], const float eye[3]) {
+    return point_in_aabb(player, kStationLo, kStationHi) && point_in_aabb(eye, kStationLo, kStationHi);
+}
+
+// The room lies entirely within the stretch between the exit door and the slope up to the next level.
+inline bool is_corridor_room(const float lo[3], const float hi[3]) {
+    return point_in_aabb(lo, kCorridorLo, kCorridorHi) && point_in_aabb(hi, kCorridorLo, kCorridorHi);
+}
+
+inline bool is_exit_door(const float centre[3]) {
+    for (int k = 0; k < 3; ++k)
+        if (!(std::fabs(centre[k] - kExitDoor[k]) <= kExitDoorTolerance)) return false;
+    return true;
+}
+
+}  // namespace titan_station
+
 }  // namespace frustum_culling
