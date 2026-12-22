@@ -40,10 +40,6 @@ Game files and profiles:
                              slot's previous difficulty). This run only; to keep it
                              on, set unlock_ng_plus_difficulty = 1 in
                              userdata/port_settings.ini (created on first launch).
-  --survival N               Start in iPad Survival Mode arena N (1-4: Miner Threat,
-                             Boom Room, Waterworks, No Pressure; requires --ipa).
-                             Campaign saves are protected; switch arenas from the
-                             main menu (Play > Survival) or with /survival_N.
 
 Display and graphics:
   --width W --height H       Game resolution (default: desktop resolution).
@@ -66,6 +62,9 @@ Logging:
 Developer options (see docs/debug_menu.md):
   --dev DIR                 Enable the file-command interface in DIR.
   --level MAP               Override the next loaded map (not a save editor).
+  --survival N               Debug quick launch of Survival arena N, skipping the menus
+                             (1-4: Miner Threat, Boom Room, Waterworks, No Pressure;
+                             needs iPad assets). Normal play: Play > Survival.
   --teleport CLASS[:x;y;z]   Debug relocation near an object; quote this argument.
   --give-weapons            Debug: give weapons on the first gameplay frame.
   --input SCRIPT            Frame input: FRAME:KEY:VALUE,... (MOUSE uses dx;dy).

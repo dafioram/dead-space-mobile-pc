@@ -26,9 +26,6 @@ Usage: deadspace [options]
 
 # Windowed 720p, unlocked frame rate, MSAA off
 .\deadspace.exe --windowed --width 1280 --height 720 --fps 0 --msaa 0
-
-# Launch directly into iPad Survival Mode arena 1 (requires prior --ipa import)
-.\deadspace.exe --survival 1
 ```
 
 ---
@@ -55,7 +52,6 @@ Usage: deadspace [options]
 | `--no-save` | Run on a private temporary copy of the userdata root so original saves and `port_settings.ini` are never modified. Progress and settings changes are discarded on exit. See [Disposable sessions (`--no-save`)](#disposable-sessions---no-save). |
 | `--unlock-hard` | Unlock Hard (and Nightmare) difficulty in `settings.sb` via `Settings::unlockHard()` right after settings load (no-op if already unlocked; respects `--no-save`). |
 | `--unlock-ng-plus-difficulty` | Open the difficulty selector when starting New Game+ from a completed save slot so you can carry gear/upgrades into a different difficulty (backing out restores the slot's previous difficulty). Applies to this run only and is not saved. To keep it on, set `unlock_ng_plus_difficulty = 1` in `userdata/port_settings.ini` instead (created on first launch; add the line if an older file does not have it). The flag wins over a `0` in the file. |
-| `--survival N` | Launch directly into iPad Survival Mode arena `N` (`1` Miner Threat, `2` Boom Room, `3` Waterworks, `4` No Pressure; requires `--ipa` assets). Campaign saves are protected; to switch arenas, use the main menu (Play → Survival) or the `/survival_N` console command. Invalid values exit with code `2`. |
 
 ---
 
@@ -96,6 +92,7 @@ These flags are intended for testing, diagnosis, and automation rather than ordi
 | --- | --- |
 | `--dev DIR` | Enable the file-based developer command interface (`DIR/cmd.txt` input, `DIR/out.txt` output). Full command reference and `tools/dev.py` workflow: [debug_menu.md](debug_menu.md#file-based-developer-interface-advanced). |
 | `--level MAP` | Override the next loaded map ID (e.g. `01_gov_02`; not a save editor). Playable map IDs are listed in [debug_menu.md](debug_menu.md#playable-level-ids). |
+| `--survival N` | Debug quick launch: go straight from the title screen into Endless Survival arena `N` (`1` Miner Threat, `2` Boom Room, `3` Waterworks, `4` No Pressure; needs imported iPad assets), with the starter loadout and no save slot. For normal play use **Play → Survival**; `/survival_N` in the console switches arenas. Campaign saves are protected. Invalid values exit with code `2`. |
 | `--teleport CLASS[:x;y;z]` | Relocate near the first matching guest object class with an optional `;`-separated offset (default `0;0;1.5`). Quote the argument in shells, e.g. `--teleport "Store:0;0;1.5"`. |
 | `--give-weapons` | Grant weapons on the first gameplay frame. |
 | `--input SCRIPT` | Run a frame-driven keyboard/mouse input script. Enables test mode and bypasses window-focus checks — do not use for normal manual play. See [Scripted input & capture formats](#scripted-input--capture-formats). |

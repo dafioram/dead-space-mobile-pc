@@ -181,6 +181,7 @@ constexpr u32 kTweaksMaxEnemiesOffset = 0x1068u;
 constexpr u32 kTweaksMaxWithBruteOffset = 0x106cu;
 constexpr float kSurvivalUpdateRangeMeters = 120.0f;
 constexpr u32 kGameWorldPathFinderOffset = 0x360u;
+constexpr int kStartupLaunchFrames = 30;
 constexpr u32 kMainMenuStateOffset = 0x4cu;
 constexpr u32 kMainMenuStateTimeOffset = 0x50u;
 constexpr u32 kMainMenuLayoutOffset = 0x160u;
@@ -235,6 +236,7 @@ std::string g_ipad_ui_frontend_path;
 std::string g_ipad_ui_ingame_path;
 std::string g_ipad_checkpoints_path;
 int g_startup_arena = 0;
+int g_startup_wait_frames = -1;  // --survival N: frames the title screen must still be up before it launches; -1 = done
 
 std::mutex g_mu;
 std::atomic<bool> g_active{false};
@@ -3223,11 +3225,9 @@ bool select_page(int dir, bool step_back) {
 bool suppress_campaign_saves() { return is_non_story_session(); }
 
 void set_startup_arena(int n) {
-    if (const auto* a = survival_core::find_arena_by_number(n)) {
-        g_startup_arena = n;
-        g_pending_survival.store(true, std::memory_order_relaxed);
-        patches::set_level_override(a->level_id);
-    }
+    if (!survival_core::find_arena_by_number(n)) return;
+    g_startup_arena = n;
+    g_startup_wait_frames = kStartupLaunchFrames;
 }
 
 int startup_arena() { return g_startup_arena; }
@@ -3465,6 +3465,14 @@ void game_frame(u32 world, u32 player) {
     if (const int dir = std::exchange(g_pending_page_turn, 0); dir != 0 && !world && select_screen_open() &&
                                                                g_main_menu >= kMinValidGuestPtr) {
         turn_select_page(g_main_menu, dir, g_pending_page_step_back);
+    }
+
+    // --survival N: launch as the menu does, once the title screen has been up for a moment.
+    if (g_startup_wait_frames >= 0 && !world && g_main_menu >= kMinValidGuestPtr &&
+        mem::range_mapped(g_main_menu + kMainMenuStateOffset, 4) &&
+        mem::r32(g_main_menu + kMainMenuStateOffset) == static_cast<u32>(MainMenuState::MainMenu) &&
+        g_startup_wait_frames-- == 0) {
+        launch_arena(g_startup_arena);
     }
 
     // Handle deferred arena or chapter launches on the main/game thread.

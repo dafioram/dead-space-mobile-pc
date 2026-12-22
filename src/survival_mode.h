@@ -44,7 +44,7 @@ void append_map_listings(std::vector<std::string>& filenames);
 // Called by patches::on_load_level whenever Application::loadLevel runs.
 void on_level_load(const std::string& level_id);
 
-// Startup request from CLI (--survival 1..4): overrides the first level loaded.
+// Startup request from CLI (--survival 1..4): launches that arena as soon as the title screen is up.
 void set_startup_arena(int number_1_to_4);
 int startup_arena();
 
