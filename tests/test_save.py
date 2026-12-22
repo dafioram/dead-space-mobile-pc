@@ -134,15 +134,17 @@ class SaveTest(unittest.TestCase):
         code, out, _ = self.run_tool()
         self.assertEqual(code, 0)
         self.assertIn("none recorded yet", out)
-        self.assertRegex(out, r"1  Chapter 7 +Nightmare +1h 01m  New Game\+\n")
-        self.assertRegex(out, r"2  Chapter 10 +Hard +3h 00m  finished before, too late for Speed Run, One Gun ruled out\n")
+        self.assertRegex(out, r"1  Chapter 7 +03_water_02 +Nightmare +1h 01m  New Game\+\n")
+        self.assertRegex(out, r"2  Chapter 10 +05_tube_01 +Hard +3h 00m  finished before, too late for Speed Run, One Gun ruled out\n")
         self.assertRegex(out, r"3  empty\n")
 
     def test_no_warning_for_achievements_already_earned(self):
         self.write("AchievementsSave.sb", achievements({"SPEED_RUN": 1, "KILL_BOSS_PLASMA_CUTTER": 1}))
         self.write("settings.sb", settings(1, 0, 0))
         self.write("00_CheckpointSave.sb", slot_save("05_tube_01", 9000000, other_gun=1))
-        self.assertRegex(self.run_tool()[1], r"1  Chapter 10 +Hard +2h 30m\n")
+        self.assertRegex(self.run_tool()[1], r"1  Chapter 10 +05_tube_01 +Hard +2h 30m\n")
+        self.write("00_CheckpointSave.sb", full_save(level=None, misc={"gameCompleted": 1}))
+        self.assertRegex(self.run_tool()[1], r"1  Finished +Hard +1h 06m\n")
 
     def test_accepts_the_folder_with_the_files_and_changes_nothing(self):
         data = settings(0, 0, 0)

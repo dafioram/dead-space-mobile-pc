@@ -204,9 +204,9 @@ def slot_line(folder, slot, active, done):
     if not done.get("KILL_BOSS_PLASMA_CUTTER") and misc.get("nonPlasmaCutterUsed"):
         notes.append("One Gun ruled out")
     difficulty = misc.get("difficulty")
-    return ("  %d  %-11s %-10s %8s  %s" % (slot + 1, LEVELS.get(level, level or "Finished"),
-                                           DIFFICULTIES.get(difficulty, difficulty), play_time(time),
-                                           ", ".join(notes))).rstrip()
+    where = LEVELS.get(level, "?") if level else "Finished"
+    return ("  %d  %-11s %-20s %-10s %8s  %s" % (slot + 1, where, level or "", DIFFICULTIES.get(difficulty, difficulty),
+                                                 play_time(time), ", ".join(notes))).rstrip()
 
 
 def owned(player):
