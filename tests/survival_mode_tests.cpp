@@ -735,6 +735,25 @@ void test_survival_ai_pathing_and_spawn_helpers() {
     require(upper[4], "ceiling twin 4 marked upper");
     require(!upper[5], "ramp bottom floor node 5 not marked upper");
 
+    // Miner Threat's ceiling path for Lurkers
+    require(survival_core::clings_to_ceiling(-1.0f), "upside-down Lurker is on the ceiling");
+    require(!survival_core::clings_to_ceiling(1.0f), "floor Lurker is not on the ceiling");
+    require(!survival_core::clings_to_ceiling(0.0f), "wall Lurker is not on the ceiling");
+    require(!survival_core::clings_to_ceiling(std::nanf("")), "invalid up direction is not a ceiling");
+    require(survival_core::is_ceiling_layer(42, 44), "a few unconfirmed ramp-end nodes still make a ceiling layer");
+    require(!survival_core::is_ceiling_layer(20, 44), "stacked floors are not a ceiling layer");
+    require(!survival_core::is_ceiling_layer(0, 0), "an arena without an upper layer has no ceiling layer");
+    const auto flat = survival_core::mirror_node_through_surface({78.0f, 2.98f, -25.0f}, {0.0f, 1.0f, 0.0f});
+    require(std::fabs(flat.pos.y - 2.48f) < 0.001f && flat.pos.x == 78.0f && flat.pos.z == -25.0f,
+            "node moves from 0.25 m above the ceiling to 0.25 m below it");
+    require(survival_core::clings_to_ceiling(flat.up.y), "mirrored node faces down");
+    const auto slope = survival_core::mirror_node_through_surface({0.0f, 1.0f, 0.0f}, {0.0f, 0.96f, -0.28f});
+    require(std::fabs(slope.pos.y - 0.52f) < 0.001f && std::fabs(slope.pos.z - 0.14f) < 0.001f,
+            "sloped ceiling node moves along the slope's normal");
+    require(survival_core::is_embedded_in_ceiling(2.73f, 2.73f), "freshly spawned ceiling Lurker is embedded");
+    require(!survival_core::is_embedded_in_ceiling(2.73f - survival_core::kLurkerRestGap, 2.73f),
+            "a Lurker at its resting height is left alone");
+
     // Spawn distance tiering
     using Tier = survival_core::SpawnPoolTier;
     require(survival_core::classify_spawn_distance(14.0f, 0.0f, 99.0f) == Tier::PreferredInRange,

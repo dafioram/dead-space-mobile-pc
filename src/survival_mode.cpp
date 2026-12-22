@@ -114,6 +114,8 @@ constexpr u32 kGameObjectWorldOffset = 0x10u;
 constexpr u32 kGameObjectTypeOffset = 0x28u;
 constexpr u32 kGameObjectActorDataOffset = 0x2cu;
 constexpr u32 kGameObjectFlagsOffset = 0x48u;
+constexpr u32 kGameObjectTransformOffset = 0x58u;
+constexpr u32 kTransformOriginOffset = 0x34u;
 constexpr u32 kNecromorphBehaviourOffset = 0x184u;
 constexpr u32 kGameObjectVtblGetPosSlot = 0xc4u;
 constexpr u32 kGameObjectVtblIsAliveSlot = 0x110u;
@@ -123,6 +125,8 @@ constexpr u32 kPathNodeConnsListOffset = 0x1cu;
 constexpr u32 kPathNodePosOffset = 0x28u;
 constexpr u32 kPathNodeUpOffset = 0x38u;
 constexpr u32 kPathNodeMinReadSize = 0x44u;
+constexpr u32 kPathNodeTypeWall = 2u;  // PathNode::TYPE at +0; walls and ceilings
+constexpr u32 kPathConnTypeOffset = 0x0cu;
 constexpr u32 kPathListNodeValueOffset = 0x08u;
 constexpr u32 kPathListNodeMinReadSize = 0x0cu;
 constexpr u32 kAiCanSeeNodeMask = 0x17u;
@@ -373,6 +377,8 @@ u32 fn_obj_ai_can_see_swept = 0;
 u32 fn_obj_ai_can_see_node = 0;
 u32 fn_obj_get_up = 0;
 u32 fn_world_get_ground_point = 0;
+u32 fn_path_conn_get_type = 0;
+u32 fn_world_get_nearest_surface = 0;
 u32 fn_pathnode_can_connect = 0;
 u32 fn_pathfinder_astar = 0;
 u32 fn_behaviour_get_action_name = 0;
@@ -2364,7 +2370,9 @@ void on_pathfinder_find_shortest_path(cpu::Ctx& c) {
     };
 
     const auto starts = collect_candidates(from_obj, from_pos, from_up);
-    const auto ends = collect_candidates(to_obj, to_pos, to_up);
+    // A Lurker on the ceiling can only walk the ceiling, so it heads for the point above the player.
+    const bool on_ceiling = is_lurker && survival_core::clings_to_ceiling(from_up.y);
+    const auto ends = collect_candidates(to_obj, to_pos, on_ceiling ? from_up : to_up);
     if (starts.empty() || ends.empty()) {
         cpu::skip_function(c, 0u);
         return;
@@ -2439,6 +2447,113 @@ void on_brute_intro_cleanup(cpu::Ctx& c) {
     }
 }
 
+void write_guest_vec3(u32 addr, const objs::Vec3& v) {
+    std::memcpy(mem::ptr<void>(addr), &v.x, 4);
+    std::memcpy(mem::ptr<void>(addr + 4), &v.y, 4);
+    std::memcpy(mem::ptr<void>(addr + 8), &v.z, 4);
+}
+
+// Finds the ceiling around `pos` with the routine that attaches a spawning Lurker to its surface,
+// asked from slightly below so the ceiling is met from its underside.
+bool find_guest_ceiling(u32 world, const objs::Vec3& pos, objs::Vec3& point, objs::Vec3& normal) {
+    if (!fn_world_get_nearest_surface || world < kMinValidGuestPtr) return false;
+    static u32 scratch = 0;
+    if (!scratch) scratch = mem::data_alloc(48, 16);  // [0..15]=query, [16..31]=surface point, [32..47]=normal
+    if (!scratch) return false;
+    write_guest_vec3(scratch, {pos.x, pos.y - survival_core::kCeilingProbeBelow, pos.z});
+    mem::w32(scratch + 12, 0);
+    u32 range = 0;
+    std::memcpy(&range, &survival_core::kCeilingProbeRange, 4);
+    if ((cpu::call(fn_world_get_nearest_surface, {world, scratch, scratch + 16, scratch + 32, range}) & 0xffu) == 0u) {
+        return false;
+    }
+    point = {objs::rf(scratch + 16), objs::rf(scratch + 20), objs::rf(scratch + 24)};
+    normal = {objs::rf(scratch + 32), objs::rf(scratch + 36), objs::rf(scratch + 40)};
+    return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z) &&
+           survival_core::clings_to_ceiling(normal.y);
+}
+
+void on_decide_lurker_resume(cpu::Ctx& c) {
+    // See survival_core::is_embedded_in_ceiling: lower the Lurker before it looks for a path.
+    if (!g_active.load(std::memory_order_relaxed) || !fn_action_get_owner) return;
+    const u32 owner = cpu::call(fn_action_get_owner, {c.reg(0)});
+    objs::Vec3 pos{}, up{}, point{}, normal{};
+    if (!read_guest_obj_pos(owner, pos) || !read_guest_obj_up(owner, up) ||
+        !survival_core::clings_to_ceiling(up.y) || !mem::range_mapped(owner + kGameObjectTransformOffset, 4)) {
+        return;
+    }
+    if (!find_guest_ceiling(mem::r32(owner + kGameObjectWorldOffset), pos, point, normal) ||
+        !survival_core::is_embedded_in_ceiling(pos.y, point.y)) {
+        return;
+    }
+    const u32 transform = mem::r32(owner + kGameObjectTransformOffset);
+    if (transform < kMinValidGuestPtr || !mem::range_mapped(transform + kTransformOriginOffset, 12)) return;
+    write_guest_vec3(transform + kTransformOriginOffset,
+                     {pos.x, point.y - survival_core::kLurkerRestGap, pos.z});
+}
+
+// Turns Miner Threat's upper path layer into the ceiling path it was meant to be (see
+// survival_core::clings_to_ceiling).
+void mark_ceiling_path_layer(u32 world) {
+    if (!fn_path_conn_get_type || !fn_world_get_nearest_surface) return;
+    const u32 pf = world + kGameWorldPathFinderOffset;
+    if (!mem::range_mapped(pf, 4)) return;
+    std::vector<u32> nodes;
+    std::vector<survival_core::PathNodePos> positions;
+    std::unordered_map<u32, std::size_t> index;
+    u32 cur = mem::r32(pf);
+    for (std::size_t guard = 0; cur != pf && guard < kMaxPathNodesScan; ++guard) {
+        if (cur < kMinValidGuestPtr || !mem::range_mapped(cur, kPathListNodeMinReadSize)) break;
+        const u32 node = mem::r32(cur + kPathListNodeValueOffset);
+        cur = mem::r32(cur);
+        if (node < kMinValidGuestPtr || !mem::range_mapped(node, kPathNodeMinReadSize)) continue;
+        index.emplace(node, nodes.size());
+        nodes.push_back(node);
+        positions.push_back({objs::rf(node + kPathNodePosOffset), objs::rf(node + kPathNodePosOffset + 4),
+                             objs::rf(node + kPathNodePosOffset + 8)});
+    }
+    std::vector<std::pair<std::size_t, std::size_t>> edges;
+    std::vector<u32> conns;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const u32 head = nodes[i] + kPathNodeConnsListOffset;
+        u32 it = mem::r32(head);
+        for (std::size_t guard = 0; it != head && guard < kMaxPathConnsPerNode; ++guard) {
+            if (it < kMinValidGuestPtr || !mem::range_mapped(it, kPathListNodeMinReadSize)) break;
+            const u32 conn = mem::r32(it + kPathListNodeValueOffset);
+            it = mem::r32(it);
+            if (conn < kMinValidGuestPtr || !mem::range_mapped(conn, kPathConnTypeOffset + 4)) continue;
+            const auto other = index.find(mem::r32(conn + 4));
+            if (mem::r32(conn) != nodes[i] || other == index.end()) continue;
+            edges.push_back({i, other->second});
+            conns.push_back(conn);
+        }
+    }
+    const std::vector<bool> upper = survival_core::find_upper_twin_nodes(positions, edges);
+    std::vector<std::size_t> layer;
+    std::size_t confirmed = 0;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (!upper[i]) continue;
+        if (survival_core::clings_to_ceiling(objs::rf(nodes[i] + kPathNodeUpOffset + 4))) return;  // already done
+        layer.push_back(i);
+        objs::Vec3 point{}, normal{};
+        if (find_guest_ceiling(world, {positions[i].x, positions[i].y, positions[i].z}, point, normal)) ++confirmed;
+    }
+    if (!survival_core::is_ceiling_layer(confirmed, layer.size())) return;
+    for (const std::size_t i : layer) {
+        const u32 pos = nodes[i] + kPathNodePosOffset;
+        const u32 up = nodes[i] + kPathNodeUpOffset;
+        const auto flipped = survival_core::mirror_node_through_surface(
+            positions[i], {objs::rf(up), objs::rf(up + 4), objs::rf(up + 8)});
+        mem::w32(nodes[i], kPathNodeTypeWall);
+        write_guest_vec3(pos, {flipped.pos.x, flipped.pos.y, flipped.pos.z});
+        write_guest_vec3(up, {flipped.up.x, flipped.up.y, flipped.up.z});
+    }
+    for (const u32 conn : conns) {
+        mem::w32(conn + kPathConnTypeOffset, cpu::call(fn_path_conn_get_type, {mem::r32(conn), mem::r32(conn + 4)}));
+    }
+    LOGI("[survival] turned %zu upper path nodes into a ceiling path for Lurkers", layer.size());
+}
+
 void bind_spawn_zones_locked(u32 world) {
     g_bound_world = world;
     g_zones_bound = true;
@@ -2498,6 +2613,7 @@ void bind_spawn_zones_locked(u32 world) {
     }
     LOGI("[survival] bound %d/%zu native GameObjectSpawnZone instances (%zu waves, %d path nodes, %d path edges)",
          bound, zones.size(), g_sched.plan().waves.size(), path_nodes, path_conn_half / 2);
+    mark_ceiling_path_layer(world);
 }
 
 // Matches EA's iPad GameObjectPlayable::FromSerialized Survival starter logic:
@@ -2815,6 +2931,8 @@ void install() {
     fn_obj_ai_can_see_node = elf::find("_ZNK10GameObject8aiCanSeeEPK8PathNodeafs");
     fn_obj_get_up = elf::find("_ZNK10GameObject5getUpEv");
     fn_world_get_ground_point = elf::find("_ZNK9GameWorld14getGroundPointERK9btVector3S2_ff");
+    fn_path_conn_get_type = elf::find("_ZN14PathConnection17getConnectionTypeEP8PathNodeS1_");
+    fn_world_get_nearest_surface = elf::find("_ZNK9GameWorld17getNearestSurfaceERK9btVector3RS0_S3_f");
     fn_pathnode_can_connect = elf::find("_ZNK8PathNode12canConnectToEN14PathConnection4TYPEE");
     fn_pathfinder_astar = elf::find(
         "_ZNK10PathFinder16findShortestPathEP8PathNodeS1_N14PathConnection4TYPEERN5eastl4listIS1_NS4_9allocatorEEE");
@@ -2906,6 +3024,11 @@ void install() {
             "_ZNK10PathFinder16findShortestPathEPK10GameObjectS2_RN5eastl4listIP8PathNodeNS3_9allocatorEEE")) {
         if (!cpu::hook_entry(fn, "PathFinder::findShortestPath", on_pathfinder_find_shortest_path))
             LOGW("[survival] could not hook PathFinder::findShortestPath");
+    }
+    if (u32 fn = elf::find("_ZN2ai18ActionDecideLurker6resumeERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEENS_"
+                           "10Transition4TypeE")) {
+        if (!cpu::hook_entry(fn, "ActionDecideLurker::resume", on_decide_lurker_resume))
+            LOGW("[survival] ActionDecideLurker::resume could not be hooked");
     }
 
     // Locate ActionIntroSequenceBrute code ranges for non-blocking Survival Brute intros.

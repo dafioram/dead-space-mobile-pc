@@ -188,6 +188,41 @@ inline std::vector<bool> find_upper_twin_nodes(
     return upper;
 }
 
+// Miner Threat's Lurkers spawn clinging to the tunnel ceiling, and the arena has a path layer for them
+// up there. Its nodes are placed slightly above the ceiling surface, so the game takes them for floor
+// (up = +Y) and a ceiling Lurker, which only accepts nodes sharing its own up direction, never finds a
+// path: it idles or flails its tentacles at the spawn point. These help relabel that layer as ceiling.
+inline constexpr float kCeilingMaxUpY = -0.85f;
+inline constexpr float kCeilingProbeBelow = 0.5f;    // look for the surface from this far below the node
+inline constexpr float kCeilingProbeRange = 0.75f;    // ...and this far either way
+inline constexpr float kPathNodeSurfaceGap = 0.25f;   // how far the game keeps nodes off their surface
+
+inline bool clings_to_ceiling(float up_y) { return std::isfinite(up_y) && up_y <= kCeilingMaxUpY; }
+
+// A ceiling Lurker spawns level with the ceiling surface and only sinks to its walking height once it
+// moves. Until then the ceiling itself blocks its view of the arena below.
+inline constexpr float kCeilingEmbeddedGap = 0.1f;
+inline constexpr float kLurkerRestGap = 0.13f;  // its own resting height; any other gets corrected by the game
+inline bool is_embedded_in_ceiling(float pos_y, float surface_y) {
+    return std::isfinite(pos_y) && std::isfinite(surface_y) && pos_y > surface_y - kCeilingEmbeddedGap;
+}
+
+// Arenas with real stacked floors also have nodes above other nodes, so nearly the whole layer must turn
+// out to be ceiling. A few nodes at ramp ends sit just past the edge of the ceiling and find none.
+inline bool is_ceiling_layer(std::size_t confirmed, std::size_t layer_size) {
+    return layer_size > 0 && confirmed * 10 >= layer_size * 9;
+}
+
+// Moves a node from the top of the surface it was built on to the underside.
+struct FlippedPathNode {
+    PathNodePos pos;
+    PathNodePos up;
+};
+inline FlippedPathNode mirror_node_through_surface(const PathNodePos& pos, const PathNodePos& up) {
+    constexpr float kShift = 2.0f * kPathNodeSurfaceGap;
+    return {{pos.x - up.x * kShift, pos.y - up.y * kShift, pos.z - up.z * kShift}, {-up.x, -up.y, -up.z}};
+}
+
 // Survival spawn-zone distance tiering: prefers a brisk combat band (7..22 m) inside each zone's
 // authored [range_min, range_max] so large arenas like Miner Threat (82 m span, rmax=99 m) do not
 // routinely spawn enemies 30+ m away while still falling back cleanly when nearby zones are busy.
