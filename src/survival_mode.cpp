@@ -540,6 +540,15 @@ u32 alloc_guest_ascii_cstr(const char* ascii) {
     return addr;
 }
 
+// guest::wstring() memory is never freed; use this for a string needed every frame. Only for functions that take
+// the string as const&.
+u32 cached_guest_wstring(const char* ascii) {
+    static std::unordered_map<std::string, u32> cache;
+    const auto [it, added] = cache.try_emplace(ascii, 0u);
+    if (added) it->second = guest::wstring(it->first);
+    return it->second;
+}
+
 void set_stretch_button_localized_text(u32 btn, const char* string_id, const char* fallback) {
     if (!fn_stretch_btn_set_text || btn < kMinValidGuestPtr) return;
     if (fn_text_mgr_inst && fn_text_mgr_get_cstr) {
@@ -930,7 +939,7 @@ void draw_texpack_image(u32 sg, u32 texpack, const char* image_path, float x0, f
     if (!img_sp) img_sp = mem::data_alloc(12, 4);
     mem::w32(img_sp, 0);
     mem::w32(img_sp + 4, 0);
-    cpu::call(fn_texpack_get_image, {img_sp, texpack, guest::wstring(image_path)});
+    cpu::call(fn_texpack_get_image, {img_sp, texpack, cached_guest_wstring(image_path)});
     if (mem::r32(img_sp) >= kMinValidGuestPtr) {
         cpu::call(fn_sg_set_color, {sg, color});
         u32 bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
