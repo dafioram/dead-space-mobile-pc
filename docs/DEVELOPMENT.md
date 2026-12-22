@@ -160,6 +160,8 @@ write-permission job. The Windows installer stays manual; see [RELEASING.md](REL
 - `tools/sbin.py`: reads the game's SBIN databases (layouts and the save files): `dump`, `diff`, `verify`, `census`
   and an in-place `set`; the format is in [SAVE_FORMAT.md](SAVE_FORMAT.md). `tests/test_sbin.py` builds its own
   databases, so no save or asset is needed
+- `tools/save.py [FOLDER] [--all]`: read-only summary of a `userdata` folder, built on `sbin.py`: missing achievements
+  with their progress, and each slot's chapter, difficulty and play time
 - `tools/audio_subtitles.py`: inspects and audits `soundBase.sb`, `subtitles.sb`, and `.sps`/`.sph` audio, exports
   EA XAS1 `.sps` clips or full chains to `.wav`/`.mp3`, and exports subtitles to `.srt`/`.txt` (see
   [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md))

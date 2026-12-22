@@ -163,6 +163,7 @@ python tools/sbin.py dump FILE [PATH] [--types]          tree, or one subtree
 python tools/sbin.py diff A [B] [--types]                semantic diff of files or dirs (default: .bak against current)
 python tools/sbin.py verify FILE... [--coverage]         hashes, lengths, references, unexplained bytes
 python tools/sbin.py census FILE_OR_DIR... [--by-leaf]   schema paths (or leaf names), types and value ranges
+python tools/save.py [FOLDER] [--all]                    missing achievements and what each slot holds (read-only)
 python tools/sbin.py set FILE PATH=VALUE... -o OUT       change scalar values in place (same size; fixes the hash)
 ```
 Work on copies, load them with `--no-save`, and run `verify` before using a file.

@@ -26,6 +26,8 @@ add_executable(host_diagnostics_tests host_diagnostics_tests.cpp ../src/host_dia
 target_include_directories(host_diagnostics_tests PRIVATE stubs/host_diagnostics ../src)
 add_test(NAME sbin_tools COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}" -p test_sbin.py -v)
 set_tests_properties(sbin_tools PROPERTIES TIMEOUT 120)
+add_test(NAME save_summary COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}" -p test_save.py -v)
+set_tests_properties(save_summary PROPERTIES TIMEOUT 120)
 add_test(NAME ios_tools COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}" -p test_ios_tools.py -v)
 set_tests_properties(ios_tools PROPERTIES TIMEOUT 120)
 add_test(NAME host_diagnostics COMMAND host_diagnostics_tests)
