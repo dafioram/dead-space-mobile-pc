@@ -188,6 +188,7 @@ constexpr u32 kMainMenuLayoutOffset = 0x160u;
 constexpr u32 kMainMenuSelectedProfileOffset = 0x1bcu;
 constexpr u32 kMainMenuCameraAnimOffset = 0x1c0u;
 constexpr u32 kMainMenuCheckpointsPackOffset = 0x1c4u;
+constexpr u32 kSaveGameCheatGameOffset = 0xe0u;
 constexpr u32 kSaveGameChapterReplayOffset = 0xe2u;
 constexpr u32 kGameWorldStateOffset = 0x16a0u;
 constexpr u32 kGameWorldFogOffset = 0x1754u;
@@ -325,7 +326,6 @@ u32 fn_item_ctor = 0;
 u32 fn_inventory_add_item = 0;
 u32 fn_app_inst = 0;
 u32 fn_load_level = 0;
-u32 fn_load_level_cheated = 0;
 u32 fn_get_game_alloc = 0;
 u32 fn_entity_get_id = 0;
 u32 fn_large_btn_ctor = 0;
@@ -368,6 +368,7 @@ u32 fn_settings_profile_active = 0;
 u32 fn_settings_get_profile = 0;
 u32 fn_settings_get_profile_index = 0;
 u32 fn_settings_set_profile_index = 0;
+u32 fn_save_mark_game_start = 0;
 u32 fn_save_has_completed = 0;
 u32 fn_save_get_current_level = 0;
 u32 fn_save_load_checkpoint = 0;
@@ -2735,10 +2736,37 @@ void apply_survival_starter_kit(u32 player) {
          g_used_profile_loadout ? 1 : 0, granted_cutter ? 1 : 0);
 }
 
+// Starts a level with no profile to carry over, on fresh in-memory save data (disk writes stay suppressed).
+// These are the steps of Application::loadLevelCheated without its cheat_game flag, which makes
+// GameWorld::restartLevel grant every weapon, credits and power nodes and so unlocks achievements.
+// EA's iPad Application::StartSurvival() likewise clears that flag and calls the normal LoadLevel().
+void load_level_without_profile(const std::string& level_id) {
+    if (!fn_settings_inst || !fn_settings_get_profile || !fn_settings_get_profile_index ||
+        !fn_settings_set_profile_index || !fn_save_mark_game_start) {
+        LOGW("[survival] cannot load %s without a profile: save functions unavailable", level_id.c_str());
+        return;
+    }
+    const u32 settings = cpu::call(fn_settings_inst, {});
+    int slot = int(cpu::call(fn_settings_get_profile_index, {settings}));
+    if (slot < 0 || slot >= kProfileSlotCount) {
+        slot = 0;
+        cpu::call(fn_settings_set_profile_index, {settings, 0u});
+    }
+    const u32 sp_ptr = cpu::call(fn_settings_get_profile, {settings, u32(slot)});
+    if (sp_ptr < kMinValidGuestPtr || !mem::range_mapped(sp_ptr, 4)) return;
+    const u32 save = mem::r32(sp_ptr);
+    if (save < kMinValidGuestPtr || !mem::range_mapped(save + kSaveGameCheatGameOffset, 1)) return;
+
+    const u32 level = guest::wstring(level_id);
+    mem::w8(save + kSaveGameCheatGameOffset, 0);
+    cpu::call(fn_save_mark_game_start, {save, level, 0u});
+    cpu::call(fn_load_level, {cpu::call(fn_app_inst, {}), level, 0u});
+}
+
 void trigger_level_load_now(int arena_num, survival_core::Mode mode) {
     const auto* arena = survival_core::find_arena_by_number(arena_num);
     if (!arena || !arena_available(arena_num)) return;
-    if (!fn_app_inst || (!fn_load_level && !fn_load_level_cheated)) {
+    if (!fn_app_inst || !fn_load_level) {
         LOGW("[survival] cannot load %s: Application level loader unavailable", arena->level_id);
         return;
     }
@@ -2756,7 +2784,7 @@ void trigger_level_load_now(int arena_num, survival_core::Mode mode) {
     g_pending_survival.store(true, std::memory_order_relaxed);
 
     int slot = kNoProfileSelected;
-    if (fn_load_level && prepare_profile_carryover(&slot)) {
+    if (prepare_profile_carryover(&slot)) {
         {
             std::lock_guard lk(g_mu);
             g_used_profile_loadout = true;
@@ -2771,15 +2799,14 @@ void trigger_level_load_now(int arena_num, survival_core::Mode mode) {
         std::lock_guard lk(g_mu);
         g_used_profile_loadout = false;
     }
-    if (!fn_load_level_cheated) return;
-    LOGI("[survival] launching arena %d (%s / %s, mode=%s, empty slot fallback loadout)", arena->number, arena->title,
+    LOGI("[survival] launching arena %d (%s / %s, mode=%s, empty slot, starter kit)", arena->number, arena->title,
          arena->level_id, mode == survival_core::Mode::Timed ? "timed" : "endless");
-    cpu::call(fn_load_level_cheated, {cpu::call(fn_app_inst, {}), guest::wstring(arena->level_id)});
+    load_level_without_profile(arena->level_id);
 }
 
 void trigger_chapter_load_now(const std::string& level_id) {
     if (level_id.empty()) return;
-    if (!fn_app_inst || (!fn_load_level && !fn_load_level_cheated)) {
+    if (!fn_app_inst || !fn_load_level) {
         LOGW("[survival] cannot load chapter %s: Application level loader unavailable", level_id.c_str());
         return;
     }
@@ -2796,16 +2823,15 @@ void trigger_chapter_load_now(const std::string& level_id) {
     g_pending_chapter_replay.store(true, std::memory_order_relaxed);
 
     int slot = kNoProfileSelected;
-    if (fn_load_level && prepare_profile_carryover(&slot)) {
+    if (prepare_profile_carryover(&slot)) {
         LOGI("[survival] launching chapter %s via Chapter Select (profile=%d carryover=1, saves suppressed)",
              level_id.c_str(), slot);
         cpu::call(fn_load_level, {cpu::call(fn_app_inst, {}), guest::wstring(level_id), 0u});
         return;
     }
 
-    if (!fn_load_level_cheated) return;
     LOGI("[survival] launching chapter %s via Chapter Select (empty slot, saves suppressed)", level_id.c_str());
-    cpu::call(fn_load_level_cheated, {cpu::call(fn_app_inst, {}), guest::wstring(level_id)});
+    load_level_without_profile(level_id);
 }
 
 }  // namespace
@@ -2879,8 +2905,6 @@ void install() {
     fn_app_inst = elf::find("_ZN11Application11getInstanceEv");
     fn_load_level =
         elf::find("_ZN11Application9loadLevelERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEi");
-    fn_load_level_cheated =
-        elf::find("_ZN11Application16loadLevelCheatedEN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEE");
     fn_get_game_alloc = elf::find("_Z19GetAllocatorForGamev");
     fn_entity_get_id = elf::find("_ZN2im6layout6Entity5getIdEv");
     fn_large_btn_ctor = elf::find(
@@ -2941,6 +2965,8 @@ void install() {
     fn_settings_set_profile_index = elf::find("_ZN8Settings15setProfileIndexEi");
     fn_save_has_completed = elf::find("_ZNK8SaveGame20hasGameBeenCompletedEv");
     fn_save_get_current_level = elf::find("_ZN8SaveGame17getCurrentLevelIdEv");
+    fn_save_mark_game_start =
+        elf::find("_ZN8SaveGame13markGameStartERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEa");
     fn_save_load_checkpoint = elf::find("_ZN8SaveGame18loadCheckpointSaveEv");
     fn_save_load_level = elf::find("_ZN8SaveGame13loadLevelSaveEv");
     fn_wstring_dealloc =
