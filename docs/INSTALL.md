@@ -115,8 +115,9 @@ No command line is needed; this works the same on Windows, Linux (including hand
 Only the iPad assets are added (`gamedata/ios_assets/`); your game data and saves are not touched. An IPA alone,
 without an APK or an existing `gamedata/`, is not imported.
 
-- File names do not matter, and neither does the case of `.apk` / `.ipa`. If there are several, the first by
-  name is used.
+- File names do not matter, and neither does the case of `.apk` / `.ipa`. Keep only one `.apk` (and at most one
+  `.ipa`) in the folder: if there are several, the first by name is imported and the others are ignored.
+  `deadspace.log` records which file was used.
 - Each file is imported once. You can delete both afterwards. To import a different IPA, close the game, delete
   `gamedata/ios_assets/` and put the new IPA next to the executable.
 - If the IPA cannot be imported, the game says so and starts without it.
