@@ -508,6 +508,12 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
                     return input::action_label_for(action, false, input::PadFamily::xbox);
                 },
             };
+            // Not a bug to fix here: the "Brutal" achievement (PLASMA_SAW_BRUTE) needs the Plasma SAW, but its
+            // PLASMA_SAW_BRUTE_DESC text wrongly says "Plasma Cutter". The game never shows that text:
+            // Achievement::getDesc (0x2035cc) uses BRUTE_PLAMSA instead (retail typo for "plasma", not a cutter
+            // id), which correctly says "Plasma Saw". The iOS / iPad string tables have the same pair.
+            // The rule itself: any hit on the Brute from a gun other than Stasis, or from any explosion (even an
+            // Exploder's), rules that Brute out (GameObjectBrute::preDamageReceived, flag +0x214).
             int base_changed = 0;
             for (u32 k = 0; k < n; k++) {
                 u8* e = &d[size_t(k) * stride];
