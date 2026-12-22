@@ -229,6 +229,7 @@ button:hover{background:var(--accent);color:var(--accent-ink)}
   margin:0;
 }
 .cards.single-col{grid-template-columns:1fr}
+.cards>.card{min-width:0} /* wide tables scroll inside their card instead of widening the page */
 details{
   background:var(--panel);
   border:1px solid var(--line);
@@ -670,25 +671,25 @@ footer p{margin:.5rem 0}
           <line x1="12" y1="8" x2="12" y2="12"></line>
           <line x1="12" y1="16" x2="12.01" y2="16"></line>
         </svg>
-        <p><strong>Mobile-specific healing:</strong> Instead of carrying Med Packs like the mainline games, Vandal's health <strong>regenerates automatically</strong> when out of combat.</p>
+        <p><strong>Mobile-specific healing:</strong> Instead of carrying Med Packs like the mainline games, Vandal's health <strong>regenerates automatically</strong> over time. The exception is <a href="#nightmare">Nightmare</a>, where it does not regenerate at all.</p>
       </div>
     </div>
 
     <ul class="cards single-col" id="difficulty-list">
       <li class="card" data-kind="overview" id="difficulty-differences">
         <details open>
-          <summary><span class="title-text">Difficulty Differences</span> <span class="meta">Easy &middot; Medium &middot; Hard</span></summary>
+          <summary><span class="title-text">Difficulty Differences</span> <span class="meta">Easy &middot; Normal &middot; Hard &middot; Nightmare</span></summary>
           <div class="body">
-            <p>Difficulty tunes incoming damage, Stasis timing, loot drop rates, and ammo pack sizes rather than enemy health, speed, or spawns:</p>
+            <p>Difficulty tunes incoming damage, Stasis timing, loot drop rates, and ammo pack sizes rather than enemy health, speed, or spawns. <strong>Nightmare</strong> uses the same values as Hard, but without health regeneration:</p>
             <div class="table-wrap">
               <table class="data-table" id="difficulty-table">
-                <caption>Gameplay differences across Easy, Medium, and Hard difficulties</caption>
+                <caption>Gameplay differences across Easy, Normal, Hard, and Nightmare difficulties</caption>
                 <thead>
                   <tr class="single-head">
                     <th scope="col">Mechanic</th>
                     <th scope="col" class="num">Easy</th>
-                    <th scope="col" class="num">Medium</th>
-                    <th scope="col" class="num">Hard</th>
+                    <th scope="col" class="num">Normal</th>
+                    <th scope="col" class="num">Hard / Nightmare</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -709,6 +710,12 @@ footer p{margin:.5rem 0}
                     <td class="num">0.200&times;</td>
                     <td class="num">0.800&times;</td>
                     <td class="num">1.400&times;</td>
+                  </tr>
+                  <tr>
+                    <th scope="row" class="item-col">Automatic health regeneration</th>
+                    <td class="num">Yes</td>
+                    <td class="num">Yes</td>
+                    <td class="num">Hard: Yes<br><strong>Nightmare: No</strong></td>
                   </tr>
                   <tr>
                     <th scope="row" class="item-col">Stasis base freeze duration</th>
@@ -739,9 +746,33 @@ footer p{margin:.5rem 0}
             </div>
             <ul class="bullets">
               <li><strong>Store pricing &amp; ammo pack sizes:</strong> Price per round in the Store never changes (200 Cr per Plasma Energy, 300 Cr per Ripper Blade, 400 Cr per Line Rack, 1,000 Cr per Core Energy); Store bundle sizes and world/enemy ammo pickup amounts are listed in the <a href="#store-table-block">Store Purchases</a> table. Power Nodes (10,000 Cr) and RIG Suits (30k / 60k / 90k Cr) cost the same on every difficulty.</li>
-              <li><strong>How the two random drop rolls work:</strong> <strong>Roll 1</strong> (70% / 60% / 33%) controls how often a drop rolls a fresh random pickup instead of falling through, which is why enemies feel noticeably stingier on Hard. <strong>Roll 2</strong> (66% / 60% / 60%) is the final gate on whether an enemy drops its rolled item or drops nothing (containers and stomp boxes skip this gate).</li>
-              <li><strong>Stasis &amp; inventory constants:</strong> Stasis duration per Bench upgrade (+2.0 s), Stasis capacity (1 base charge, +1 per upgrade), Stasis recharge time per charge (2.0 s after the post-fire delay), and inventory max ammo stack sizes (15 Plasma, 7 Ripper, 6 Line, 4 Core) are identical across Easy, Medium, and Hard.</li>
-              <li><strong>Unchanged across all difficulties:</strong> Player max HP (200 base, +25 per Bench HP upgrade up to 300), weapon damage, enemy HP, enemy movement and attack speed, enemy AI, and encounter spawns are the same on Easy, Medium, and Hard.</li>
+              <li><strong>How the two random drop rolls work:</strong> <strong>Roll 1</strong> (70% / 60% / 33%) controls how often a drop rolls a fresh random pickup instead of falling through, which is why enemies feel noticeably stingier on Hard and Nightmare. <strong>Roll 2</strong> (66% / 60% / 60%) is the final gate on whether an enemy drops its rolled item or drops nothing (containers and stomp boxes skip this gate).</li>
+              <li><strong>Stasis &amp; inventory constants:</strong> Stasis duration per Bench upgrade (+2.0 s), Stasis capacity (1 base charge, +1 per upgrade), Stasis recharge time per charge (2.0 s after the post-fire delay), and inventory max ammo stack sizes (15 Plasma, 7 Ripper, 6 Line, 4 Core) are identical on every difficulty.</li>
+              <li><strong>Unchanged across all difficulties:</strong> Player max HP (200 base, +25 per Bench HP upgrade up to 300), weapon damage, enemy HP, enemy movement and attack speed, enemy AI, and encounter spawns are the same on Easy, Normal, Hard, and Nightmare.</li>
+            </ul>
+          </div>
+        </details>
+      </li>
+
+      <li class="card" data-kind="overview" id="nightmare">
+        <details open>
+          <summary><span class="title-text">Nightmare</span> <span class="meta">Hard without health regeneration</span></summary>
+          <div class="body">
+            <p>Nightmare plays exactly like Hard, with one difference: <strong>health never regenerates by itself</strong>. The original game contains it but never offers it in its menu; this port does.</p>
+            <dl class="dl-box">
+              <div class="dl-row">
+                <dt>What refills your health</dt>
+                <dd>Starting the next chapter or tram segment, restarting the current level from its beginning, and buying a RIG HP upgrade at a Bench (up to 4). Each one fills it completely.</dd>
+              </div>
+              <div class="dl-row">
+                <dt>What does not</dt>
+                <dd>Checkpoints. Continuing from one gives you back the health you had when it was saved, so a checkpoint reached badly hurt stays that way.</dd>
+              </div>
+            </dl>
+            <ul class="bullets">
+              <li><strong>Unlocking:</strong> finish the campaign once, and both Hard and Nightmare open for every save slot. Starting the game with <code style="white-space:nowrap">--unlock-hard</code> opens both right away.</li>
+              <li><strong>New Game+:</strong> works on Nightmare too. See <a href="#ng-plus">New Game+</a> for switching to it with an existing save.</li>
+              <li><strong>Achievement:</strong> finishing the campaign on Nightmare also earns <em>Epic Tier 3 Engineer</em> (&ldquo;Complete the game on hard difficulty&rdquo;).</li>
             </ul>
           </div>
         </details>
@@ -1124,7 +1155,8 @@ footer p{margin:.5rem 0}
       <ul class="bullets">
         <li><strong>Carryover:</strong> All of your weapons, abilities, and upgrades remain intact.</li>
         <li><strong>Save slot lock:</strong> New Game+ is locked to the save slot it was played in.</li>
-        <li><strong>Difficulty lock:</strong> The difficulty of New Game+ cannot be changed; it is locked to the difficulty selected for that slot. To choose a new one, set <code>unlock_ng_plus_difficulty = 1</code> in <code>userdata/port_settings.ini</code> while the game is closed.</li>
+        <li><strong>Difficulty lock:</strong> The difficulty of New Game+ cannot be changed; it is locked to the difficulty selected for that slot, Nightmare included. To choose a new one (for example to take your gear into Hard or Nightmare), set <code>unlock_ng_plus_difficulty = 1</code> in <code>userdata/port_settings.ini</code> while the game is closed.</li>
+        <li><strong>Unlocks:</strong> finishing the campaign once also unlocks <strong>Hard</strong> and <a href="#nightmare"><strong>Nightmare</strong></a> for new games.</li>
       </ul>
     </div>
   </section>
@@ -1193,7 +1225,7 @@ footer p{margin:.5rem 0}
           <summary><span class="title-text">The Store (Credits)</span> <span class="meta">Ammo · Nodes · RIG Suits</span></summary>
           <div class="body">
             <p>Purchase ammo, Power Nodes, the Heavy Pulse Rifle (iOS only), and <strong>3 sequential RIG Suit upgrades</strong> costing <strong>30,000</strong>, <strong>60,000</strong>, and <strong>90,000 Credits</strong> across all difficulties.</p>
-            <p>Per the <a href="https://deadspace.fandom.com/wiki/List_of_armor_upgrades_in_Dead_Space:_Sabotage" rel="noopener">Dead Space Wiki armor upgrades page</a>, Store RIG upgrades improve <strong>damage resistance, health recharge rate, Stasis energy, and Kinesis damage</strong>.</p>
+            <p>Per the <a href="https://deadspace.fandom.com/wiki/List_of_armor_upgrades_in_Dead_Space:_Sabotage" rel="noopener">Dead Space Wiki armor upgrades page</a>, Store RIG upgrades improve <strong>damage resistance, health recharge rate, Stasis energy, and Kinesis damage</strong>. The recharge bonus does nothing on <a href="#nightmare">Nightmare</a>.</p>
           </div>
         </details>
       </li>
@@ -1222,13 +1254,13 @@ footer p{margin:.5rem 0}
       <h3>Store Purchases</h3>
       <div class="table-wrap">
         <table class="data-table" id="store-table">
-          <caption>Store item quantities (Qty) and credit costs (Cost) across Easy, Medium, and Hard difficulties</caption>
+          <caption>Store item quantities (Qty) and credit costs (Cost) across Easy, Normal, and Hard / Nightmare difficulties</caption>
           <thead>
             <tr class="group-row">
               <th scope="col" rowspan="2" class="item-head">Item</th>
               <th scope="colgroup" colspan="2" class="grp-start">Easy</th>
-              <th scope="colgroup" colspan="2" class="grp-start">Medium</th>
-              <th scope="colgroup" colspan="2" class="grp-start">Hard</th>
+              <th scope="colgroup" colspan="2" class="grp-start">Normal</th>
+              <th scope="colgroup" colspan="2" class="grp-start">Hard / Nightmare</th>
             </tr>
             <tr class="sub-row">
               <th scope="col" class="num grp-start">Qty</th>

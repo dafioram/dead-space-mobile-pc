@@ -12,7 +12,7 @@ mechanics reverse-engineered from `libDeadSpace.so` (`GameConstants` singleton a
 | Enum value | Save / internal string | UI label | Incoming damage multiplier | Auto health regen |
 |---:|---|---|---:|---|
 | `-1` | `NONE` | — | — | — |
-| `0` | `NORMAL` | Medium | `1.00×` (unscaled fallthrough) | Enabled |
+| `0` | `NORMAL` | Normal | `1.00×` (unscaled fallthrough) | Enabled |
 | `1` | `HARD` | Hard | `1.75×` (`GameConstants +0xf4`) | Enabled |
 | `2` | `SOFT` | Easy | `0.25×` (`GameConstants +0xf0`) | Enabled |
 | `3` | `DIFF_NIGHT` | Nightmare (unlocked with Hard) | `1.75×` (`GameConstants +0xf4`) | **Disabled** |
@@ -84,11 +84,11 @@ multiplicative modifiers in order before subtracting from `[player + 0x25c]` via
 3. **Difficulty multiplier** (`0x197400..0x197420`, `0x19758c..0x1975a8`):
    - `2` (`SOFT` / Easy): `damage *= GameConstants[+0xf0]` (`0.25`).
    - `1` (`HARD` / Hard) or `3` (`DIFF_NIGHT` / Nightmare): `damage *= GameConstants[+0xf4]` (`1.75`).
-   - `0` (`NORMAL` / Medium): `1.00×` (unscaled).
+   - `0` (`NORMAL` / Normal): `1.00×` (unscaled).
 
 Combined effective incoming damage multipliers (without DLC `"defense"`):
 
-| Suit tier (`upgrade_level_rig`) | Easy (`0.25×`) | Medium (`1.00×`) | Hard / Nightmare (`1.75×`) |
+| Suit tier (`upgrade_level_rig`) | Easy (`0.25×`) | Normal (`1.00×`) | Hard / Nightmare (`1.75×`) |
 |---|---:|---:|---:|
 | Level 1 (`0`) — `1.00×` | `0.250×` | `1.000×` | `1.750×` |
 | Level 2–3 (`1..2`) — `0.90×` | `0.225×` | `0.900×` | `1.575×` |

@@ -22,6 +22,7 @@ which may be older; check the release notes and the included `BUILD_INFO.txt`.
 - Game is complete
 - Surround sound audio
 - New Game+, with an optional difficulty selector (`unlock_ng_plus_difficulty = 1` in `userdata/port_settings.ini`)
+- Nightmare difficulty (Hard without health regeneration), unlocked together with Hard
 - Chapter Select: replay any chapter a save has reached, without changing the save
 - **Survival Mode (beta)** and iPad HD textures, if you also own the iPad version: put its `.ipa` next to the
   executable with your APK ([how to add it](docs/INSTALL.md#adding-your-game-files))
