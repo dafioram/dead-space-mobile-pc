@@ -14,6 +14,11 @@ void set_string(const std::string& key, const std::string& value);  // saves imm
 // if the file was already written during this session, flushes it immediately.
 void seed_string(const std::string& key, const std::string& value);
 void seed_int(const std::string& key, int value);
+// The stored value; a missing key is seeded with `def` (see seed_string), so that players find it in the file.
+int get_or_seed_int(const std::string& key, int def);
+// Writes the settings, seeded defaults included, if there is no file at all yet (first run). An existing file,
+// readable or not, is left alone. Returns true if it was created.
+bool create_if_absent();
 void erase_key(const std::string& key);        // removes a single key if present and saves immediately
 void erase_prefix(const std::string& prefix);  // removes matching keys and saves immediately
 }  // namespace settings

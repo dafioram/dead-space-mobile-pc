@@ -181,7 +181,7 @@ bool install() {
         return false;
     }
 
-    LOGI("ng-plus-difficulty: New Game+ difficulty selector unlocked (--unlock-ng-plus-difficulty)");
+    LOGI("ng-plus-difficulty: New Game+ difficulty selector enabled");
     return true;
 }
 

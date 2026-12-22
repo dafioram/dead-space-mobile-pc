@@ -232,6 +232,15 @@ void test_state_machine_pure() {
     require(!st.force_next_start_plus, "unexpected menu transition disarms stale force_next_start_plus");
 }
 
+void test_setting_and_flag_precedence() {
+    using ng_plus_difficulty::resolve_requested;
+    require(!resolve_requested(false, ng_plus_difficulty::kSettingDefault), "off by default");
+    require(resolve_requested(false, 1), "unlock_ng_plus_difficulty = 1 turns it on without the flag");
+    require(resolve_requested(true, 0), "the flag turns it on for a run even when the setting is 0");
+    require(resolve_requested(true, 1), "both on");
+    require(resolve_requested(false, 2), "any non-zero value counts as on");
+}
+
 void test_disabled_by_default() {
     seed_valid_binary();
     ng_plus_difficulty::set_requested(false);
@@ -319,6 +328,7 @@ int main() {
         mem::commit(kStartNewGameAddr & ~0xFFFu, 0x1000u);
         mem::commit(kFakeDataBase, 0x1000u);
         test_state_machine_pure();
+        test_setting_and_flag_precedence();
         test_disabled_by_default();
         test_validation_rejects_mismatch();
         test_runtime_confirm_and_cancel_flows();

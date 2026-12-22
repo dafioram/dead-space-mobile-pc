@@ -37,7 +37,9 @@ Game files and profiles:
   --unlock-ng-plus-difficulty
                              Allow choosing a new difficulty when starting New Game+
                              from a completed save slot (backing out restores the
-                             slot's previous difficulty).
+                             slot's previous difficulty). This run only; to keep it
+                             on, set unlock_ng_plus_difficulty = 1 in
+                             userdata/port_settings.ini (created on first launch).
   --survival N               Start in iPad Survival Mode arena N (1-4: Miner Threat,
                              Boom Room, Waterworks, No Pressure; requires --ipa).
                              Campaign saves are protected; switch arenas from the

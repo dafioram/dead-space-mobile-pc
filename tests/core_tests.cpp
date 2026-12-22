@@ -23,6 +23,7 @@
 #include "menu_window_cache.h"
 #include "movement_handoff.h"
 #include "options_paging.h"
+#include "ng_plus_difficulty.h"
 #include "settings.h"
 
 namespace fs = std::filesystem;
@@ -144,6 +145,43 @@ void test_settings(const fs::path& root) {
         require(settings::loaded_from_file() && !cfg.combine_kinesis && !cfg.migrated_from_classic,
                 "fresh install keeps separate Interact/Kinesis when an earlier startup write created port_settings.ini");
     }
+
+    // First run: the New Game+ selector setting is seeded in memory, then written with the other defaults.
+    using ng_plus_difficulty::kSettingDefault;
+    using ng_plus_difficulty::kSettingKey;
+    const auto read = [](const fs::path& p) {
+        std::ifstream f(p);
+        return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    };
+    auto first_run = root / "first_run.ini";
+    settings::load(first_run.string());
+    require(settings::get_or_seed_int(kSettingKey, kSettingDefault) == 0, "New Game+ selector is off by default");
+    require(!fs::exists(first_run), "seeding the default does not create the file");
+    settings::seed_int("combine_kinesis", 0);
+    require(settings::create_if_absent(), "the first run creates the file");
+    require(read(first_run).find("unlock_ng_plus_difficulty = 0") != std::string::npos,
+            "the default is in the file for players to find");
+    settings::load(first_run.string());
+    require(!input::resolve_initial_controls(settings::loaded_from_file(), settings::get_string("control_preset", ""),
+                                             settings::get_string("combine_kinesis", ""))
+                 .combine_kinesis,
+            "the file written on the first run is not mistaken for a Classic Port install");
+
+    // An existing file is never rewritten just to add the key, and its value is used as it is.
+    auto existing = root / "ng_plus.ini";
+    const std::string text = "# my notes\nunlock_ng_plus_difficulty = 1\n";
+    std::ofstream(existing) << text;
+    settings::load(existing.string());
+    require(settings::get_or_seed_int(kSettingKey, kSettingDefault) == 1, "1 in the file is kept");
+    require(!settings::create_if_absent() && read(existing) == text, "an existing file is left alone");
+    std::ofstream(existing) << "msaa = 4\n";
+    settings::load(existing.string());
+    require(settings::get_or_seed_int(kSettingKey, kSettingDefault) == 0 && !settings::create_if_absent() &&
+                read(existing) == "msaa = 4\n",
+            "an older file without the key means off, and is left alone");
+    settings::set_int("msaa", 2);
+    require(read(existing).find("unlock_ng_plus_difficulty = 0") != std::string::npos,
+            "the key is added at the next settings change");
 
     // Legacy pre-v1.3 INI or v1.3 Classic Port INI migrates once to combine_kinesis=1 and retires control_preset.
     auto legacy_path = root / "legacy.ini";

@@ -1,4 +1,5 @@
-// Optional New Game+ difficulty selector (--unlock-ng-plus-difficulty).
+// Optional New Game+ difficulty selector (unlock_ng_plus_difficulty = 1 in port_settings.ini, or
+// --unlock-ng-plus-difficulty for one run).
 //
 // In retail Dead Space Mobile, starting New Game+ from a completed profile slot
 // transitions straight into LayerMainMenu state 0x10 (ContinueCompleted) and
@@ -104,11 +105,19 @@ struct State {
     }
 };
 
+// port_settings.ini key; seeded as 0 (off) so that players can find and change it.
+inline constexpr const char* kSettingKey = "unlock_ng_plus_difficulty";
+inline constexpr int kSettingDefault = 0;
+
+// The command-line flag turns the selector on for one run whatever the setting says; without it the setting
+// decides. The flag is never written back.
+constexpr bool resolve_requested(bool cli_flag, int setting) { return cli_flag || setting != 0; }
+
 void set_requested(bool enabled);
 bool requested();
 
-// Installs the main-menu and Application::startNewGame hooks when --unlock-ng-plus-difficulty
-// was requested. Returns true immediately (without touching guest code) when not requested.
+// Installs the main-menu and Application::startNewGame hooks when the selector was
+// requested. Returns true immediately (without touching guest code) when not requested.
 bool install();
 
 }  // namespace ng_plus_difficulty

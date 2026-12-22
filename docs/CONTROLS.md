@@ -73,11 +73,13 @@ Technical details:
   jitter). **Free Look (Standing)** orbits the camera around Vandal while standing still; moving,
   aiming or any action turns Vandal to face the camera. The game's own **Look Sensitivity** (Camera
   page) multiplies on top (1.0x at default).
-- **`userdata/port_settings.ini`:** created lazily when a setting or binding is changed.
+- **`userdata/port_settings.ini`:** created on first launch; settings still at their defaults are
+  mostly not listed until they are changed.
   Recognised keys: `combine_kinesis`, `msaa`, `mouse_sensitivity`, `mouse_smoothing`, `free_look`,
   `renderer`, `anisotropy`, `reversed_depth`, `bloom`, `sharpen`, `ambient_occlusion`,
   `dynamic_lights`, `specular`, `shadows`, `light_shadows`, `light_contrast`, `vignette`,
-  `texture_packs`, `vsync`, `show_fps`, `fps_limit`, `pad_sensitivity`, `bind_<control>` (SDL key
+  `texture_packs`, `vsync`, `show_fps`, `fps_limit`, `pad_sensitivity`, `unlock_ng_plus_difficulty` (see
+  [DIFFICULTY_AND_HEALTH.md](DIFFICULTY_AND_HEALTH.md#choosing-a-difficulty-for-new-game)), `bind_<control>` (SDL key
   names, e.g. `Left Shift`, `CapsLock`) and `padbind_<action>` (canonical button names such as `A`,
   `RB`, `Touchpad`, displayed using the active controller family's labels).
 

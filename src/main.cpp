@@ -238,6 +238,7 @@ int main(int argc, char** argv) {
     u64 exit_frame = 0, gl_trace_frame = 0;
     bool res_set = false;
     int msaa_arg = -1;
+    bool ng_plus_arg = false;  // --unlock-ng-plus-difficulty: on for this run, whatever the setting says
     int survival_arg = 0;
     bool crash_test = false;
     bool dump_png = false;
@@ -263,7 +264,7 @@ int main(int argc, char** argv) {
         else if (a == "--data") data = next();
         else if (a == "--no-save") no_save = true;
         else if (a == "--unlock-hard") unlock_hard::set_requested(true);
-        else if (a == "--unlock-ng-plus-difficulty") ng_plus_difficulty::set_requested(true);
+        else if (a == "--unlock-ng-plus-difficulty") ng_plus_arg = true;
         else if (a == "--native-prep") {
             const std::string mode = next();
             if (mode == "optimized") optimized_native_prep = true;
@@ -466,6 +467,8 @@ int main(int argc, char** argv) {
     }
     save_io::set_profile_root(save_io::utf8_path(data));
     settings::load(data + "/port_settings.ini");
+    ng_plus_difficulty::set_requested(ng_plus_difficulty::resolve_requested(
+        ng_plus_arg, settings::get_or_seed_int(ng_plus_difficulty::kSettingKey, ng_plus_difficulty::kSettingDefault)));
     const auto game_root = save_io::utf8_path(assets).parent_path();
     const std::string hd_tex_dir = save_io::path_utf8(game_root / "texture_hd");
     const std::string ios_assets_dir = save_io::path_utf8(game_root / "ios_assets");
@@ -633,6 +636,9 @@ int main(int argc, char** argv) {
     menu_nav::install();
     save_lifecycle::install();
     survival::install();
+    // First run: write the defaults seeded so far. Not earlier: a file without combine_kinesis, which
+    // input::install() seeds, would be taken for an old Classic Port install at the next start.
+    settings::create_if_absent();
     LOGI("running %zu static constructors", elf::g_game.init_array.size());
     elf::run_init_array(elf::g_game);
 

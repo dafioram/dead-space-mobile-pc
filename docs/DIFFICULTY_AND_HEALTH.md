@@ -25,6 +25,19 @@ port exposes `BTN_NIGHTMARE` in `UI_DIFFICULTY` alongside Hard once Hard is unlo
 `--unlock-hard`), populates Nightmare profile slot labels in `ProfileButton::setVisuals`, and allows Nightmare
 completion to satisfy `COMPLETE_GAME_HARD` (see `src/nightmare_mode.cpp`).
 
+### Choosing a difficulty for New Game+
+
+Retail New Game+ keeps the difficulty of the completed slot. The port can open the difficulty selector there instead
+(`src/ng_plus_difficulty.cpp`); it is off by default. Either:
+
+- set `unlock_ng_plus_difficulty = 1` in `userdata/port_settings.ini` to keep it on. The file is created on first
+  launch with `unlock_ng_plus_difficulty = 0`; if yours is from an older version, add the line. Edit it while the game
+  is closed.
+- or start with `--unlock-ng-plus-difficulty`, which turns it on for that run only, even if the file says `0`, and does
+  not change the file.
+
+The selector starts on the slot's difficulty, and backing out keeps it.
+
 ### Other difficulty-dependent callers
 
 Beyond incoming damage and health regeneration, `SaveGame::getDifficulty` (`0x1afbcc`, 22 call sites) is queried by:

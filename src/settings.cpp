@@ -112,6 +112,26 @@ void seed_int(const std::string& key, int value) {
     seed_string(key, std::to_string(value));
 }
 
+int get_or_seed_int(const std::string& key, int def) {
+    bool missing;
+    {
+        std::lock_guard lk(g_lock);
+        missing = g_values.find(key) == g_values.end();
+    }
+    if (missing) seed_int(key, def);
+    return get_int(key, def);
+}
+
+bool create_if_absent() {
+    {
+        std::lock_guard lk(g_lock);
+        if (g_path.empty()) return false;
+        std::error_code error;
+        if (std::filesystem::exists(save_io::utf8_path(g_path), error) || error) return false;
+    }
+    return save();
+}
+
 void erase_key(const std::string& key) {
     bool erased = false;
     {
