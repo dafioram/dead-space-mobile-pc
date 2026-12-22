@@ -7,6 +7,10 @@
 
 namespace menu_nav {
 
+// Pixels per layout unit. The game always fits its 320-unit-high layouts to the screen height, so a
+// screen narrower than 3:2 (4:3, 5:4) shows fewer than 480 units across.
+inline float ui_scale(int screen_h) { return float(screen_h) / 320.0f; }
+
 inline const char* main_menu_child_layout(std::string_view original, bool extras) {
     if (original == "UI_BUTTON_MAIN_OFF")
         return extras ? "UI_BUTTON_MAIN_PORT_EXTRAS_OFF" : "UI_BUTTON_MAIN_PORT_OFF";

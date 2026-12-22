@@ -421,7 +421,9 @@ void test_main_menu_bar() {
     require(!menu_nav::main_menu_child_layout("UI_UNRELATED", true) &&
                 !menu_nav::main_menu_child_layout("UI_UNRELATED", false),
             "unrelated child layouts must not be redirected");
-    for (float width : {480.0f, 512.0f, 568.8889f, 598.0f, 599.0f, 640.0f, 854.0f}) {
+    require(menu_nav::ui_scale(720) == 2.25f && menu_nav::ui_scale(320) == 1.0f,
+            "the menu scale must follow the screen height at every aspect ratio");
+    for (float width : {400.0f, 426.6667f, 480.0f, 512.0f, 568.8889f, 598.0f, 599.0f, 640.0f, 854.0f}) {
         auto bar = menu_nav::main_menu_bar(width);
         auto quit = bar.quit_rect(320);
         require(bar.scale > 0 && bar.scale <= 1, "bottom-bar artwork must fit without enlarging it");

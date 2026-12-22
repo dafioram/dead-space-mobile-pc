@@ -262,7 +262,7 @@ bool patch_layouts(sbin::Database& db) {
                   o_anchor_x = db.field_offset(s_vertex, "anchorx"), o_anchor_y = db.field_offset(s_vertex, "anchory");
         if (button >= 0 && off >= 0 && on >= 0 && menu >= 0 && o_type >= 0 && o_image >= 0 &&
             o_width >= 0 && o_height >= 0 && o_anchor_x >= 0 && o_anchor_y >= 0) {
-            float k = std::min(g_config.screen_w / 480.0f, g_config.screen_h / 320.0f);
+            float k = menu_nav::ui_scale(g_config.screen_h);
             auto bar = menu_nav::main_menu_bar(g_config.screen_w / k);
             auto x_vertices = [&](s32 arr, float scale, float x = 0.0f, bool absolute = false,
                                   float dy = 0.0f, bool local_y = false) {
@@ -461,7 +461,8 @@ bool patch_layouts(sbin::Database& db) {
     if (!survival::available() && survival_core::patch_android_play_layout(db)) {
         LOGI("menu patch: Android-only UI_PLAY configured for Story and Chapter Select");
     }
-    if (survival_core::patch_retail_select_layouts(db)) {
+    if (survival_core::patch_retail_select_layouts(
+            db, float(g_config.screen_w) / menu_nav::ui_scale(g_config.screen_h))) {
         LOGI("menu patch: retail 2-card Survival and Chapter Select layouts configured");
     }
     return added > 0;
@@ -1354,7 +1355,7 @@ bool options_click(float x, float y) {
     if (!window_open()) return false;
     // the arrows beside "//Options" in the window header (decoration in the game's layout), in
     // layout units from the top centre of the screen
-    float k = std::min(g_config.screen_w / 480.0f, g_config.screen_h / 320.0f);
+    float k = menu_nav::ui_scale(g_config.screen_h);
     float lx = (x - g_config.screen_w * 0.5f) / k, ly = y / k;
     if (ly < 15 || ly > 58) return false;
     if (lx > -205 && lx < -150) return turn_page(g_window, -1), true;
@@ -1659,7 +1660,7 @@ void draw_scrollbar() {
     float content = page_height(g_cur_page);
     if (content <= r[3] + 1.0f) return;
     // window layouts sit in a 480-unit frame centred on the (wider) screen
-    float k = std::min(g_config.screen_w / 480.0f, g_config.screen_h / 320.0f), margin = (g_config.screen_w / k - 480.0f) * 0.5f;
+    float k = menu_nav::ui_scale(g_config.screen_h), margin = (g_config.screen_w / k - 480.0f) * 0.5f;
     float scroll = std::clamp(-float(s32(mem::r32(g_window + 0xa0))), 0.0f, content - r[3]);
     float tx = (margin + 240.0f + 158.0f) * k,  // just inside the window frame's right edge
            ty = (r[1] + 2.0f) * k, tw = 3.5f * k, th = (r[3] - 4.0f) * k;

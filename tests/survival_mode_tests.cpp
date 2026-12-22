@@ -865,7 +865,7 @@ void test_retail_select_layouts_and_results_stats() {
     add_layout("UI_SURVIVAL_ON", {make_ent("ICON", "", "framework_mainmenu/prfl_icon.tif", 1, add_rect(0, 0, 10, 10))});
     add_layout("UI_CHAPTER_ON", {make_ent("", "", "icons/icon_lock.tif", 1, add_rect(0, 0, 10, 10))});
 
-    require(survival_core::patch_retail_select_layouts(db), "patch_retail_select_layouts succeeds");
+    require(survival_core::patch_retail_select_layouts(db, 400.0f), "patch_retail_select_layouts succeeds");
 
     sbin::Database verify;
     require(verify.parse(db.serialize()), "patched select layouts parse cleanly");
@@ -897,6 +897,9 @@ void test_retail_select_layouts_and_results_stats() {
             require(verify.string(get<uint16_t>(eb + 2 * estride + o_ename)) == "BTN_CARD_1", "card 1 inserted after header");
             require(verify.string(get<uint16_t>(eb + 3 * estride + o_ename)) == "BTN_PAGE_LEFT", "left arrow renamed to BTN_PAGE_LEFT");
             require(verify.string(get<uint16_t>(eb + 4 * estride + o_ename)) == "BTN_PAGE_RIGHT", "right arrow renamed to BTN_PAGE_RIGHT");
+            const size_t arrow = size_t(get<int32_t>(eb + 4 * estride + o_everts));
+            require(get<float>(verify.body(arrow) + verify.array_stride(arrow) + o_vx) == 196.0f,
+                    "page arrow stays on a 400-unit-wide (5:4) screen");
             ++checked;
         } else if (lid == "UI_SURVIVAL_RESULTS_ENDLESS") {
             const size_t varr = size_t(get<int32_t>(eb + o_everts));

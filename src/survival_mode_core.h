@@ -740,7 +740,14 @@ inline constexpr float kChapCard1RightX = kChapCardW + kChapCardGap * 0.5f;    /
 // UI_SURVIVAL_SELECT_TIMED, and UI_CHAPTER_SELECT screens render 2 centered clickable cards
 // (BTN_CARD_0 / BTN_CARD_1) directly inside their native WINDOW_CONTENT panes, fix card hit
 // regions (BTN_REGION), hide placeholder icons, and name ICON_LOCK on chapter cards.
-inline bool patch_retail_select_layouts(sbin::Database& db) {
+// `layout_width` is the screen width in layout units; below 454 the page arrows move inward to stay visible.
+inline constexpr float kSelectArrowOuterX = 223.0f;
+inline constexpr float kSelectArrowW = 35.0f;
+inline constexpr float kSelectArrowEdgeMargin = 4.0f;
+
+inline bool patch_retail_select_layouts(sbin::Database& db, float layout_width = 480.0f) {
+    const float arrow_outer = std::min(kSelectArrowOuterX, layout_width * 0.5f - kSelectArrowEdgeMargin);
+    const float arrow_inner = arrow_outer - kSelectArrowW;
     const int s_layout = db.find_struct("Layout");
     const int s_entity = db.find_struct("Entity");
     const int s_vertex = db.find_struct("Vertex");
@@ -873,13 +880,13 @@ inline bool patch_retail_select_layouts(sbin::Database& db) {
                 const std::int32_t vref = detail::read_le<std::int32_t>(e.data() + o_verts);
                 detail::write_le<std::int32_t>(
                     e.data() + o_verts,
-                    make_rect_verts(vref, -223.0f, -38.0f, 0.5f, 0.5f, -188.0f, -13.0f, 0.5f, 0.5f));
+                    make_rect_verts(vref, -arrow_outer, -38.0f, 0.5f, 0.5f, -arrow_inner, -13.0f, 0.5f, 0.5f));
             } else if (en == "BTN_ARROW_RIGHT") {
                 detail::write_le<std::uint16_t>(e.data() + o_name, page_right_name);
                 const std::int32_t vref = detail::read_le<std::int32_t>(e.data() + o_verts);
                 detail::write_le<std::int32_t>(
                     e.data() + o_verts,
-                    make_rect_verts(vref, 188.0f, -38.0f, 0.5f, 0.5f, 223.0f, -13.0f, 0.5f, 0.5f));
+                    make_rect_verts(vref, arrow_inner, -38.0f, 0.5f, 0.5f, arrow_outer, -13.0f, 0.5f, 0.5f));
             }
             out.insert(out.end(), e.begin(), e.end());
             if (!inserted_cards && is_win) {

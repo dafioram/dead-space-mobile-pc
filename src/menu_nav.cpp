@@ -191,7 +191,7 @@ std::string wname(u32 ws) {
 std::vector<Button> all_buttons() {
     std::vector<Button> out;
     static u32 rect = mem::heap_alloc(16, 8);
-    float k = std::min(g_screen_w / 480.0f, g_screen_h / 320.0f);  // layout units -> pixels
+    float k = ui_scale(g_screen_h);  // layout units -> pixels
     for (auto it = g_seen.begin(); it != g_seen.end(); ) {
         u32 b = it->first;
         const Seen& seen = it->second;
@@ -304,7 +304,7 @@ std::vector<Button> usable() {
     int main_buttons = 0;
     for (auto& b : out) main_buttons += b.name == "BTN_PLAY" || b.name == "BTN_OPTIONS" || b.name == "BTN_EXTRAS" || b.name == "BTN_INFO";
     if (main_buttons == 4 && patches::main_menu_quit_added()) {
-        float k = std::min(g_screen_w / 480.0f, g_screen_h / 320.0f), w = g_screen_w / k;
+        float k = ui_scale(g_screen_h), w = g_screen_w / k;
         auto r = main_menu_bar(w).quit_rect(g_screen_h / k);
         Button q{1, "BTN_QUITGAME", int(r.x * k), int(r.y * k), int(r.w * k), int(r.h * k), false};
         q.virt = true;
