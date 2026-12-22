@@ -920,6 +920,80 @@ void test_retail_select_layouts_and_results_stats() {
     require(checked == 5, "all 5 select/results layout assertions verified");
 }
 
+void test_android_select_art_fallback() {
+    sbin::Database db = build_empty_db({
+        {"Layout", {{"layoutId", 13, 0}, {"entities", 17, 4}}},
+        {"Entity", {{"entityName", 13, 0}, {"image", 13, 2}, {"isVisible", 9, 4}, {"vertices", 17, 8}}},
+        {"Vertex", {{"x", 10, 0}, {"y", 10, 4}, {"anchorx", 10, 8}, {"anchory", 10, 12}}},
+    });
+    const uint16_t s_lay = uint16_t(db.find_struct("Layout"));
+    const uint16_t s_ent = uint16_t(db.find_struct("Entity"));
+    const uint16_t s_vtx = uint16_t(db.find_struct("Vertex"));
+    auto add_layout = [&](const char* lid, const std::vector<const char*>& images) {
+        Bytes arr;
+        for (const char* img : images) {
+            Bytes vb(32, 0);
+            put(vb, 0, 1.0f);
+            put(vb, 16, 2.0f);
+            Bytes e(size_t(db.struct_size(s_ent)), 0);
+            put(e, 0, db.add_string(img));  // the name only matters for the Options arrows
+            put(e, 2, db.add_string(img));
+            e[4] = 1;
+            put(e, 8, int32_t(db.add_array(16, s_vtx, 2, vb)));
+            arr.insert(arr.end(), e.begin(), e.end());
+        }
+        const int32_t earr = int32_t(db.add_array(16, s_ent, uint32_t(images.size()), arr));
+        Bytes l(size_t(db.struct_size(s_lay)), 0);
+        put(l, 0, db.add_string(lid));
+        put(l, 4, earr);
+        db.add_struct_object(s_lay, l);
+    };
+    add_layout("UI_CHAPTER_ON", {"framework/play_select_bottom_side_on.tif", "framework/play_select_bottom_mdl_on.tif",
+                                 "framework_mainmenu/prfl_on_frame.tif"});
+    add_layout("UI_BUTTON_ARROW_LEFT_OFF", {"buttons/btn_arrow_menu_off.tif", "icons/icon_arrow_menu.tif"});
+    add_layout("UI_OTHER", {"buttons/btn_arrow_menu_off.tif"});
+    add_layout("UI_OPTIONS_MAIN", {"BTN_ARROW_RIGHT", "BTN_BACK"});
+    require(survival_core::patch_options_side_arrows(db), "Options side arrows parked");
+    require(survival_core::patch_android_select_art(db), "Android select artwork applied");
+
+    sbin::Database v;
+    require(v.parse(db.serialize()), "Android select artwork layouts parse cleanly");
+    const int vl = v.find_struct("Layout"), ve = v.find_struct("Entity"), vv = v.find_struct("Vertex");
+    int checked = 0;
+    for (size_t i = 0; i < v.object_count(); ++i) {
+        if (v.kind(i) != 0 || int(v.struct_of(i)) != vl) continue;
+        const std::string lid = v.string(get<uint16_t>(v.body(i) + v.field_offset(vl, "layoutId")));
+        const size_t arr = size_t(get<int32_t>(v.body(i) + v.field_offset(vl, "entities")));
+        auto ent = [&](uint32_t k) { return v.body(arr) + size_t(k) * v.array_stride(arr); };
+        auto image = [&](uint32_t k) { return v.string(get<uint16_t>(ent(k) + v.field_offset(ve, "image"))); };
+        auto visible = [&](uint32_t k) { return ent(k)[v.field_offset(ve, "isVisible")] != 0; };
+        auto x = [&](uint32_t k, uint32_t p) {
+            const size_t varr = size_t(get<int32_t>(ent(k) + v.field_offset(ve, "vertices")));
+            return get<float>(v.body(varr) + size_t(p) * v.array_stride(varr) + v.field_offset(vv, "x"));
+        };
+        if (lid == "UI_CHAPTER_ON") {
+            require(!visible(0), "side strips hidden");
+            require(visible(1) && image(1) == "framework_mainmenu/prfl_on_bg_btm.tif" && x(1, 1) == 154.0f,
+                    "one Android plate spans the card");
+            require(visible(2) && image(2) == "framework_mainmenu/prfl_on_frame.tif" && x(2, 1) == 2.0f,
+                    "artwork Android already has is untouched");
+            ++checked;
+        } else if (lid == "UI_BUTTON_ARROW_LEFT_OFF") {
+            require(image(0) == "buttons/btn_btm_sml_off.tif", "arrow frame replaced");
+            require(image(1) == "icons/icon_arrow_right.tif" && x(1, 0) > x(1, 1), "left arrow is mirrored");
+            ++checked;
+        } else if (lid == "UI_OPTIONS_MAIN") {
+            require(x(0, 0) < -1000.0f && x(0, 1) < -1000.0f, "Options side arrow moved off-screen");
+            require(x(1, 0) == 1.0f && x(1, 1) == 2.0f, "other Options widgets stay in place");
+            ++checked;
+        } else if (lid == "UI_OTHER") {
+            require(image(0) == "buttons/btn_arrow_menu_off.tif", "unrelated layouts untouched");
+            ++checked;
+        }
+    }
+    require(checked == 4, "all artwork fallback layouts verified");
+}
+
 }  // namespace
 
 int main() {
@@ -934,6 +1008,7 @@ int main() {
     test_patch_android_play_layout();
     test_survival_ai_pathing_and_spawn_helpers();
     test_retail_select_layouts_and_results_stats();
+    test_android_select_art_fallback();
     std::cout << "survival_mode_tests passed\n";
     return 0;
 }

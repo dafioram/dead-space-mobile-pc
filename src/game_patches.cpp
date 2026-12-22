@@ -465,6 +465,12 @@ bool patch_layouts(sbin::Database& db) {
             db, float(g_config.screen_w) / menu_nav::ui_scale(g_config.screen_h))) {
         LOGI("menu patch: retail 2-card Survival and Chapter Select layouts configured");
     }
+    if (survival_core::patch_options_side_arrows(db)) {
+        LOGI("menu patch: unused side arrows moved off the Options screens");
+    }
+    if (!survival::ipad_menu_art_available() && survival_core::patch_android_select_art(db)) {
+        LOGI("menu patch: Chapter Select uses Android artwork for card plates and page arrows");
+    }
     return added > 0;
 }
 

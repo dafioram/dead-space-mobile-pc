@@ -988,10 +988,13 @@ void on_widget_handler_draw_widgets(cpu::Ctx& c) {
                 selected ? "framework_mainmenu/prfl_on_frame.tif" : "framework_mainmenu/prfl_off_frame.tif";
             draw_texpack_image(sg, ui_pack, frame_path, tx0, ty0, tx1, ty1, full_white);
             if (locked) {
-                const float lx0 = tx0 + (r[2] - kChapterLockIconSize) * 0.5f;
-                const float ly0 = ty0 + (r[3] - kChapterLockIconSize) * 0.5f;
-                draw_texpack_image(sg, ui_pack, "icons/icon_lock.tif", lx0, ly0, lx0 + kChapterLockIconSize,
-                                   ly0 + kChapterLockIconSize, full_white);
+                const bool ipad_art = ipad_menu_art_available();
+                const float lw = ipad_art ? kChapterLockIconSize : survival_core::kAndroidLockIconW;
+                const float lh = ipad_art ? kChapterLockIconSize : survival_core::kAndroidLockIconH;
+                const float lx0 = tx0 + (r[2] - lw) * 0.5f;
+                const float ly0 = ty0 + (r[3] - lh) * 0.5f;
+                draw_texpack_image(sg, ui_pack, ipad_art ? "icons/icon_lock.tif" : survival_core::kAndroidLockIcon,
+                                   lx0, ly0, lx0 + lw, ly0 + lh, full_white);
             }
         }
         cpu::call(fn_sg_pop, {sg});
@@ -3014,6 +3017,7 @@ void install() {
 
 bool available() { return g_arena_count > 0; }
 int available_arena_count() { return g_arena_count; }
+bool ipad_menu_art_available() { return g_arena_count > 0 && !g_ipad_ui_frontend_path.empty(); }
 bool arena_available(int n) { return n >= 1 && n <= 4 && g_arena_present[std::size_t(n - 1)]; }
 bool is_active() { return g_active.load(std::memory_order_relaxed); }
 bool results_freeze_active() {

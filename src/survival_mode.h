@@ -27,6 +27,8 @@ void install();
 // True if at least one iPad Survival arena + level_index.sb were found in ios_assets.
 bool available();
 int available_arena_count();
+// True when the iPad ui_frontend.m3g (Play/Select/Results artwork) replaces Android's.
+bool ipad_menu_art_available();
 bool arena_available(int number_1_to_4);
 
 // True while currently in a Survival arena (or transitioning into one).

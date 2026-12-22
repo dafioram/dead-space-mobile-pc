@@ -1010,6 +1010,177 @@ inline bool patch_retail_select_layouts(sbin::Database& db, float layout_width =
     return patched > 0;
 }
 
+// Android's ui_frontend.m3g lacks the iPad-only card plates, page arrows, and lock icon that the
+// Chapter Select layouts reference, so those entities draw nothing. Each entry swaps one missing image
+// for matching Android artwork, or hides the entity when `to` is null. Coordinates are layout units with
+// horizontal anchor `ax`; x0 > x1 mirrors the image.
+struct SelectArtFallback {
+    const char* layout;
+    const char* from;
+    const char* to;
+    float x0, y0, x1, y1, ax;
+};
+
+inline constexpr const char* kAndroidLockIcon = "icons/icon_achievement_lock_on.tif";  // 14x16
+inline constexpr float kAndroidLockIconW = 28.0f;
+inline constexpr float kAndroidLockIconH = 32.0f;
+
+inline constexpr std::array<SelectArtFallback, 12> kAndroidSelectArt = {{
+    {"UI_CHAPTER_ON", "framework/play_select_bottom_mdl_on.tif", "framework_mainmenu/prfl_on_bg_btm.tif",
+     0.0f, 83.0f, 154.0f, 143.0f, 0.0f},
+    {"UI_CHAPTER_ON", "framework/play_select_bottom_side_on.tif", nullptr, 0, 0, 0, 0, 0},
+    {"UI_CHAPTER_OFF", "framework/play_select_bottom_mdl_off.tif", "framework_mainmenu/prfl_off_bg_btm.tif",
+     0.0f, 83.0f, 154.0f, 143.0f, 0.0f},
+    {"UI_CHAPTER_OFF", "framework/play_select_bottom_side_off.tif", nullptr, 0, 0, 0, 0, 0},
+    {"UI_BUTTON_ARROW_LEFT_OFF", "buttons/btn_arrow_menu_off.tif", "buttons/btn_btm_sml_off.tif",
+     0.0f, 0.0f, 35.0f, 25.0f, 0.0f},
+    {"UI_BUTTON_ARROW_LEFT_OFF", "icons/icon_arrow_menu.tif", "icons/icon_arrow_right.tif",
+     23.0f, 5.0f, 12.0f, 20.0f, 0.0f},
+    {"UI_BUTTON_ARROW_LEFT_ON", "buttons/btn_arrow_menu_on.tif", "buttons/btn_btm_sml_on.tif",
+     -3.0f, -3.0f, 38.0f, 28.0f, 0.0f},
+    {"UI_BUTTON_ARROW_LEFT_ON", "icons/icon_arrow_menu.tif", "icons/icon_arrow_right.tif",
+     23.0f, 5.0f, 12.0f, 20.0f, 0.0f},
+    {"UI_BUTTON_ARROW_RIGHT_OFF", "buttons/btn_arrow_menu_off.tif", "buttons/btn_btm_sml_off.tif",
+     -35.0f, 0.0f, 0.0f, 25.0f, 1.0f},
+    {"UI_BUTTON_ARROW_RIGHT_OFF", "icons/icon_arrow_menu.tif", "icons/icon_arrow_right.tif",
+     -23.0f, 5.0f, -12.0f, 20.0f, 1.0f},
+    {"UI_BUTTON_ARROW_RIGHT_ON", "buttons/btn_arrow_menu_on.tif", "buttons/btn_btm_sml_on.tif",
+     -38.0f, -3.0f, 3.0f, 28.0f, 1.0f},
+    {"UI_BUTTON_ARROW_RIGHT_ON", "icons/icon_arrow_menu.tif", "icons/icon_arrow_right.tif",
+     -23.0f, 5.0f, -12.0f, 20.0f, 1.0f},
+}};
+
+// Applies kAndroidSelectArt. Call only when the iPad ui_frontend.m3g is not being served.
+inline bool patch_android_select_art(sbin::Database& db) {
+    const int s_layout = db.find_struct("Layout");
+    const int s_entity = db.find_struct("Entity");
+    const int s_vertex = db.find_struct("Vertex");
+    if (s_layout < 0 || s_entity < 0 || s_vertex < 0) return false;
+    const int o_id = db.field_offset(s_layout, "layoutId");
+    const int o_ents = db.field_offset(s_layout, "entities");
+    const int o_img = db.field_offset(s_entity, "image");
+    const int o_vis = db.field_offset(s_entity, "isVisible");
+    const int o_verts = db.field_offset(s_entity, "vertices");
+    const int o_x = db.field_offset(s_vertex, "x");
+    const int o_y = db.field_offset(s_vertex, "y");
+    const int o_ax = db.field_offset(s_vertex, "anchorx");
+    const int o_ay = db.field_offset(s_vertex, "anchory");
+    const int esize = db.struct_size(s_entity);
+    if (o_id < 0 || o_ents < 0 || o_img < 0 || o_vis < 0 || o_verts < 0 || o_x < 0 || o_y < 0 || o_ax < 0 ||
+        o_ay < 0 || esize <= 0)
+        return false;
+
+    bool any = false;
+    const std::size_t original_count = db.object_count();
+    for (std::size_t i = 0; i < original_count; ++i) {
+        if (db.kind(i) != 0 || int(db.struct_of(i)) != s_layout) continue;
+        const std::string layout = db.string(detail::read_le<std::uint16_t>(db.body(i) + o_id));
+        if (std::none_of(kAndroidSelectArt.begin(), kAndroidSelectArt.end(),
+                         [&](const SelectArtFallback& f) { return layout == f.layout; }))
+            continue;
+        const std::int32_t eref = detail::read_le<std::int32_t>(db.body(i) + o_ents);
+        if (eref < 0 || std::size_t(eref) >= original_count) continue;
+        const std::size_t arr = std::size_t(eref);
+        if (db.kind(arr) != 2 || db.array_elem_type(arr) != 16 || int(db.array_struct(arr)) != s_entity) continue;
+        const std::uint32_t n = db.array_count(arr);
+        std::vector<std::uint8_t> ents(db.body(arr), db.body(arr) + std::size_t(n) * std::size_t(esize));
+        bool changed = false;
+        for (std::uint32_t k = 0; k < n; ++k) {
+            std::uint8_t* e = &ents[std::size_t(k) * std::size_t(esize)];
+            const std::string image = db.string(detail::read_le<std::uint16_t>(e + o_img));
+            for (const auto& f : kAndroidSelectArt) {
+                if (layout != f.layout || image != f.from) continue;
+                if (!f.to) {
+                    e[std::size_t(o_vis)] = 0;
+                    changed = true;
+                    break;
+                }
+                const std::int32_t vref = detail::read_le<std::int32_t>(e + o_verts);
+                if (vref < 0 || std::size_t(vref) >= db.object_count()) break;
+                const std::size_t varr = std::size_t(vref);
+                const std::uint32_t vn = db.array_count(varr);
+                const std::uint32_t stride = db.array_stride(varr);
+                if (vn < 2u || stride == 0u) break;
+                std::vector<std::uint8_t> v(db.body(varr), db.body(varr) + std::size_t(vn) * std::size_t(stride));
+                const float xy[2][2] = {{f.x0, f.y0}, {f.x1, f.y1}};
+                for (std::size_t p = 0; p < 2; ++p) {
+                    detail::write_le<float>(v.data() + p * stride + o_x, xy[p][0]);
+                    detail::write_le<float>(v.data() + p * stride + o_y, xy[p][1]);
+                    detail::write_le<float>(v.data() + p * stride + o_ax, f.ax);
+                    detail::write_le<float>(v.data() + p * stride + o_ay, 0.0f);
+                }
+                const auto new_verts = std::int32_t(db.add_array(db.array_elem_type(varr), db.array_struct(varr), vn, v));
+                detail::write_le<std::int32_t>(e + o_verts, new_verts);
+                detail::write_le<std::uint16_t>(e + o_img, db.add_string(f.to));
+                changed = true;
+                break;
+            }
+        }
+        if (!changed) continue;
+        db.add_array(16, std::uint16_t(s_entity), n, ents);
+        db.replace_with_last(arr);
+        any = true;
+    }
+    return any;
+}
+
+// The Options screens carry two side arrows (BTN_ARROW_LEFT/RIGHT) that do nothing: pages turn with the
+// header arrows. Their artwork exists only in the iPad pack or via kAndroidSelectArt, so park them
+// off-screen. The entities stay because the game looks them up by name.
+inline constexpr float kParkedArrowOffsetX = -4000.0f;
+
+inline bool patch_options_side_arrows(sbin::Database& db) {
+    const int s_layout = db.find_struct("Layout");
+    const int s_entity = db.find_struct("Entity");
+    const int s_vertex = db.find_struct("Vertex");
+    if (s_layout < 0 || s_entity < 0 || s_vertex < 0) return false;
+    const int o_id = db.field_offset(s_layout, "layoutId");
+    const int o_ents = db.field_offset(s_layout, "entities");
+    const int o_name = db.field_offset(s_entity, "entityName");
+    const int o_verts = db.field_offset(s_entity, "vertices");
+    const int o_x = db.field_offset(s_vertex, "x");
+    const int esize = db.struct_size(s_entity);
+    if (o_id < 0 || o_ents < 0 || o_name < 0 || o_verts < 0 || o_x < 0 || esize <= 0) return false;
+
+    bool any = false;
+    const std::size_t original_count = db.object_count();
+    for (std::size_t i = 0; i < original_count; ++i) {
+        if (db.kind(i) != 0 || int(db.struct_of(i)) != s_layout) continue;
+        const std::string layout = db.string(detail::read_le<std::uint16_t>(db.body(i) + o_id));
+        if (layout != "UI_OPTIONS_MAIN" && layout != "HUD_OPTIONS") continue;
+        const std::int32_t eref = detail::read_le<std::int32_t>(db.body(i) + o_ents);
+        if (eref < 0 || std::size_t(eref) >= original_count) continue;
+        const std::size_t arr = std::size_t(eref);
+        if (db.kind(arr) != 2 || db.array_elem_type(arr) != 16 || int(db.array_struct(arr)) != s_entity) continue;
+        const std::uint32_t n = db.array_count(arr);
+        std::vector<std::uint8_t> ents(db.body(arr), db.body(arr) + std::size_t(n) * std::size_t(esize));
+        bool changed = false;
+        for (std::uint32_t k = 0; k < n; ++k) {
+            std::uint8_t* e = &ents[std::size_t(k) * std::size_t(esize)];
+            const std::string name = db.string(detail::read_le<std::uint16_t>(e + o_name));
+            if (name != "BTN_ARROW_LEFT" && name != "BTN_ARROW_RIGHT") continue;
+            const std::int32_t vref = detail::read_le<std::int32_t>(e + o_verts);
+            if (vref < 0 || std::size_t(vref) >= db.object_count()) continue;
+            const std::size_t varr = std::size_t(vref);
+            const std::uint32_t vn = db.array_count(varr);
+            const std::uint32_t stride = db.array_stride(varr);
+            std::vector<std::uint8_t> v(db.body(varr), db.body(varr) + std::size_t(vn) * std::size_t(stride));
+            for (std::uint32_t p = 0; p < vn; ++p) {
+                std::uint8_t* x = v.data() + std::size_t(p) * stride + o_x;
+                detail::write_le<float>(x, detail::read_le<float>(x) + kParkedArrowOffsetX);
+            }
+            const auto parked = std::int32_t(db.add_array(db.array_elem_type(varr), db.array_struct(varr), vn, v));
+            detail::write_le<std::int32_t>(e + o_verts, parked);
+            changed = true;
+        }
+        if (!changed) continue;
+        db.add_array(16, std::uint16_t(s_entity), n, ents);
+        db.replace_with_last(arr);
+        any = true;
+    }
+    return any;
+}
+
 struct KillBreakdown {
     int slashers = 0;
     int uber_slashers = 0;
