@@ -531,6 +531,16 @@ table.data-table .grp-start{border-left:1px solid var(--line)}
 table.data-table tbody tr:last-child th,
 table.data-table tbody tr:last-child td{border-bottom:none}
 table.data-table tbody tr:hover{background:var(--badge-bg)}
+table#achievement-table{min-width:0}
+#achievement-table th[scope="rowgroup"]{
+  font-size:.82rem;
+  letter-spacing:.07em;
+  text-transform:uppercase;
+  color:var(--accent);
+  background:var(--bg);
+  border-top:1px solid var(--line);
+}
+#achievement-table th.item-col{width:32%}
 table.data-table th.item-col{font-weight:600;color:var(--ink)}
 table.data-table th.key-col{font-weight:600;color:var(--ink);width:32%}
 .item-sub{display:block;font-weight:400;font-size:.82rem;color:var(--muted)}
@@ -621,6 +631,7 @@ footer p{margin:.5rem 0}
       <li><a href="#weapons">Weapons</a></li>
       <li><a href="#enemies">Enemies</a></li>
       <li><a href="#chapters">Chapters</a></li>
+      <li><a href="#achievements">Achievements</a></li>
       <li><a href="https://github.com/dafioram/dead-space-mobile-pc/issues">Known issues</a></li>
     </ul>
   </nav>
@@ -650,6 +661,7 @@ footer p{margin:.5rem 0}
       <button type="button" class="pill" data-filter="weapon" aria-pressed="false">Weapons</button>
       <button type="button" class="pill" data-filter="enemy" aria-pressed="false">Enemies</button>
       <button type="button" class="pill" data-filter="chapter" aria-pressed="false">Chapters</button>
+      <button type="button" class="pill" data-filter="achievement" aria-pressed="false">Achievements</button>
     </div>
     <p id="count" role="status" aria-live="polite"></p>
   </section>
@@ -1784,6 +1796,91 @@ footer p{margin:.5rem 0}
               <li><strong>Final Boss</strong> encounter inside the Titan Reactor Core (Zero-G arena).</li>
               <li>Target the glowing yellow weak points on its chest, tentacles, and head while clearing summoned Necromorphs.</li>
             </ul>
+          </div>
+        </details>
+      </li>
+    </ul>
+  </section>
+
+  <!-- 10. Achievements -->
+  <section class="guide-section" id="achievements" data-section="achievement" aria-labelledby="achievements-heading">
+    <h2 id="achievements-heading">Achievements</h2>
+    <p class="note">See your own list in the game under <strong>Extras &gt; Achievements</strong>.</p>
+    <ul class="cards" id="achievement-list">
+      <li class="card" data-kind="achievement">
+        <details>
+          <summary><span class="title-text">All 40 Achievements</span> <span class="meta">Story · Gear · Combat</span></summary>
+          <div class="body">
+            <ul class="bullets">
+              <li><strong>Shared:</strong> all save slots count toward the same achievements.</li>
+              <li><strong>Survival Mode:</strong> combat achievements can be earned there too. The story ones need the campaign itself; replaying a chapter with Chapter Select does not count.</li>
+            </ul>
+            <div class="table-wrap">
+              <table class="data-table" id="achievement-table">
+                <caption>All 40 achievements and how to earn them</caption>
+                <thead>
+                  <tr class="single-head">
+                    <th scope="col" class="item-head">Achievement</th>
+                    <th scope="col">How to earn it</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="rowgroup" colspan="2" class="item-head">Story</th></tr>
+                  <tr><th scope="row" class="item-col">Call me Vandal</th><td>Escape the Government Sector: finish Chapter 3 and the Mines Tram.</td></tr>
+                  <tr><th scope="row" class="item-col">Consequences</th><td>Survive the Titan Mines: finish Chapter 5 and the Water Tram.</td></tr>
+                  <tr><th scope="row" class="item-col">Down the tubes</th><td>Get through Water Processing: finish Chapter 7 and the Food Tram.</td></tr>
+                  <tr><th scope="row" class="item-col">Food for thought</th><td>Fight through the Food Processing Plant: finish Chapter 9 and the Tube Tram.</td></tr>
+                  <tr><th scope="row" class="item-col">Fool me twice</th><td>Return to the Titan Shard: finish Chapter 10 and the Titan Tram.</td></tr>
+                  <tr><th scope="row" class="item-col">Redemption</th><td>Complete the game.</td></tr>
+                  <tr><th scope="row" class="item-col">Epic Tier 3 Engineer</th><td>Complete the game on Hard. <a href="#nightmare">Nightmare</a> counts too.</td></tr>
+                  <tr><th scope="row" class="item-col">Speed Run</th><td>Complete the game in 2 hours, going by the play time of your save slot.</td></tr>
+                  <tr><th scope="row" class="item-col">One Gun</th><td>Complete the game using only the Plasma Cutter, Plasma Saw, Stomp, Stasis and Kinesis. Firing the Ripper, Line Gun or Corer even once rules out that playthrough.</td></tr>
+                </tbody>
+                <tbody>
+                  <tr><th scope="rowgroup" colspan="2" class="item-head">Gear &amp; collecting</th></tr>
+                  <tr><th scope="row" class="item-col">Finders Keepers</th><td>Find every weapon: Plasma Cutter, Ripper, Line Gun, Corer and Stasis.</td></tr>
+                  <tr><th scope="row" class="item-col">Dressed to kill</th><td>Fully upgrade your suit.</td></tr>
+                  <tr><th scope="row" class="item-col">Maxed Out</th><td>Buy every Bench upgrade: all four guns, Stasis, and RIG health and oxygen.</td></tr>
+                  <tr><th scope="row" class="item-col">Big Spender</th><td>Spend 100,000 Credits at the Store in total.</td></tr>
+                  <tr><th scope="row" class="item-col">There's Always Peng!</th><td>Find the Peng treasure. It lies on the walkway around the reactor core in Chapter 12, where you fight the final boss.</td></tr>
+                </tbody>
+                <tbody>
+                  <tr><th scope="rowgroup" colspan="2" class="item-head">Dismemberment</th></tr>
+                  <tr><th scope="row" class="item-col">Amputator</th><td>Dismember 20 limbs.</td></tr>
+                  <tr><th scope="row" class="item-col">Surgeon</th><td>Dismember 250 limbs.</td></tr>
+                  <tr><th scope="row" class="item-col">Butcher</th><td>Dismember 500 limbs.</td></tr>
+                  <tr><th scope="row" class="item-col">Double Tap</th><td>Dismember 2 limbs with a single shot.</td></tr>
+                  <tr><th scope="row" class="item-col">Triple Play</th><td>Dismember 3 limbs with a single shot.</td></tr>
+                  <tr><th scope="row" class="item-col">Didn't have a chance</th><td>Dismember 4 limbs with a single shot.</td></tr>
+                  <tr><th scope="row" class="item-col">Off with his head!</th><td>Decapitate a Slasher.</td></tr>
+                  <tr><th scope="row" class="item-col">Up Close and Personal</th><td>Sever 50 limbs while a Necromorph is grabbing you.</td></tr>
+                </tbody>
+                <tbody>
+                  <tr><th scope="rowgroup" colspan="2" class="item-head">Weapons &amp; abilities</th></tr>
+                  <tr><th scope="row" class="item-col">Tool Time</th><td>Kill 30 Necromorphs with the Plasma Cutter.</td></tr>
+                  <tr><th scope="row" class="item-col">A Cut Above</th><td>Kill 30 Necromorphs with the Ripper.</td></tr>
+                  <tr><th scope="row" class="item-col">Eviscerator</th><td>Kill 30 Necromorphs with the Line Gun.</td></tr>
+                  <tr><th scope="row" class="item-col">Hardcorer</th><td>Kill 30 Necromorphs with the Corer.</td></tr>
+                  <tr><th scope="row" class="item-col">Groovy</th><td>Kill 30 enemies with the Plasma Saw.</td></tr>
+                  <tr><th scope="row" class="item-col">Stomping good time</th><td>Stomp kill 50 enemies.</td></tr>
+                  <tr><th scope="row" class="item-col">Armstrong</th><td>Hit 50 targets with Kinesis.</td></tr>
+                  <tr><th scope="row" class="item-col">Stay Frosty</th><td>Use Stasis on 10 enemies. Freezing the same enemy again does not count.</td></tr>
+                  <tr><th scope="row" class="item-col">Take your time</th><td>Use Stasis on 30 enemies.</td></tr>
+                  <tr><th scope="row" class="item-col">Freeze</th><td>Use Stasis on 50 enemies.</td></tr>
+                  <tr><th scope="row" class="item-col">Stop, Hammer Time</th><td>Kill a Necromorph with the Plasma Saw while it is slowed by Stasis.</td></tr>
+                  <tr><th scope="row" class="item-col">Double Kill!</th><td>Kill 2 Necromorphs with a single shot.</td></tr>
+                </tbody>
+                <tbody>
+                  <tr><th scope="rowgroup" colspan="2" class="item-head">Special kills</th></tr>
+                  <tr><th scope="row" class="item-col">Brutal</th><td>Kill a Brute using only the Plasma Saw. Stasis is allowed. A shot from any gun, or any explosion that hits it, rules out that Brute, so keep Exploders away from it.</td></tr>
+                  <tr><th scope="row" class="item-col">Be Efficient</th><td>Sever an Exploder's pustule and use it to kill a Necromorph.</td></tr>
+                  <tr><th scope="row" class="item-col">Kaboom</th><td>Kill a Necromorph with an explosive canister.</td></tr>
+                  <tr><th scope="row" class="item-col">Not so fast</th><td>Kill a whole Swarm before any of it jumps on you.</td></tr>
+                  <tr><th scope="row" class="item-col">It's a boy!</th><td>Burst a Pregnant's stomach.</td></tr>
+                  <tr><th scope="row" class="item-col">Don't harm the baby</th><td>Kill a Pregnant without bursting its stomach.</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </details>
       </li>
