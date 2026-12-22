@@ -356,6 +356,21 @@ inline constexpr int select_item_index(int page, int card_slot) {
     return page * kCardsPerPage + card_slot;
 }
 
+inline constexpr int kNoSelectItem = -1;
+
+inline constexpr bool select_item_on_page(int item_idx, int page) {
+    return item_idx >= 0 && page >= 0 && item_idx / kCardsPerPage == page;
+}
+
+// Selection after moving to `page`: keeps a selection already on the page, otherwise takes the first
+// enabled card, or clears it when every card is locked so OK can never launch an off-screen item.
+inline constexpr int select_item_for_page(int current_item, int page, bool card0_enabled, bool card1_enabled) {
+    if (select_item_on_page(current_item, page)) return current_item;
+    if (card0_enabled) return select_item_index(page, 0);
+    if (card1_enabled) return select_item_index(page, 1);
+    return kNoSelectItem;
+}
+
 inline const ArenaInfo* find_arena_by_number(int n) {
     if (n < 1 || n > int(kArenas.size())) return nullptr;
     return &kArenas[std::size_t(n - 1)];

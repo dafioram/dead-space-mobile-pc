@@ -818,7 +818,9 @@ void refresh_select_screen(u32 menu) {
         cpu::call(fn_btn_set_enabled, {g_select_arrow_right_btn, show_right ? 1u : 0u});
     }
     if (g_select_ok_btn >= kMinValidGuestPtr && fn_btn_set_enabled) {
-        cpu::call(fn_btn_set_enabled, {g_select_ok_btn, select_item_enabled(st, g_select_item) ? 1u : 0u});
+        const bool ok_enabled = survival_core::select_item_on_page(g_select_item, g_select_page) &&
+                                select_item_enabled(st, g_select_item);
+        cpu::call(fn_btn_set_enabled, {g_select_ok_btn, ok_enabled ? 1u : 0u});
     }
 }
 
@@ -1768,20 +1770,19 @@ void on_main_menu_string_event(cpu::Ctx& c) {
         const int next_page = std::clamp(g_select_page + delta, 0, pages - 1);
         if (next_page != g_select_page) {
             g_select_page = next_page;
-            // Select the first enabled card on the new page if current selection is off-page.
-            const int c0 = survival_core::select_item_index(g_select_page, 0);
-            const int c1 = survival_core::select_item_index(g_select_page, 1);
-            if (g_select_item != c0 && g_select_item != c1) {
-                if (select_item_enabled(st, c0)) g_select_item = c0;
-                else if (select_item_enabled(st, c1)) g_select_item = c1;
-            }
+            g_select_item = survival_core::select_item_for_page(
+                g_select_item, g_select_page,
+                select_item_enabled(st, survival_core::select_item_index(g_select_page, 0)),
+                select_item_enabled(st, survival_core::select_item_index(g_select_page, 1)));
             refresh_select_screen(menu);
         }
         cpu::skip_function(c, 1);
         return;
     }
     if (id == "BTN_OK") {
-        launch_select_item(st, g_select_item);
+        if (survival_core::select_item_on_page(g_select_item, g_select_page)) {
+            launch_select_item(st, g_select_item);
+        }
         cpu::skip_function(c, 1);
         return;
     }

@@ -762,6 +762,20 @@ void test_retail_select_layouts_and_results_stats() {
     require(survival_core::select_item_index(1, 0) == 2 && survival_core::select_item_index(1, 1) == 3,
             "page 1 maps to items 2 and 3");
 
+    // Page changes never leave a selection on a card that is off-screen
+    require(survival_core::select_item_on_page(2, 1) && survival_core::select_item_on_page(3, 1),
+            "items 2 and 3 are on page 1");
+    require(!survival_core::select_item_on_page(1, 1) && !survival_core::select_item_on_page(4, 1),
+            "neighbouring items are not on page 1");
+    require(!survival_core::select_item_on_page(survival_core::kNoSelectItem, 0), "no selection is on no page");
+    require(survival_core::select_item_for_page(1, 1, true, true) == 2, "paging selects the first enabled card");
+    require(survival_core::select_item_for_page(1, 1, false, true) == 3, "paging skips a disabled first card");
+    require(survival_core::select_item_for_page(3, 1, true, true) == 3, "on-page selection is kept");
+    require(survival_core::select_item_for_page(2, 2, false, false) == survival_core::kNoSelectItem,
+            "paging to a fully locked page clears the selection");
+    require(survival_core::select_item_for_page(survival_core::kNoSelectItem, 1, true, false) == 2,
+            "paging back from a locked page restores a selection");
+
     // 2. Per-enemy Normal/Uber kill breakdown, best combo, and limb dismemberment bonus
     survival_core::ScenePlan plan;
     plan.zones.push_back({"z0", "S01", "", "slasher", 0.0f, 50.0f, 1});
