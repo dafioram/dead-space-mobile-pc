@@ -492,6 +492,13 @@ void test_move_vector_resolution() {
             "stick inside deadzone resolves to stationary");
 }
 
+void test_pad_back() {
+    require(input::back_closes_rig(true, false), "B / Start close the RIG opened during play");
+    require(!input::back_closes_rig(true, true), "B / Start go back in the pause menu, which also reports the RIG as open");
+    require(!input::back_closes_rig(false, false), "B / Start go back in every other menu (store, bench, title)");
+    require(!input::back_closes_rig(false, true), "pause always goes back");
+}
+
 }  // namespace
 
 int main() {
@@ -506,6 +513,7 @@ int main() {
         test_dynamic_control_prompts();
         test_invert_y_policy();
         test_move_vector_resolution();
+        test_pad_back();
         std::cout << "Control dispatch, prompts, migration, PlayStation, run toggle, invert Y, move vector and weapon cycling tests passed; no game executed\n";
         return 0;
     } catch (const std::exception& error) {

@@ -1628,7 +1628,9 @@ void pad_button(int code, bool down) {
             if (code == active_pad_code(P_FIRE)) g_lmb = false;
             return;
         }
-        bool in_rig = hud_live() && fn_in_rig && (cpu::call(fn_in_rig, {g_hud}) & 0xff);
+        // (there is no HUD to ask on the title screen)
+        const bool in_rig = hud_live() && fn_in_rig && (cpu::call(fn_in_rig, {g_hud}) & 0xff);
+        const bool in_pause = in_rig && fn_in_pause_menu && (cpu::call(fn_in_pause_menu, {g_hud}) & 0xff);
         switch (b) {
         case SDL_CONTROLLER_BUTTON_DPAD_UP: synth_key(SDL_SCANCODE_UP, SDLK_UP); break;
         case SDL_CONTROLLER_BUTTON_DPAD_DOWN: synth_key(SDL_SCANCODE_DOWN, SDLK_DOWN); break;
@@ -1639,7 +1641,8 @@ void pad_button(int code, bool down) {
         case SDL_CONTROLLER_BUTTON_A: synth_key(SDL_SCANCODE_RETURN, SDLK_RETURN); break;
         case SDL_CONTROLLER_BUTTON_B:
         case SDL_CONTROLLER_BUTTON_START:
-            if (in_rig) hud_button(g_hud, "BTN_RIG");  // (the back key would open the pause menu over it)
+            if (back_closes_rig(in_rig, in_pause))
+                hud_button(g_hud, "BTN_RIG");  // (the back key would open the pause menu over it)
             else back_key();
             break;
         default:

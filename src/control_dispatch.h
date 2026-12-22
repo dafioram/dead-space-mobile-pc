@@ -175,6 +175,11 @@ struct PadCombatFlags {
     bool alt_fire = false;
 };
 
+// Whether B / Start should close the RIG instead of going back. Hud::isInRig() is also true throughout the pause menu
+// (its root, Options, Help and dialogs), where only the game's own Back steps out correctly; the RIG
+// icon closes the RIG when it is open by itself.
+inline bool back_closes_rig(bool hud_in_rig, bool hud_in_pause_menu) { return hud_in_rig && !hud_in_pause_menu; }
+
 // Controller combat button dispatch (RT/R2 = fire + melee, RB/R1 = stomp + alt_fire):
 //   Held-object priority comes first: fire or melee button throws regardless of aiming,
 //   never also shooting, stomping, swinging or switching mode.
