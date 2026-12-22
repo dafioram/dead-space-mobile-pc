@@ -166,7 +166,7 @@ constexpr u32 kPlayerCurrentWeaponOffset = 0x2e8u;
 constexpr u32 kPlayerStasisOffset = 0x308u;         // the same Stasis weapon again
 constexpr u32 kPlayerPlasmaSawFlagOffset = 0x52du;  // read by canSlash()
 constexpr u32 kPlayerInventoryOffset = 0x530u;
-constexpr u32 kPlayerKinesisFlagOffset = 0x5d4u;    // read by canTelekinesis(); unused, see apply_survival_starter_kit
+constexpr u32 kPlayerKinesisFlagOffset = 0x5d4u;    // read by canTelekinesis()
 constexpr u32 kInventoryCreditsOffset = 0x18u;
 constexpr u32 kWeaponOwnedOffset = 0x174u;
 constexpr u32 kWeaponVtblSetClipSlot = 0x1bcu;
@@ -2651,8 +2651,8 @@ void bind_spawn_zones_locked(u32 world) {
 // Matches EA's iPad GameObjectPlayable::FromSerialized Survival starter logic:
 // preserves any weapons/upgrades/ammo already carried over from the selected profile,
 // fills in only missing essentials (Plasma Cutter + 1 full clip + 1 spare clip, Plasma Saw,
-// Stasis), ensures a valid equipped weapon, and refills Health & Stasis to max. Kinesis is left
-// out on purpose: the iPad does not grant it either, so an empty slot plays without it.
+// Stasis), ensures a valid equipped weapon, and refills Health & Stasis to max. Kinesis is our
+// addition: the iPad does not grant it, so there an empty slot plays without it.
 void apply_survival_starter_kit(u32 player) {
     if (player < kMinValidGuestPtr) return;
     bool granted_cutter = false;
@@ -2705,6 +2705,10 @@ void apply_survival_starter_kit(u32 player) {
     if (mem::range_mapped(player + kPlayerPlasmaSawFlagOffset, 1) &&
         mem::r8(player + kPlayerPlasmaSawFlagOffset) == 0) {
         mem::w8(player + kPlayerPlasmaSawFlagOffset, 1);
+    }
+    if (mem::range_mapped(player + kPlayerKinesisFlagOffset, 1) &&
+        mem::r8(player + kPlayerKinesisFlagOffset) == 0) {
+        mem::w8(player + kPlayerKinesisFlagOffset, 1);
     }
     if (mem::range_mapped(player + kPlayerStasisOffset, 4)) {
         const u32 stasis = mem::r32(player + kPlayerStasisOffset);
