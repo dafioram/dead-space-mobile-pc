@@ -17,7 +17,7 @@ for line in out.splitlines():
         syms.append((int(p[1], 16) & ~1, p[7]))
 syms.sort()
 addrs = [s[0] for s in syms]
-names = subprocess.run(["c++filt"], input="\n".join(s[1] for s in syms), capture_output=True,
+names = subprocess.run(["c++filt", "-n"], input="\n".join(s[1] for s in syms), capture_output=True,
                        text=True).stdout.split("\n")
 
 

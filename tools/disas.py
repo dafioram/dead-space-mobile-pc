@@ -604,11 +604,12 @@ def demangle(names):
         _CPPFILT_OK = bool(shutil.which("c++filt"))
     if _CPPFILT_OK:
         try:
-            r = subprocess.run(["c++filt"], input="\n".join(names), capture_output=True, text=True, timeout=3)
+            # -n: LLVM's c++filt (macOS) otherwise drops a leading underscore and then leaves _Z names as they are
+            r = subprocess.run(["c++filt", "-n"], input="\n".join(names), capture_output=True, text=True, timeout=3)
             if r.returncode == 0:
                 out = r.stdout.splitlines()
                 if len(out) >= len(names):
-                    return out[:len(names)]
+                    return [_demangle_fallback_one(n) if o == n else o for n, o in zip(names, out)]
         except (OSError, subprocess.SubprocessError):
             _CPPFILT_OK = False
     return [_demangle_fallback_one(n) for n in names]

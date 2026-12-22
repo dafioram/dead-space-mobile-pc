@@ -21,6 +21,7 @@ import time
 import unittest
 import zipfile
 import zlib
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, "tools")
@@ -538,6 +539,28 @@ class TestDisasAndIosDiff(unittest.TestCase):
         dem = disas._demangle_fallback_one("_ZN5eastl12fixed_vectorIiLi16ELb1EE9push_backERKi")
         self.assertIn("eastl::fixed_vector<...>::push_back", dem)
         self.assertEqual(disas._demangle_fallback_one("plain_c_func"), "plain_c_func")
+
+    def test_demangler_works_with_a_cxxfilt_that_strips_underscores(self):
+        """macOS ships LLVM's c++filt, which drops a leading underscore unless told not to."""
+        names = ["_ZN7MyClass4initEv", "plain_c_func", "_ZTV7MyClass"]
+        decoded = ["MyClass::init()", "plain_c_func", "vtable for MyClass"]
+        commands = []
+
+        def llvm_cxxfilt(command, **kwargs):
+            commands.append(command)
+            keeps = "-n" in command
+            lines = [d if keeps else n for n, d in zip(names, decoded)]
+            return subprocess.CompletedProcess(command, 0, "\n".join(lines) + "\n", "")
+
+        def undecoding_cxxfilt(command, **kwargs):
+            return subprocess.CompletedProcess(command, 0, kwargs["input"] + "\n", "")
+
+        with mock.patch.object(disas, "_CPPFILT_OK", True):
+            with mock.patch.object(disas.subprocess, "run", llvm_cxxfilt):
+                self.assertEqual(disas.demangle(names), decoded)
+            self.assertIn("-n", commands[0])
+            with mock.patch.object(disas.subprocess, "run", undecoding_cxxfilt):
+                self.assertEqual(disas.demangle(names), decoded)
 
     def test_disas_vtable_and_xref_on_elf_and_ipa(self):
         r_vt = _run_tool("disas.py", "--lib", self.elf_path, "--vtable", "MyClass")

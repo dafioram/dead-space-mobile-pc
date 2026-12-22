@@ -12,7 +12,7 @@ for line in out.splitlines():
         syms.append((int(p[1], 16) & ~1, int(p[2]), p[7], int(p[1], 16) & 1))
 syms.sort()
 addrs = [s[0] for s in syms]
-dem = subprocess.run(["c++filt"], input="\n".join(s[2] for s in syms), capture_output=True, text=True).stdout.split("\n")
+dem = subprocess.run(["c++filt", "-n"], input="\n".join(s[2] for s in syms), capture_output=True, text=True).stdout.split("\n")
 def name(a):
     i = bisect.bisect_right(addrs, a) - 1
     if i < 0: return hex(a)
