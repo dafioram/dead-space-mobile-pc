@@ -1713,6 +1713,23 @@ void open_fallback_controller(SDL_JoystickID exclude_id) {
     }
 }
 
+// Options is waiting for a new binding: true if the press was used for that (or swallowed).
+bool capture_press(int code) {
+    const int cap = g_capture;
+    switch (capture_pad_press(cap >= 0, cap >= kPadBindBase, code == kPadCode + SDL_CONTROLLER_BUTTON_B,
+                              code == kPadCode + SDL_CONTROLLER_BUTTON_START, pad_name(code) != nullptr)) {
+    case CapturePress::none: return false;
+    case CapturePress::bind:
+        set_binding(cap, code);
+        LOGI("input: controller %s bound to %s", kPad[cap - kPadBindBase].b.label, code_name(code).c_str());
+        g_capture = -1;
+        break;
+    case CapturePress::cancel: g_capture = -1; break;
+    case CapturePress::ignore: break;
+    }
+    return true;
+}
+
 // Controller events; true if `e` was one.
 bool pad_event(const SDL_Event& e) {
     switch (e.type) {
@@ -1749,15 +1766,7 @@ bool pad_event(const SDL_Event& e) {
         bool down = e.type == SDL_CONTROLLERBUTTONDOWN;
         int code = kPadCode + e.cbutton.button;
         if (down) g_pad_active = true;
-        if (int cap = g_capture; cap >= kPadBindBase && down) {  // Options: waiting for a button to bind
-            if (e.cbutton.button != SDL_CONTROLLER_BUTTON_START && pad_name(code)) {
-                set_binding(cap, code);
-                LOGI("input: controller %s bound to %s", kPad[cap - kPadBindBase].b.label, code_name(code).c_str());
-            }
-            g_capture = -1;
-            return true;
-        }
-        pad_button(code, down);
+        if (!down || !capture_press(code)) pad_button(code, down);
         return true;
     }
     case SDL_CONTROLLERAXISMOTION: {
@@ -1770,13 +1779,8 @@ bool pad_event(const SDL_Event& e) {
             int code = a == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? kLT : kRT;
             bool was = g_pad_down[code - kPadCode], now = v > (was ? 0.25f : 0.45f);
             if (now != was) {
-                if (int cap = g_capture; cap >= kPadBindBase && now) {
-                    set_binding(cap, code);
-                    g_capture = -1;
-                    g_pad_down[code - kPadCode] = true;
-                } else {
-                    pad_button(code, now);
-                }
+                if (now && capture_press(code)) g_pad_down[code - kPadCode] = true;
+                else pad_button(code, now);
             }
         }
         return true;
@@ -1827,6 +1831,7 @@ bool event(const SDL_Event& e, SDL_Window* win) {
             return true;
         }
     } else if (cap >= 0) {
+        if (e.type == SDL_KEYDOWN && e.key.keysym.unused == kSynth) return true;  // (sent by the controller)
         int code = 0;
         if (e.type == SDL_KEYDOWN && !e.key.repeat) {
             if (e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
@@ -1977,6 +1982,11 @@ bool frame(SDL_Window* win) {
         static u32 next = 0;
         int dir = !g_pad_active ? 0 : g_axis[1] < -0.6f ? 1 : g_axis[1] > 0.6f ? 2 : g_axis[0] < -0.6f ? 3 : g_axis[0] > 0.6f ? 4 : 0;
         u32 now = SDL_GetTicks();
+        if (capturing()) {  // Options waits for a binding: the highlight stays on that row
+            held = dir;
+            next = now + 400;
+            return false;
+        }
         if (dir && (dir != held || now >= next)) {
             static const SDL_Scancode sc[5] = {SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT};
             static const SDL_Keycode ky[5] = {0, SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT};

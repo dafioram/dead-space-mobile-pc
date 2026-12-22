@@ -180,6 +180,16 @@ struct PadCombatFlags {
 // icon closes the RIG when it is open by itself.
 inline bool back_closes_rig(bool hud_in_rig, bool hud_in_pause_menu) { return hud_in_rig && !hud_in_pause_menu; }
 
+// A controller press while Options waits for a new binding. A controller row takes any button that can be
+// bound, B included, and only Start (or Esc) cancels it. A keyboard / mouse row never takes one: B or
+// Start cancel, everything else is ignored, so the row does not record the key a button stands for in menus.
+enum class CapturePress { none, bind, cancel, ignore };
+inline CapturePress capture_pad_press(bool capturing, bool controller_row, bool is_b, bool is_start, bool bindable) {
+    if (!capturing) return CapturePress::none;
+    if (controller_row) return !is_start && bindable ? CapturePress::bind : CapturePress::cancel;
+    return is_b || is_start ? CapturePress::cancel : CapturePress::ignore;
+}
+
 // Controller combat button dispatch (RT/R2 = fire + melee, RB/R1 = stomp + alt_fire):
 //   Held-object priority comes first: fire or melee button throws regardless of aiming,
 //   never also shooting, stomping, swinging or switching mode.

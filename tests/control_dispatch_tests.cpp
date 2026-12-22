@@ -499,6 +499,24 @@ void test_pad_back() {
     require(!input::back_closes_rig(false, true), "pause always goes back");
 }
 
+void test_rebind_capture() {
+    using input::CapturePress;
+    require(input::capture_pad_press(false, false, true, false, true) == CapturePress::none,
+            "no rebind in progress: buttons act normally");
+    require(input::capture_pad_press(true, true, true, false, true) == CapturePress::bind, "B can be bound to an action");
+    require(input::capture_pad_press(true, true, false, false, true) == CapturePress::bind, "a button is bound");
+    require(input::capture_pad_press(true, true, false, true, true) == CapturePress::cancel,
+            "Start cancels a controller rebind");
+    require(input::capture_pad_press(true, true, false, false, false) == CapturePress::cancel,
+            "a button without a name cancels a controller rebind");
+    require(input::capture_pad_press(true, false, true, false, true) == CapturePress::cancel,
+            "B cancels a keyboard rebind");
+    require(input::capture_pad_press(true, false, false, true, true) == CapturePress::cancel,
+            "Start cancels a keyboard rebind");
+    require(input::capture_pad_press(true, false, false, false, true) == CapturePress::ignore,
+            "A, the D-pad and the triggers are not recorded as keys");
+}
+
 }  // namespace
 
 int main() {
@@ -514,6 +532,7 @@ int main() {
         test_invert_y_policy();
         test_move_vector_resolution();
         test_pad_back();
+        test_rebind_capture();
         std::cout << "Control dispatch, prompts, migration, PlayStation, run toggle, invert Y, move vector and weapon cycling tests passed; no game executed\n";
         return 0;
     } catch (const std::exception& error) {

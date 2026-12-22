@@ -11,6 +11,7 @@
 #include "elf_loader.h"
 #include "game_patches.h"
 #include "hle/gles.h"
+#include "input.h"
 #include "log.h"
 #include "menu_geometry.h"
 #include "menu_widget_safety.h"
@@ -534,6 +535,7 @@ bool event(const SDL_Event& e, bool gameplay_active) {
     case SDL_SCANCODE_SPACE: case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: confirm = true; break;
     default: return false;
     }
+    if (input::capturing()) return true;  // Options waits for a controller binding: the highlight stays on that row
     if (page_dir != 0) {
         if (survival::select_screen_open()) {
             g_keyboard = true;
