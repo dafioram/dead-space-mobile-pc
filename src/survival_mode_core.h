@@ -223,6 +223,15 @@ inline FlippedPathNode mirror_node_through_surface(const PathNodePos& pos, const
     return {{pos.x - up.x * kShift, pos.y - up.y * kShift, pos.z - up.z * kShift}, {-up.x, -up.y, -up.z}};
 }
 
+// A charge moves its enemy by writing the position directly and leaves it to physics to push the body
+// back out of walls and railings. ActionCharge::update ends by making an enemy in stasis immovable, so
+// a slowed Brute crept through railings and out over the void, and was thrown back once stasis ended.
+inline constexpr std::uint32_t kObjectFlagStasis = 0x20000u;
+
+inline bool should_keep_charge_solid(bool survival_active, std::uint32_t object_flags) {
+    return survival_active && (object_flags & kObjectFlagStasis) != 0u;
+}
+
 // Survival spawn-zone distance tiering: prefers a brisk combat band (7..22 m) inside each zone's
 // authored [range_min, range_max] so large arenas like Miner Threat (82 m span, rmax=99 m) do not
 // routinely spawn enemies 30+ m away while still falling back cleanly when nearby zones are busy.

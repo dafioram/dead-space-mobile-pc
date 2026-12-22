@@ -134,6 +134,7 @@ constexpr u32 kAiCanSeeSweptMask = 0x9fu;
 constexpr u32 kSlasherResumeChaseCanAttackOff1 = 0x1a0u;  // 0x15a3c4 - 0x15a224 (out-of-range chase check)
 constexpr u32 kSlasherResumeChaseCanAttackOff2 = 0x308u;  // 0x15a52c - 0x15a224 (post-idle/strafe chase check)
 constexpr u32 kFollowPathAiCanSee2RetOff = 0x1a0u;        // 0x11f930 - 0x11f790 (lookahead corner-cut check)
+constexpr u32 kChargeUpdateEndOff = 0x19cu;               // 0x14a5a4 - 0x14a408 (after setImmovable(1) in stasis)
 constexpr u32 kWanderAiCanSeeSweptRetOff1 = 0x4cu;        // 0x1501f0 - 0x1501a4 (1s periodic LOS check)
 constexpr u32 kWanderAiCanSeeSweptRetOff2 = 0xbcu;        // 0x150260 - 0x1501a4 (waypoint arrival LOS check)
 constexpr float kPathNodeMinUpDot = 0.85f;
@@ -377,6 +378,7 @@ u32 fn_obj_ai_can_see_swept = 0;
 u32 fn_obj_ai_can_see_node = 0;
 u32 fn_obj_get_up = 0;
 u32 fn_world_get_ground_point = 0;
+u32 fn_obj_set_immovable = 0;
 u32 fn_path_conn_get_type = 0;
 u32 fn_world_get_nearest_surface = 0;
 u32 fn_pathnode_can_connect = 0;
@@ -2195,6 +2197,16 @@ void on_obj_ai_can_see2(cpu::Ctx& c) {
     }
 }
 
+void on_charge_update_end(cpu::Ctx& c) {
+    // At the epilogue of ActionCharge::update (r4 = the action); see should_keep_charge_solid.
+    if (!g_active.load(std::memory_order_relaxed) || !fn_action_get_owner || !fn_obj_set_immovable) return;
+    const u32 owner = cpu::call(fn_action_get_owner, {c.reg(4)});
+    if (owner < kMinValidGuestPtr || !mem::range_mapped(owner + kGameObjectFlagsOffset, 4)) return;
+    if (survival_core::should_keep_charge_solid(true, mem::r32(owner + kGameObjectFlagsOffset))) {
+        cpu::call(fn_obj_set_immovable, {owner, 0u});
+    }
+}
+
 void on_pathfinder_find_node(cpu::Ctx& c) {
     // iPad Survival scenes place PathNode actors at the scene root ("/dspathnode_38"), but
     // Android's MapData basename helper only strips '/' when index > 0, leaving a leading '/'.
@@ -3001,6 +3013,16 @@ void install() {
             } else {
                 LOGW("[survival] ActionWander::update aiCanSeeSwept call sites did not match expected bl targets");
             }
+        }
+    }
+    fn_obj_set_immovable = elf::find("_ZN10GameObject12setImmovableEa");
+    if (u32 fn_charge = elf::find("_ZN2ai12ActionCharge6updateEi")) {
+        const u32 end = fn_charge + kChargeUpdateEndOff;
+        if (is_arm_bl_to(end - 4u, fn_obj_set_immovable)) {
+            if (!cpu::hook_entry(end, "ActionCharge::update end", on_charge_update_end))
+                LOGW("[survival] could not hook the end of ActionCharge::update");
+        } else {
+            LOGW("[survival] ActionCharge::update setImmovable call site did not match expected bl");
         }
     }
     if (u32 fn_can_see2 = elf::find("_ZNK10GameObject9aiCanSee2ERK9btVector3afs")) {

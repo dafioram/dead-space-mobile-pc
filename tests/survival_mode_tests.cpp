@@ -735,6 +735,11 @@ void test_survival_ai_pathing_and_spawn_helpers() {
     require(upper[4], "ceiling twin 4 marked upper");
     require(!upper[5], "ramp bottom floor node 5 not marked upper");
 
+    // A charging Brute in stasis stays solid
+    require(survival_core::should_keep_charge_solid(true, 0x20670016u), "charging in stasis stays solid in Survival");
+    require(!survival_core::should_keep_charge_solid(true, 0x20650016u), "a normal charge needs no change");
+    require(!survival_core::should_keep_charge_solid(false, 0x20670016u), "Story keeps the original behavior");
+
     // Miner Threat's ceiling path for Lurkers
     require(survival_core::clings_to_ceiling(-1.0f), "upside-down Lurker is on the ceiling");
     require(!survival_core::clings_to_ceiling(1.0f), "floor Lurker is not on the ceiling");
