@@ -35,13 +35,24 @@ which may be older; check the release notes and the included `BUILD_INFO.txt`.
 - In-game dev options (god mode, spawn enemies, level select, ...)
 - Many bug fixes and enhancements over the original
 
-Not in v1.4: the iPad version's Heavy Pulse Rifle. Support for it is planned for a later release.
-
 ## Install
 
+| Your Game Files | Base Game | Survival Mode (Beta) |
+| --- | :---: | :---: |
+| **Android APK only** *(original ARM32 or Reanimated)* | ✅ | ❌ |
+| **Android APK + iPad IPA** | ✅ | ✅ |
+| **iOS / iPad IPA only** *(no Android APK)* | ❌ | ❌ |
+
+- **Base Game:** Story Mode, Chapter Select, Nightmare difficulty, and New Game+. *(The Android ARM32 APK is
+  always required.)*
+- **Survival Mode (Beta):** All 4 iPad arenas (*Miner Threat*, *The Boom Room*, *Waterworks*, *No Pressure*) in
+  **Endless** and **5 Minutes to Kill** modes, with personal bests, earned credits banking into your Story save,
+  and iPad HD assets.
+- **Coming later:** **Heavy Pulse Rifle (Heavy Plasma Gun)** support is planned for a future release (not included
+  in v1.4).
+
 **Windows:** download `deadspace-TAG-windows-x86_64-portable.zip` from [Releases](../../releases), extract
-it into a writable folder, and either put your APK (and an optional iPad IPA, for Survival Mode and HD assets) next to
-`deadspace.exe` or run:
+it into a writable folder, and either put your APK (and an optional iPad IPA) next to `deadspace.exe` or run:
 
 ```powershell
 .\deadspace.exe --apk "D:\Games\game.apk"   # first run only

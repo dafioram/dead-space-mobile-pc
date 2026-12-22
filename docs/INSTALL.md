@@ -104,16 +104,29 @@ use **Options > Graphics** to switch live between **Native** and **Legacy** pass
 
 ## Adding your game files
 
+| Your Game Files | Base Game | Survival Mode (Beta) |
+| --- | :---: | :---: |
+| **Android APK only** *(original ARM32 or Reanimated)* | ✅ | ❌ |
+| **Android APK + iPad IPA** | ✅ | ✅ |
+| **iOS / iPad IPA only** *(no Android APK)* | ❌ | ❌ |
+
+- **Base Game:** Story Mode, Chapter Select, Nightmare difficulty, and New Game+. *(The Android ARM32 APK is
+  always required.)*
+- **Survival Mode (Beta):** All 4 iPad arenas (*Miner Threat*, *The Boom Room*, *Waterworks*, *No Pressure*) in
+  **Endless** and **5 Minutes to Kill** modes, with personal bests, earned credits banking into your Story save,
+  and iPad HD assets.
+- **Coming later:** **Heavy Pulse Rifle (Heavy Plasma Gun)** support is planned for a future release (not included
+  in v1.4).
+
 No command line is needed; this works the same on Windows, Linux (including handhelds) and macOS:
 
-1. Put your Dead Space Android APK next to the `deadspace` executable. It is **required**.
-2. Optional: put your iPad IPA there too, to add Survival Mode and the iPad HD assets.
+1. Put your Dead Space Android APK next to the `deadspace` executable.
+2. Optional: put your iPad IPA there too.
 3. Start the game. The first start imports the APK, then the IPA, and takes longer than usual before the
    window appears.
 
 **Adding the IPA later:** put it next to the executable of an install that already works and start the game.
-Only the iPad assets are added (`gamedata/ios_assets/`); your game data and saves are not touched. An IPA alone,
-without an APK or an existing `gamedata/`, is not imported.
+Only the iPad assets are added (`gamedata/ios_assets/`); your game data and saves are not touched.
 
 - File names do not matter, and neither does the case of `.apk` / `.ipa`. Keep only one `.apk` (and at most one
   `.ipa`) in the folder: if there are several, the first by name is imported and the others are ignored.
