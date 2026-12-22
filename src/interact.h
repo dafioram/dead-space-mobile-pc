@@ -26,9 +26,9 @@ bool kinesis(u32 player, u32 world, float look_yaw, bool report);
 // Same selection without acting; returns a description of what E (and F when separate) would pick.
 std::string preview(u32 player, u32 world, float look_yaw, bool combined_kinesis = false);
 
-// Save repair (call about twice a second, game thread): a control panel saved as already used
+// Save repair (call at least about once a second, game thread): a control panel saved as already used
 // ("switched") while the current objective still asks for it can never be used again; after the
-// objective has pointed at such a panel for a few seconds, switch the panel back on.
+// objective has pointed at such a panel for three seconds, switch the panel back on.
 void repair_objective_panel(u32 world);
 
 // Debug view (F10): draws the hitbox (cyan), usable zones nearby (white) and the one E would

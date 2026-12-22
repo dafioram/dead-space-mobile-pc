@@ -15,6 +15,8 @@
 #include <cstring>
 #include <vector>
 
+#include <SDL.h>
+
 #include "cpu.h"
 #include "devmode.h"
 #include "elf_loader.h"
@@ -23,6 +25,7 @@
 #include "input_policy.h"
 #include "log.h"
 #include "objects.h"
+#include "panel_repair_timer.h"
 
 namespace interact {
 
@@ -350,27 +353,18 @@ Approach approach_point(u32 obj, float dist) {
 void repair_objective_panel(u32 world) {
     static u32 fn_target = elf::find("_ZNK9GameWorld18getObjectiveTargetEv"),
                fn_state = elf::find("_ZN20GameObjectSwitchable15stateTransitionENS_5StateE");
-    static u32 stuck = 0;
-    static int count = 0;
+    static PanelRepairTimer timer;
     if (!world || !fn_target || !fn_state) return;
     u32 t = cpu::call(fn_target, {world});
     // useEnabled (+0x174). A panel restored from a checkpoint as "switched" (initPostCheckpoint ->
     // setOnState) is unusable while its switch state +0x1e4 may still read 0.
     bool used_panel = t && objs::class_name(t) == "GameObjectControlPanel" && !objs::use_enabled(t);
-    if (!used_panel) {
-        stuck = 0;
-        count = 0;
-        return;
-    }
-    if (t != stuck) stuck = t, count = 0;
-    if (++count < 6) return;  // ~3 s
+    if (!timer.update(used_panel ? t : 0, SDL_GetTicks())) return;
     Vec3 p = objs::pos(t);
     LOGW("objective points at control panel %08x (%.1f %.1f %.1f), which the save marks as already used; "
          "switching it back on",
          t, p.x, p.y, p.z);
     cpu::call(fn_state, {t, 0});
-    stuck = 0;
-    count = 0;
 }
 
 void report_encounters(u32 player, u32 world) {

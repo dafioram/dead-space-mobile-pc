@@ -14,6 +14,7 @@
 #include "control_dispatch.h"
 #include "floor_snap_policy.h"
 #include "grapple_recovery.h"
+#include "panel_repair_timer.h"
 #include "interaction_geometry.h"
 #include "input_policy.h"
 #include "locator_input.h"
@@ -1145,6 +1146,24 @@ void test_grapple_start_recovery() {
     require(input::should_hide_cursor(true, false, false, false, true) &&
                 input::should_hide_cursor(false, true, false, false, true),
             "gameplay capture and controller navigation keep cursor hidden");
+
+    // The objective panel repair waits the same real time however often it is checked (every 30 frames).
+    for (int fps : {30, 60, 144, 240, 1000}) {
+        interact::PanelRepairTimer timer;
+        std::uint32_t frame = 0, fired_ms = 0;
+        const auto now = [&] { return 0xfffffe00u + std::uint32_t(std::uint64_t(frame) * 1000 / fps); };  // wraps
+        const std::uint32_t start = now();
+        for (; !fired_ms && frame < 10000; frame += 30)
+            if (timer.update(0x1000, now())) fired_ms = now() - start;
+        require(fired_ms >= 3000 && fired_ms <= 3000 + 30000u / fps, "panel repair waits 3 s at any frame rate");
+    }
+    {
+        interact::PanelRepairTimer timer;
+        require(!timer.update(0x1000, 0) && !timer.update(0x1000, 60000), "a pause does not use up the wait");
+        require(!timer.update(0, 61000) && !timer.update(0x1000, 61500) && !timer.update(0x1000, 62500) &&
+                    !timer.update(0x1000, 63500), "the wait starts over once the panel is usable");
+        require(!timer.update(0x2000, 64500) && !timer.update(0x2000, 65500), "each panel has its own wait");
+    }
 
     input::GrappleStartRecovery recovery;
     // Never triggers while either intro animation is still playing, even across long ambush sequences.
