@@ -26,6 +26,7 @@ Game files and profiles:
   --import-only              With --apk/--ipa and explicit --game-dir: extract and exit
                              BEFORE SDL/game/profile/log/crash initialization.
                              Only --apk, --ipa, --game-dir, --verbose accepted in this mode.
+                             These three also work as --apk=FILE, --ipa=FILE, --game-dir=DIR.
   --data DIR                 Userdata root: saves AND port_settings.ini.
                              Default: userdata beside the executable.
   --no-save                  Play on a disposable copy of that userdata root.

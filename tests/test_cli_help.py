@@ -27,7 +27,7 @@ class HelpTests(unittest.TestCase):
 
     def test_listing_covers_recognized_flags(self):
         main = (Path(__file__).resolve().parents[1] / "src/main.cpp").read_text(encoding="utf-8")
-        recognized = set(re.findall(r'a == "(--[a-z-]+|-v)"', main)) | {"--help", "-h"}
+        recognized = set(re.findall(r'a == "(--[a-z-]+|-v)"', main)) | {"--help", "-h", "--apk", "--ipa", "--game-dir"}
         result = subprocess.run([str(self.executable), "--help"], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         documented = set(re.findall(r'(?<!\w)(--[a-z-]+|-[hv])(?!\w)', result.stdout))

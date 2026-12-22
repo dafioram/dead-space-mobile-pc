@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <string_view>
 #include <vector>
 #include <utility>
 #ifdef _WIN32
@@ -35,4 +36,28 @@ struct Arguments {
 #endif
     }
 };
+
+// --apk, --ipa and --game-dir take their value as the next argument or after an equals sign (launchers can leave
+// out an optional file together with its flag when both are one argument). Returns false if argv[i] is another
+// argument; otherwise `i` is moved to the last argument used.
+struct FileOption {
+    std::string name, value;  // name without the value, e.g. "--apk"; an empty value means it is missing
+};
+inline bool file_option(int argc, char* const argv[], int& i, FileOption& out) {
+    const std::string_view arg = argv[i];
+    for (const std::string_view name : {std::string_view("--apk"), std::string_view("--ipa"), std::string_view("--game-dir")}) {
+        if (!arg.starts_with(name)) continue;
+        const std::string_view rest = arg.substr(name.size());
+        if (rest.starts_with('=')) {
+            out = {std::string(name), std::string(rest.substr(1))};
+            return true;
+        }
+        if (!rest.empty()) continue;
+        out = {std::string(name), ""};
+        // (the next option is not a value: "--apk --game-dir X" has none)
+        if (i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--")) out.value = argv[++i];
+        return true;
+    }
+    return false;
+}
 }  // namespace cli

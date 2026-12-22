@@ -119,10 +119,11 @@ These flags are intended for testing, diagnosis, and automation rather than ordi
 ### Argument validation & exit codes
 
 - **Early validation failures** (exit code `2`, before SDL/profile/log startup):
-  - Mixing `--apk`, `--ipa`, or `--game-dir` with `--assets` or `--lib`, or omitting their required value.
+  - Mixing `--apk`, `--ipa`, or `--game-dir` with `--assets` or `--lib`, omitting their required value, or giving one of them twice.
   - Non-positive or non-integer values for `--width` or `--height`.
   - Invalid values for `--native-prep` (must be `optimized` or `reference`) or `--survival` (must be `1`–`4`).
   - Unsupported flag combinations in `--import-only` mode.
+- `--apk`, `--ipa` and `--game-dir` accept their value as the next argument or after an equals sign (`--ipa FILE` or `--ipa=FILE`), in every mode.
 - **Unknown flags** are ignored and logged as warnings (`ignoring unknown CLI argument: ...`) in `deadspace.log`. On macOS, LaunchServices `-psn_*` arguments are silently ignored.
 
 ### Import-only mode

@@ -77,7 +77,6 @@ imported gives a warning and the game starts without it, while a failed `--ipa` 
 ```
 
 `--import-only` requires `--apk` and/or `--ipa` plus an explicit `--game-dir`
-(`--apk=FILE` and `--ipa=FILE` work here too, for launchers that pass a flag and its file as one argument)
 (exit codes: `0` success/reuse, `1` failure, `2` invalid arguments). Normal
 `--apk` imports into `gamedata/` (or `--game-dir`) and launches the game; pass
 `--data` to isolate profiles, and `--no-save` only if you want disposable

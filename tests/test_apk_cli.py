@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zipfile
 from test_apk_import import arm_header
+from test_ipa_import import build_zip, valid_ipa_members
 
 
 class CliTests(unittest.TestCase):
@@ -72,9 +73,50 @@ class CliTests(unittest.TestCase):
         self.assertIn(b"ARM64", result.stdout)
         self.assertFalse((self.root / "new-parent").exists())
 
+    def test_import_only_accepts_equals_syntax(self):
+        self.archive()
+        ipa = self.root / "my fixture.ipa"
+        build_zip(ipa, valid_ipa_members())
+        for number, args in enumerate((
+                lambda d: [f"--apk={self.apk}", f"--ipa={ipa}", f"--game-dir={d}"],
+                lambda d: ["--apk", self.apk, f"--ipa={ipa}", "--game-dir", d],   # as recomplauncher.json does
+                lambda d: [f"--apk={self.apk}", "--ipa", ipa, f"--game-dir={d}"])):
+            with self.subTest(number=number):
+                dest = self.root / f"game {number}"
+                result = self.run_cli([*args(dest), "--import-only"])
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual((dest / "libDeadSpace.so").read_bytes(), arm_header())
+                self.assertTrue((dest / "ios_assets/published/maps/01_survival.scene.sb").is_file())
+
+    def test_equals_syntax_keeps_everything_after_the_first_equals_sign(self):
+        self.apk = self.root / "a=b.apk"
+        self.archive()
+        dest = self.root / "game=dir"
+        result = self.run_cli([f"--apk={self.apk}", f"--game-dir={dest}", "--import-only"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((dest / "libDeadSpace.so").is_file())
+
+    def test_missing_and_duplicate_file_options_exit_early_in_both_modes(self):
+        self.archive()
+        apk, dest = str(self.apk), str(self.dest)
+        for args in ([f"--apk={apk}", f"--game-dir={dest}", "--ipa="],
+                     ["--apk=", f"--game-dir={dest}"],
+                     [f"--apk={apk}", "--game-dir="],
+                     ["--apk", "--game-dir", dest],
+                     ["--ipa", "a.ipa", "--ipa=b.ipa", "--game-dir", dest],
+                     ["--ipa=a.ipa", "--ipa", "b.ipa", "--game-dir", dest],
+                     [f"--apk={apk}", f"--apk={apk}", f"--game-dir={dest}"],
+                     [f"--apk={apk}", f"--game-dir={dest}", "--game-dir", dest]):
+            for mode in (["--import-only"], []):
+                with self.subTest(args=args, mode=mode):
+                    result = self.run_cli([*args, *mode])
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertEqual([p.name for p in self.root.iterdir()], ["fixture.apk"])
+
     def test_normal_file_argument_conflicts_exit_early(self):
         for args in (["--game-dir"], ["--apk"], ["--game-dir", self.dest, "--assets", "elsewhere"],
-                     ["--apk", self.apk, "--lib", "elsewhere"]):
+                     ["--apk", self.apk, "--lib", "elsewhere"], [f"--game-dir={self.dest}", "--assets", "elsewhere"],
+                     [f"--apk={self.apk}", "--lib", "elsewhere"], ["--ipa=a.ipa", "--assets", "elsewhere"]):
             result = self.run_cli(args)
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertEqual(list(self.root.iterdir()), [])

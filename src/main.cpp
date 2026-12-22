@@ -251,10 +251,10 @@ int main(int argc, char** argv) {
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
         if (a == "--assets") assets = next();
         else if (a == "--lib") lib = next();
-        else if (a == "--apk" || a == "--ipa" || a == "--game-dir") {
-            std::string value = next();
-            if (value.empty() || value.starts_with("--")) file_option_error = true;
-            (a == "--apk" ? apk_path : (a == "--ipa" ? ipa_path : game_dir)) = value;
+        else if (cli::FileOption option; cli::file_option(argc, argv, i, option)) {
+            std::string& value = option.name == "--apk" ? apk_path : option.name == "--ipa" ? ipa_path : game_dir;
+            if (option.value.empty() || !value.empty()) file_option_error = true;  // missing or given twice
+            else value = option.value;
         }
         else if (a == "--dump-audio") {
             const std::string p = next();
@@ -371,7 +371,7 @@ int main(int argc, char** argv) {
     if (file_option_error || (!game_dir.empty() && (!assets.empty() || !lib.empty())) ||
         (!apk_path.empty() && (!assets.empty() || !lib.empty())) ||
         (!ipa_path.empty() && (!assets.empty() || !lib.empty()))) {
-        std::fputs("Invalid game-file options: --apk/--ipa/--game-dir need values and cannot be mixed with --assets/--lib. Use --help.\n", stderr);
+        std::fputs("Invalid game-file options: --apk/--ipa/--game-dir need one value each and cannot be mixed with --assets/--lib. Use --help.\n", stderr);
         return 2;
     }
 #ifndef _WIN32
