@@ -77,7 +77,8 @@ Names are exactly as stored. Meanings are what the key name and the game's own f
 - Root keys: `player`, `dlc_modules`, `tutorials_seen`, `upgrades`, `bench_purchases`, `current_level`, `actors`,
   `objectives`, `triggers`, `misc`.
 - `current_level`: `level_id` (string, for example `03_water_02`), `savetype` (`new_level` or `checkpoint`; other values
-  **unknown**), `next_actor_id` (counter behind the generated actor names `uan_NNNN`), `cheat_game`, `demo_game`.
+  **unknown**), `next_actor_id` (counter behind the generated actor names `uan_NNNN`), `cheat_game` (1 when the game was started by a
+  debug option such as a level jump), `demo_game`. A finished game has no `level_id` until New Game+ is started.
 - `misc`: `difficulty` (string; `SOFT` seen in saves; `SaveGame::getDifficultyString` / `getDifficulty` in the game
   library map `-1=NONE`, `0=NORMAL` (Medium), `1=HARD`, `2=SOFT` (Easy), `3=DIFF_NIGHT` (Nightmare) — see
   [DIFFICULTY_AND_HEALTH.md](DIFFICULTY_AND_HEALTH.md)), `time` and `level_time` (int32 milliseconds;
@@ -91,8 +92,14 @@ Names are exactly as stored. Meanings are what the key name and the game's own f
 - `player.weapons`: `plasmacutter`, `ripper`, `linegun`, `corer`, `stasis`, each with `clip` (uint32), `available`, `altmode`,
   `current`. `player.inventory`: `credits`, `nodes` (int32) and `items`, an array of `{type, count}` (ammo stacks).
 - `bench_purchases`: 6 arrays of `BTN_*` strings (`BTN_CAP1`, `BTN_DMG1`, `BTN_REL1`, `BTN_DUR1`, `BTN_HP1`, ...); the index
-  is `Bench::UpgradeType` (`SaveGame::getBenchPurchases`). **Unknown:** which index is which weapon or the suit
-  (index 5 held `BTN_HP1`). `upgrades` is 6 empty arrays here; its purpose is **unknown**.
+  is `Bench::UpgradeType` (`SaveGame::getBenchPurchases`): 0 Plasma Cutter, 1 Ripper, 2 Line Gun, 3 Corer, 4 Stasis,
+  5 RIG. **Sure** for all but Stasis, whose list was always empty (it is the one left over). `BTN_BLANKn` are the empty
+  nodes of a tree. `upgrades` is 6 empty arrays here; its purpose is **unknown**.
+- Limits of the game, read from its running tweaks and code: clips hold 10 / 8 / 5 / 1 rounds (Plasma Cutter, Ripper,
+  Line Gun, Corer) plus 2 / 2 / 1 / 1 per `BTN_CAPn`; ammo stacks hold 15 / 7 / 6 / 4, with room for one stack plus one
+  per `BTN_CAPn`; health is 200 plus 25 per `BTN_HPn`. `upgrade_level_health` (0..4) and `upgrade_level_o2` (0..2) equal the
+  number of `BTN_HPn` / `BTN_AIRn` bought; `upgrade_level_rig` (0..3) is the suit from the Store.
+- A level save made before the player first appears has an empty `player`.
 - `actors`: a dictionary keyed by actor name; entries use `destroyed`, `locked`, `state` (int32), `transform`,
   `recreate_type`, `item_type`, `item_count`. The writers are `GameObject::setActorRecordDestroyed`, `setActorRecordOwner`,
   `setActorRecordRecreateType` and `SaveGame::getActorRecord`. **Unknown:** the meaning of `state` values.
@@ -164,6 +171,7 @@ python tools/sbin.py diff A [B] [--types]                semantic diff of files 
 python tools/sbin.py verify FILE... [--coverage]         hashes, lengths, references, unexplained bytes
 python tools/sbin.py census FILE_OR_DIR... [--by-leaf]   schema paths (or leaf names), types and value ranges
 python tools/save.py [FOLDER] [--all]                    missing achievements and what each slot holds (read-only)
+python tools/save.py [FOLDER] --check                    values that do not make sense, for example after an edit
 python tools/sbin.py set FILE PATH=VALUE... -o OUT       change scalar values in place (same size; fixes the hash)
 ```
 Work on copies, load them with `--no-save`, and run `verify` before using a file.

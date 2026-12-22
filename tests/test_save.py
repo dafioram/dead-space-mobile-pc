@@ -39,6 +39,42 @@ def slot_save(level, time, difficulty="HARD", completed=0, other_gun=0, plus=0):
     return db.build()
 
 
+def full_save(kind="checkpoint", level="03_water_02", player=(), misc=(), weapons=(), items=(), credits=100,
+              bench=(), cheat=0):
+    """A believable slot save (Chapter 7, everything found up to there); the arguments change single values."""
+    db = Db()
+    root = db.reserve()
+    item = db.struct_def("item", [("type", 13, 0), ("count", 5, 4)])
+    owned = {"plasmacutter": (12, 1, 1), "ripper": (8, 1, 0), "linegun": (5, 1, 0), "corer": (0, 0, 0), "stasis": (1, 1, 0)}
+    owned.update(weapons)
+    guns = [(name, 15, db.add(1, db.dict_body([("clip", 6, clip), ("available", 9, have), ("current", 9, hand)])))
+            for name, (clip, have, hand) in owned.items()]
+    stacks = items or [("AMMO_PLASMA_CUTTER", 15), ("AMMO_PLASMA_CUTTER", 3), ("AMMO_RIPPER", 7)]
+    rows = b"".join(struct.pack("<Hxxi", db.s(kind_), count) for kind_, count in stacks)
+    inventory = db.add(1, db.dict_body([("credits", 5, credits), ("nodes", 5, 1),
+                                        ("items", 17, db.add(2, db.array_body(16, len(stacks), rows, item)))]))
+    values = {"upgrade_level_rig": (6, 1), "upgrade_level_health": (6, 1), "upgrade_level_o2": (6, 0), "hp": (10, 225.0),
+              "telekinesis_available": (9, 1), "plasmasaw_available": (9, 1)}
+    for key, value in dict(player).items():
+        values[key] = (values[key][0], value)
+    person = db.add(1, db.dict_body([("weapons", 15, db.add(1, db.dict_body(guns))), ("inventory", 15, inventory)]
+                                    + [(key, typ, value) for key, (typ, value) in values.items()]))
+    bought = [["CAP1", "DMG2", "DMG1"], [], [], [], [], ["HP1"]]
+    for index, nodes in dict(bench).items():
+        bought[index] = nodes
+    lists = [db.add(2, db.array_body(13, len(b), b"".join(struct.pack("<H", db.s("BTN_" + n)) for n in b))) for b in bought]
+    facts = {"difficulty": (13, "HARD"), "time": (5, 4000000), "gameCompleted": (9, 0), "nonPlasmaCutterUsed": (9, 1),
+             "plus": (9, 0)}
+    for key, value in dict(misc).items():
+        facts[key] = (facts[key][0], value)
+    current = [("cheat_game", 9, cheat), ("savetype", 13, kind)] + ([("level_id", 13, level)] if level else [])
+    db.put(root, 1, db.dict_body([
+        ("player", 15, person), ("current_level", 15, db.add(1, db.dict_body(current))),
+        ("misc", 15, db.add(1, db.dict_body([(key, typ, value) for key, (typ, value) in facts.items()]))),
+        ("bench_purchases", 17, db.add(2, db.array_body(17, len(lists), struct.pack("<%di" % len(lists), *lists))))]))
+    return db.build()
+
+
 def settings(*active):
     db = Db()
     db.add(1, db.dict_body([("profile%02d_active" % i, 9, value) for i, value in enumerate(active)]))
@@ -123,6 +159,83 @@ class SaveTest(unittest.TestCase):
         self.write("settings.sb", b"not a save")
         code, _, err = self.run_tool()
         self.assertEqual((code, err.count("\n")), (1, 1))
+
+    def checked(self, *findings, level_save=None, **changes):
+        """Check one slot built by full_save(**changes); every text in findings must be reported, and nothing else."""
+        self.write("settings.sb", settings(1, 0, 0))
+        self.write("00_LevelSave.sb", full_save("new_level", **(changes if level_save is None else level_save)))
+        self.write("00_CheckpointSave.sb", full_save(**changes))
+        code, out, _ = self.run_tool(self.userdata, "--check")
+        reported = {line.strip() for line in out.splitlines() if line.startswith("  ")}
+        for text in findings:
+            self.assertTrue(any(text in line for line in reported), "%r not in\n%s" % (text, out))
+        self.assertEqual(len(reported), len(findings), out)
+        self.assertEqual(code, int(any(line.startswith("impossible") for line in reported)), out)
+
+    def test_check_accepts_believable_saves(self):
+        self.checked()
+        self.checked(bench={5: ["HP1", "BLANK1", "BLANK2", "HP2"]}, player={"upgrade_level_health": 2, "hp": 250.0})
+        self.checked(level="01_gov_02", misc={"plus": 1, "gameCompleted": 1}, weapons={"corer": (1, 1, 0)})  # New Game+
+        self.checked(level=None, misc={"gameCompleted": 1})  # finished, New Game+ not started yet
+        self.checked(level="02_mines_01", weapons={"linegun": (0, 0, 0)})
+
+    def test_check_finds_impossible_values(self):
+        self.checked("Corer: 5 rounds loaded, but it holds 1", "has the Corer", weapons={"corer": (5, 1, 0)})
+        self.checked("1 health upgrades bought at the Bench, but the level is 4", player={"upgrade_level_health": 4})
+        self.checked("upgrade_level_rig is 9", player={"upgrade_level_rig": 9})
+        self.checked("health is 5000 (at most 225", player={"hp": 5000.0})
+        self.checked("weapons are in hand", weapons={"ripper": (8, 1, 1)})
+        self.checked("an ammo stack of 99", items=[("AMMO_RIPPER", 99)])
+        self.checked("unknown item AMMO_BURST", items=[("AMMO_BURST", 1)])
+        self.checked("credits is negative", credits=-1)
+        self.checked("unknown level '99_x'", level="99_x")
+        self.checked("unknown level None", level=None)
+        self.checked("unknown difficulty 'HARDER'", misc={"difficulty": "HARDER"})
+        self.checked("never finished", misc={"plus": 1})
+
+    def test_check_follows_the_bench_trees(self):
+        self.checked("Ripper: Bench upgrade DMG3 was bought without", bench={1: ["CAP1", "DMG3"]})
+        self.checked("Ripper: there is no Bench upgrade WID1", bench={1: ["WID1"]})
+        self.checked("Ripper: Bench upgrade CAP1 was bought twice", bench={1: ["CAP1", "CAP1"]})
+        self.checked(bench={1: ["DUR1", "CAP1"]})  # the order in the list does not matter
+
+    def test_check_finds_level_jumps(self):
+        self.checked("debug option", cheat=1)
+        self.checked("reached Chapter 7 with only 0h 01m", misc={"time": 60000})
+        self.checked("is past Chapter 2 without the Stasis Module", weapons={"stasis": (0, 0, 0)})
+        self.checked("has the Line Gun, which is found in Chapter 6", level="02_mines_01")
+        self.checked("5 ammo stacks, but there is room for 2", items=[("AMMO_PLASMA_CUTTER", 15)] * 5)
+
+    def test_check_compares_the_two_files_of_a_slot(self):
+        self.checked("has more than the checkpoint: Corer", "has the Corer", level_save={"weapons": {"corer": (1, 1, 0)}})
+        self.checked("the checkpoint is older", level_save={"misc": {"time": 5000000}})
+        self.checked(level_save={"level": "03_water_01", "misc": {"time": 5000000}})  # different levels: no comparison
+
+    def test_check_achievements(self):
+        def report(*args):
+            self.write("AchievementsSave.sb", achievements(*args))
+            return self.run_tool(self.userdata, "--check")
+
+        self.assertEqual(report({"KILL_WITH_CORER_30": 0}, (), [("weaponKills", [0, 0, 0, 0, 0, 0, 4])])[0], 0)
+        code, out, _ = report({"KILL_WITH_CORER_30": 0}, (), [("weaponKills", [0, 0, 0, 0, 0, 0, 30])])
+        self.assertEqual(code, 1)
+        self.assertIn("Hardcorer is locked, but 30 of 30", out)
+        code, out, _ = report({"KINESIS_HIT": 1})
+        self.assertEqual(code, 0)
+        self.assertIn("unusual     Armstrong is unlocked, but only 0 of 50", out)
+        self.assertIn("same place", report({}, (), [("enemyHits", [0] * 9), ("weaponHits", [0, 5, 0, 0, 0, 0, 0])])[1])
+        self.assertIn("Redemption is not", report({"COMPLETE_GAME_HARD": 1, "COMPLETE_GAME": 0})[1])
+        self.assertIn("more saw kills", report({}, [("meleeKills", 3)])[1])
+
+    def test_check_reports_damage_and_missing_files(self):
+        self.write("settings.sb", settings(1, 0, 0))
+        self.assertIn("slot 1:\n  impossible  is in use, but has no save files", self.run_tool(self.userdata, "--check")[1])
+        data = bytearray(full_save())
+        data[data.index(b"DATA") + 40] ^= 1
+        self.write("00_CheckpointSave.sb", bytes(data))
+        code, out, _ = self.run_tool(self.userdata, "--check")
+        self.assertEqual(code, 1)
+        self.assertIn("impossible  damaged: ", out)
 
     def test_table_covers_all_forty(self):
         self.assertEqual(len(save.ACHIEVEMENTS), 40)
