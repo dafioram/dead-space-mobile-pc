@@ -97,6 +97,24 @@ void display(SDL_Window* window) {
          index, valid, valid ? mode.refresh_rate : 0, valid && mode.refresh_rate > 0,
          SDL_GL_GetSwapInterval(), width, height, drawable_width, drawable_height);
     if (!valid) LOGI("host_display: mode query unavailable error=\"%s\"", error.text());
+
+    // Every screen, so that a report shows where a window or fullscreen went on a multi-monitor desk.
+    const int count = SDL_GetNumVideoDisplays();
+    const Label count_error(count < 0 ? SDL_GetError() : "none");
+    LOGI("host_display: display_count=%d error=\"%s\"", count, count_error.text());
+    constexpr int kMaxLogged = 16;
+    for (int i = 0; i < count && i < kMaxLogged; ++i) {
+        const Label name(SDL_GetDisplayName(i));
+        SDL_Rect bounds{};
+        const bool bounds_valid = SDL_GetDisplayBounds(i, &bounds) == 0;
+        if (!bounds_valid) bounds = {};
+        SDL_DisplayMode current{};
+        const bool mode_known = SDL_GetCurrentDisplayMode(i, &current) == 0;
+        LOGI("host_display: screen=%d name=\"%s\" bounds_valid=%d bounds=%d,%d %dx%d mode_valid=%d refresh_hz=%d has_window=%d",
+             i, name.text(), bounds_valid, bounds.x, bounds.y, bounds.w, bounds.h, mode_known,
+             mode_known ? current.refresh_rate : 0, i == index);
+    }
+    if (count > kMaxLogged) LOGI("host_display: %d more screens not listed", count - kMaxLogged);
 }
 
 void mouse_capture(bool requested, int result, const char* message) {

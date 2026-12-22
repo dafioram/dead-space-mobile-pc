@@ -13,7 +13,9 @@ struct Line { char level; std::string text; };
 std::vector<Line> lines;
 std::string driver = "x11", error = "synthetic failure";
 int display_index = 1, refresh = 60, swap = 1, relative = 1;
-bool mode_valid = true;
+bool mode_valid = true, bounds_valid = true;
+int display_count = 2;
+std::string second_name = "Synthetic B";
 void require(bool okay, const char* why) { if (!okay) throw std::runtime_error(why); }
 bool contains(const char* text) {
     for (const auto& line : lines) if (line.text.find(text) != std::string::npos) return true;
@@ -50,6 +52,9 @@ const char* SDL_GetCurrentVideoDriver() { return driver.empty() ? nullptr : driv
 void SDL_GetVersion(SDL_version* version) { *version = {2, 32, 10}; }
 int SDL_GetWindowDisplayIndex(SDL_Window*) { return display_index; }
 int SDL_GetCurrentDisplayMode(int, SDL_DisplayMode* mode) { mode->refresh_rate = refresh; return mode_valid ? 0 : -1; }
+int SDL_GetNumVideoDisplays() { return display_count; }
+const char* SDL_GetDisplayName(int display) { return display == 0 ? "Synthetic A" : display == 1 ? second_name.c_str() : nullptr; }
+int SDL_GetDisplayBounds(int display, SDL_Rect* bounds) { *bounds = {display * 1920, display * -40, 1920, 1080}; return bounds_valid ? 0 : -1; }
 const char* SDL_GetError() { return error.c_str(); }
 void SDL_GetWindowSize(SDL_Window*, int* width, int* height) { *width = 960; *height = 540; }
 void SDL_GL_GetDrawableSize(SDL_Window*, int* width, int* height) { *width = 1920; *height = 1080; }
@@ -87,6 +92,18 @@ int main() {
         SDL_Window window;
         lines.clear();host_diagnostics::display(&window);
         require(contains("mode_valid=1 refresh_hz=60 refresh_known=1 sdl_swap_interval=1 window=960x540 drawable=1920x1080"), "display and drawable context");
+        require(contains("display_count=2 error=\"none\""), "number of screens");
+        require(contains("screen=0 name=\"Synthetic A\" bounds_valid=1 bounds=0,0 1920x1080 mode_valid=1 refresh_hz=60 has_window=0") &&
+                contains("screen=1 name=\"Synthetic B\" bounds_valid=1 bounds=1920,-40 1920x1080 mode_valid=1 refresh_hz=60 has_window=1"),
+                "every screen with its position, and which one has the window");
+        second_name = "bad\n\"name";bounds_valid = false;lines.clear();host_diagnostics::display(&window);
+        require(contains("name=\"bad??name\" bounds_valid=0 bounds=0,0 0x0"), "names sanitized and failed bounds not reported as real");
+        bounds_valid = true;display_count = 40;lines.clear();host_diagnostics::display(&window);
+        require(contains("display_count=40") && contains("screen=15 name=\"unset\"") && !contains("screen=16") && contains("24 more screens not listed"),
+                "screen list bounded");
+        display_count = -1;error = "no video";lines.clear();host_diagnostics::display(&window);
+        require(contains("display_count=-1 error=\"no video\"") && !contains("screen="), "failed count explicit");
+        display_count = 2;error = "synthetic failure";
         refresh = 0;swap = 0;lines.clear();host_diagnostics::display(&window);
         require(contains("mode_valid=1 refresh_hz=0 refresh_known=0 sdl_swap_interval=0"), "unknown refresh distinguished from failure");
         mode_valid = false;refresh = 999;error = "bad\nmode";lines.clear();host_diagnostics::display(&window);
