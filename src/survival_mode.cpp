@@ -3484,7 +3484,7 @@ void game_frame(u32 world, u32 player) {
 
     // Pass 1: pick the first due wave that has an idle zone in the preferred 7..22 m combat band.
     // Pass 2: otherwise pick from the nearest-distance band (+8 m slack) of the top due wave, skipping
-    // in-range zones closer than 7 m when that wave has a farther one in range.
+    // zones closer than 7 m when the chosen tier has a farther one.
     const CandidateZone* chosen = nullptr;
     std::size_t chosen_wi = 0;
     float chosen_dist = 0.0f;
@@ -3506,9 +3506,8 @@ void game_frame(u32 world, u32 player) {
         std::vector<float> dists;
         dists.reserve(pool.size());
         for (const auto& entry : pool) dists.push_back(entry.second);
-        const float min_dist = wp.in_range.empty() ? 0.0f : survival_core::kPreferredMinSpawnDist;
         const auto band = survival_core::select_nearest_band_indices(
-            dists, survival_core::kFallbackNearestSlackMeters, min_dist);
+            dists, survival_core::kFallbackNearestSlackMeters, survival_core::kPreferredMinSpawnDist);
         if (!band.empty()) {
             const std::size_t pick = band[std::uniform_int_distribution<std::size_t>(0, band.size() - 1)(g_rng)];
             chosen = &wp.cands[pool[pick].first];
