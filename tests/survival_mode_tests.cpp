@@ -706,6 +706,13 @@ void test_survival_ai_pathing_and_spawn_helpers() {
         const auto exact = survival_core::select_nearest_band_indices({25.0f, 26.0f, 25.0f}, 0.0f);
         require(exact.size() == 2 && exact[0] == 0 && exact[1] == 2, "zero slack selects exact nearest ties");
     }
+    {
+        // Miner Threat wave 1 from the player start: 27.1, 1.5, 29.5 and 39.2 m
+        const auto away = survival_core::select_nearest_band_indices({27.1f, 1.5f, 29.5f, 39.2f}, 8.0f, 7.0f);
+        require(away.size() == 2 && away[0] == 0 && away[1] == 2, "zone beside the player is skipped");
+        const auto close = survival_core::select_nearest_band_indices({5.0f, 1.5f}, 8.0f, 7.0f);
+        require(close.size() == 2, "close zones are still used when nothing farther exists");
+    }
 
     // Upper-twin ceiling node detection + component propagation (catches un-twinned dspathnode_147)
     const std::vector<survival_core::PathNodePos> nodes = {

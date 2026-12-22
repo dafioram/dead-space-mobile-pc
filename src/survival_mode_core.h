@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -216,20 +217,25 @@ inline SpawnPoolTier classify_spawn_distance(float dist, float range_min, float 
 
 // When no spawn zone falls in the preferred 7..22 m combat band, restrict fallback picks to
 // zones within `slack` meters of the closest candidate so large arenas do not randomly pick
-// 60+ m far-wall spawners.
+// 60+ m far-wall spawners. Candidates closer than `min_dist` are ignored while a farther one exists, so
+// standing beside a spawn zone (Miner Threat's start is 1.5 m from one) does not pick it every time.
 inline constexpr float kFallbackNearestSlackMeters = 8.0f;
 
 inline std::vector<std::size_t> select_nearest_band_indices(const std::vector<float>& distances,
-                                                            float slack = kFallbackNearestSlackMeters) {
+                                                            float slack = kFallbackNearestSlackMeters,
+                                                            float min_dist = 0.0f) {
     std::vector<std::size_t> out;
     if (distances.empty()) return out;
-    float best = distances[0];
+    const bool any_far_enough =
+        std::any_of(distances.begin(), distances.end(), [&](float d) { return d >= min_dist; });
+    const float nearest_allowed = any_far_enough ? min_dist : 0.0f;
+    float best = std::numeric_limits<float>::max();
     for (float d : distances) {
-        if (d < best) best = d;
+        if (d >= nearest_allowed && d < best) best = d;
     }
     const float limit = best + std::max(0.0f, slack);
     for (std::size_t i = 0; i < distances.size(); ++i) {
-        if (distances[i] <= limit) out.push_back(i);
+        if (distances[i] >= nearest_allowed && distances[i] <= limit) out.push_back(i);
     }
     return out;
 }
