@@ -6,10 +6,13 @@ After `.github/workflows/release.yml` is merged into `main`, publishing a releas
 runs Windows, Linux (x86-64 and ARM64), and macOS (Apple Silicon `arm64`) builds,
 tests and allowlisted staging, then attaches:
 
-- `deadspace-TAG-windows-x86_64-portable.zip` and `.zip.sha256`
-- `deadspace-TAG-linux-x86_64-portable.zip` and `.zip.sha256`
-- `deadspace-TAG-linux-aarch64-portable.zip` and `.zip.sha256`
-- `deadspace-TAG-macos-arm64-portable.zip` and `.zip.sha256`
+- `deadspace-TAG-windows-x86_64-portable.zip`
+- `deadspace-TAG-linux-x86_64-portable.zip`
+- `deadspace-TAG-linux-aarch64-portable.zip`
+- `deadspace-TAG-macos-arm64-portable.zip`
+
+Only the four ZIPs are attached: GitHub shows a SHA-256 digest for each release asset. The build jobs
+still make a `.zip.sha256` next to each archive, which the upload job checks before attaching anything.
 
 All archives contain the program, documentation (including `CREDITS.md`),
 dependency notices, exact tag/commit information and per-file checksums. They

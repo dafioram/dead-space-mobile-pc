@@ -331,10 +331,6 @@ jobs:
           done
           gh release upload "$RELEASE_TAG" \
             "incoming/portable-windows-x86_64/deadspace-$RELEASE_TAG-windows-x86_64-portable.zip" \
-            "incoming/portable-windows-x86_64/deadspace-$RELEASE_TAG-windows-x86_64-portable.zip.sha256" \
             "incoming/portable-linux-x86_64/deadspace-$RELEASE_TAG-linux-x86_64-portable.zip" \
-            "incoming/portable-linux-x86_64/deadspace-$RELEASE_TAG-linux-x86_64-portable.zip.sha256" \
             "incoming/portable-linux-aarch64/deadspace-$RELEASE_TAG-linux-aarch64-portable.zip" \
-            "incoming/portable-linux-aarch64/deadspace-$RELEASE_TAG-linux-aarch64-portable.zip.sha256" \
-            "incoming/portable-macos-arm64/deadspace-$RELEASE_TAG-macos-arm64-portable.zip" \
-            "incoming/portable-macos-arm64/deadspace-$RELEASE_TAG-macos-arm64-portable.zip.sha256"
+            "incoming/portable-macos-arm64/deadspace-$RELEASE_TAG-macos-arm64-portable.zip"
