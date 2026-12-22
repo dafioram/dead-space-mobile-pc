@@ -13,6 +13,7 @@
 #include <random>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "config.h"
@@ -25,6 +26,7 @@
 #include "input.h"
 #include "log.h"
 #include "memory.h"
+#include "menu_nav.h"
 #include "objects.h"
 #include "settings.h"
 #include "survival_mode_core.h"
@@ -291,6 +293,8 @@ u32 g_select_arrow_right_btn = 0;
 u32 g_select_arrow_right_ent = 0;
 u32 g_select_ok_btn = 0;
 bool g_select_needs_init = false;
+int g_pending_page_turn = 0;      // -1 / +1 requested by the keyboard or controller
+bool g_pending_page_step_back = false;
 u32 g_return_to_menu_state = 0;  // Non-zero when BTN_LEVELS on Survival Results returns to Select
 int g_return_to_arena_idx = 0;
 int g_return_to_menu_stage = 0;  // 1: trigger Profile camera pan from MainMenu, 2: enter Select on arrival
@@ -824,6 +828,29 @@ void refresh_select_screen(u32 menu) {
     }
 }
 
+// Turns the open Survival / Chapter Select page and moves the keyboard highlight to the selected card, or to
+// a page arrow when every card on the new page is locked.
+void turn_select_page(u32 menu, int dir, bool step_back) {
+    const MainMenuState st = g_active_select_state;
+    const int pages = survival_core::select_page_count(select_total_items(st));
+    const int next_page = std::clamp(g_select_page + dir, 0, pages - 1);
+    if (next_page == g_select_page) return;
+    g_select_page = next_page;
+    g_select_item = survival_core::select_item_for_page(
+        g_select_item, g_select_page,
+        select_item_enabled(st, survival_core::select_item_index(g_select_page, 0)),
+        select_item_enabled(st, survival_core::select_item_index(g_select_page, 1)), step_back);
+    refresh_select_screen(menu);
+    patches::play_page_sound();
+    if (g_select_item != survival_core::kNoSelectItem) {
+        menu_nav::request_focus({g_select_item % survival_core::kCardsPerPage ? "BTN_CARD_1" : "BTN_CARD_0"});
+    } else if (dir > 0) {
+        menu_nav::request_focus({"BTN_PAGE_RIGHT", "BTN_PAGE_LEFT"});
+    } else {
+        menu_nav::request_focus({"BTN_PAGE_LEFT", "BTN_PAGE_RIGHT"});
+    }
+}
+
 void enter_select_screen(u32 menu, MainMenuState target, int initial_item = -1) {
     if (!fn_menu_state_transition) return;
     if (target == MainMenuState::ChapterSelect) {
@@ -1062,6 +1089,20 @@ void on_get_layout_widget(cpu::Ctx& c) {
             cpu::skip_function(c, sret_out);
             return;
         }
+        return;
+    }
+
+    if ((lid == "UI_OPTIONS_MAIN" || lid == "HUD_OPTIONS") && (name == "BTN_ARROW_LEFT" || name == "BTN_ARROW_RIGHT")) {
+        // The game reuses the layout, so an arrow hidden when Options was last closed would stay hidden: the new
+        // button counts as shown already and is only shown again after having been disabled.
+        set_entity_vis_flag(entity, true);
+    }
+    if (lid == "HUD_OPTIONS" && (name == "BTN_ARROW_LEFT" || name == "BTN_ARROW_RIGHT") && fn_sp_widget_from_small) {
+        const u32 obj = make_arrow_button(name_ws, entity_sp);
+        if (!obj) return;
+        patches::set_pause_options_arrow(name == "BTN_ARROW_RIGHT" ? 1 : 0, obj);
+        cpu::call(fn_sp_widget_from_small, {sret_out, obj});
+        cpu::skip_function(c, sret_out);
         return;
     }
 
@@ -1751,8 +1792,6 @@ void on_main_menu_string_event(cpu::Ctx& c) {
 
     if (!is_select_state(state)) return;
     const auto st = static_cast<MainMenuState>(state);
-    const int total = select_total_items(st);
-    const int pages = survival_core::select_page_count(total);
 
     if (id == "BTN_BACK") {
         if (fn_menu_state_transition) {
@@ -1769,16 +1808,7 @@ void on_main_menu_string_event(cpu::Ctx& c) {
         return;
     }
     if (id == "BTN_PAGE_LEFT" || id == "BTN_PAGE_RIGHT") {
-        const int delta = (id == "BTN_PAGE_RIGHT") ? 1 : -1;
-        const int next_page = std::clamp(g_select_page + delta, 0, pages - 1);
-        if (next_page != g_select_page) {
-            g_select_page = next_page;
-            g_select_item = survival_core::select_item_for_page(
-                g_select_item, g_select_page,
-                select_item_enabled(st, survival_core::select_item_index(g_select_page, 0)),
-                select_item_enabled(st, survival_core::select_item_index(g_select_page, 1)));
-            refresh_select_screen(menu);
-        }
+        turn_select_page(menu, id == "BTN_PAGE_RIGHT" ? 1 : -1, false);
         cpu::skip_function(c, 1);
         return;
     }
@@ -3023,6 +3053,21 @@ bool is_active() { return g_active.load(std::memory_order_relaxed); }
 bool results_freeze_active() {
     return g_active.load(std::memory_order_relaxed) && g_results_freeze.load(std::memory_order_relaxed);
 }
+bool select_screen_open() {
+    return g_on_custom_menu.load(std::memory_order_relaxed) &&
+           is_select_state(static_cast<u32>(g_active_select_state)) && !g_select_needs_init;
+}
+bool select_can_page(int dir) {
+    if (!select_screen_open()) return false;
+    const int next = g_select_page + dir;
+    return next >= 0 && next < survival_core::select_page_count(select_total_items(g_active_select_state));
+}
+bool select_page(int dir, bool step_back) {
+    if (!select_can_page(dir)) return false;
+    g_pending_page_turn = dir;
+    g_pending_page_step_back = step_back;
+    return true;
+}
 bool suppress_campaign_saves() { return is_non_story_session(); }
 
 void set_startup_arena(int n) {
@@ -3262,6 +3307,12 @@ void game_frame(u32 world, u32 player) {
             }
         }
         return;
+    }
+
+    // Handle a page turn requested by the keyboard or controller on Survival / Chapter Select.
+    if (const int dir = std::exchange(g_pending_page_turn, 0); dir != 0 && !world && select_screen_open() &&
+                                                               g_main_menu >= kMinValidGuestPtr) {
+        turn_select_page(g_main_menu, dir, g_pending_page_step_back);
     }
 
     // Handle deferred arena or chapter launches on the main/game thread.

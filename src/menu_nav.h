@@ -21,6 +21,8 @@ bool event(const SDL_Event& e, bool gameplay_active);
 void frame(bool gameplay_active);
 // Hides the highlight until a navigation key is pressed again (e.g. the menu is closing).
 void hide();
+// Moves the highlight (if one is shown) to the first of these buttons that is usable after this frame.
+void request_focus(std::vector<std::string> names);
 
 struct Button {
     u32 obj;

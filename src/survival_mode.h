@@ -57,6 +57,12 @@ void game_frame(u32 world, u32 player);
 // Handles Escape -> Back on native Play / Survival Select / Chapter Select menu screens.
 bool event(const SDL_Event& e);
 
+// Survival Select / Chapter Select (main thread): whether one is on screen, whether it has a page that way
+// (dir -1 / +1), and a request to turn it. `step_back` keeps the last card selected when stepping backwards.
+bool select_screen_open();
+bool select_can_page(int dir);
+bool select_page(int dir, bool step_back = false);
+
 // True while gameplay is frozen behind the native Survival Results screen.
 bool results_freeze_active();
 

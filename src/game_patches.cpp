@@ -465,11 +465,11 @@ bool patch_layouts(sbin::Database& db) {
             db, float(g_config.screen_w) / menu_nav::ui_scale(g_config.screen_h))) {
         LOGI("menu patch: retail 2-card Survival and Chapter Select layouts configured");
     }
-    if (survival_core::patch_options_side_arrows(db)) {
-        LOGI("menu patch: unused side arrows moved off the Options screens");
-    }
     if (!survival::ipad_menu_art_available() && survival_core::patch_android_select_art(db)) {
-        LOGI("menu patch: Chapter Select uses Android artwork for card plates and page arrows");
+        LOGI("menu patch: page arrows and Chapter Select cards use Android artwork");
+    }
+    if (survival_core::patch_menu_arrows(db, float(g_config.screen_w) / menu_nav::ui_scale(g_config.screen_h))) {
+        LOGI("menu patch: side arrows placed on both Options screens");
     }
     return added > 0;
 }
@@ -979,6 +979,7 @@ struct Range {
 };
 Range g_page_math[4];
 bool window_open_soon();
+bool window_open();
 u32 fn_window_rect = 0, fn_scroll_event = 0, fn_play_sound = 0;
 
 void on_panel_width(cpu::Ctx& c) {
@@ -1001,8 +1002,30 @@ bool valid_window(u32 win) {
     return win && mem::range_mapped(win, 0xc8) && (!g_window_vtable || mem::r32(win) == g_window_vtable);
 }
 
+// Side arrows of the pause menu's Options (left, right). LayerMainMenu shows and hides the title screen's
+// pair itself, from canPrev/canNext; the game's Hud never does, so the port does it the same way.
+u32 g_pause_arrows[2] = {}, g_pause_arrow_vtable = 0;
+u32 fn_widget_visible = 0, fn_widget_enabled = 0;
+constexpr u32 kWidgetEnabledOffset = 0x24;
+
+void update_pause_arrows() {
+    if (!fn_widget_visible || !fn_widget_enabled) return;
+    for (int side : {0, 1}) {
+        const u32 b = g_pause_arrows[side];
+        if (!b || !mem::range_mapped(b, kWidgetEnabledOffset + 1) || mem::r32(b) != g_pause_arrow_vtable) continue;
+        const u32 want = (side == 0 ? g_cur_page > 1 : g_cur_page < page_count()) ? 1 : 0;
+        if ((mem::r8(b + kWidgetEnabledOffset) != 0) == (want != 0)) continue;
+        cpu::call(fn_widget_visible, {b, want});
+        cpu::call(fn_widget_enabled, {b, want});
+    }
+}
+
+void set_page_label(int page);
 void on_window_delete(cpu::Ctx& c) {
     if (c.reg(0) != g_window) return;
+    g_pause_arrows[0] = g_pause_arrows[1] = 0;
+    g_cur_page = 1;  // the next window opens on the first page: no stale title or arrows while it fades in
+    set_page_label(1);
     g_window = g_window_vtable = g_window_ticks = 0;
     g_snap_perf_prev = 0;
 }
@@ -1032,6 +1055,7 @@ void on_window_event(cpu::Ctx& c) {
     g_window_vtable = mem::r32(win);
     g_window_ticks = SDL_GetTicks();
     if (mem::r32(win + 0xbc) != 0) {
+        update_pause_arrows();
         if (mem::r32(ev + 4) == 10) {  // UpdateEvent: fast ease-out snap (~110-130 ms)
             const Uint64 now_perf = SDL_GetPerformanceCounter();
             const double freq = double(SDL_GetPerformanceFrequency());
@@ -1082,6 +1106,7 @@ void on_window_event(cpu::Ctx& c) {
         mem::w32(win + 0xa0, 0);
         set_page_label(g_cur_page);
     }
+    update_pause_arrows();
     if (mem::r32(win + 0x7c) != g_height_panel || page != g_height_page) {
         g_height_page = page;
         set_panel_height(win, std::clamp(page, 1, pages));
@@ -1149,9 +1174,22 @@ bool turn_page(u32 win, int dir) {
     set_page_label(g_cur_page);
     g_height_page = g_cur_page;
     set_panel_height(win, g_cur_page);
-    static u32 swipe = guest::wstring("deadspace/ui/swipe");
-    cpu::call(fn_play_sound, {swipe});
+    play_page_sound();
     return true;
+}
+
+// LayerMainMenu / Hud ::onStringIdEvent: a click on a side arrow of the open options window. Retail iPad
+// calls OptionsWindow::NextWindow / PrevWindow here; the Android game ignores these buttons.
+void on_side_arrow_event(cpu::Ctx& c) {
+    const u32 ev = c.reg(1);
+    if (!ev || !mem::range_mapped(ev, 0x10) || !window_open()) return;
+    std::string id;
+    for (u32 p = mem::r32(ev + 8), e = mem::r32(ev + 12); p && p < e && id.size() < 32 && mem::range_mapped(p, 2); p += 2)
+        id += char(mem::r16(p));
+    const int dir = id == "BTN_ARROW_RIGHT" ? 1 : id == "BTN_ARROW_LEFT" ? -1 : 0;
+    if (!dir) return;
+    turn_page(g_window, dir);
+    cpu::skip_function(c, 1);
 }
 
 bool window_open() {
@@ -1212,6 +1250,12 @@ void install_paging() {
         cpu::hook_entry(wdel0, "OptionsWindow::~OptionsWindow (deleting)", on_window_delete);
     if (u32 wdel1 = elf::find("_ZN13OptionsWindowD1Ev"))
         cpu::hook_entry(wdel1, "OptionsWindow::~OptionsWindow (complete)", on_window_delete);
+    fn_widget_visible = elf::find("_ZN12LayoutWidget10setVisibleEa");
+    fn_widget_enabled = elf::find("_ZN12LayoutWidget10setEnabledEa");
+    for (const char* sym : {"_ZN13LayerMainMenu15onStringIdEventERK13StringIdEvent", "_ZN3Hud15onStringIdEventERK13StringIdEvent"}) {
+        const u32 fn = elf::find(sym);
+        if (!fn || !cpu::hook_entry(fn, sym, on_side_arrow_event)) LOGW("options paging: side arrows unavailable via %s", sym);
+    }
     LOGI("options: %u pages", n);
 }
 
@@ -1338,6 +1382,15 @@ void on_panel_delete(cpu::Ctx& c) {
 
 void set_level_override(const std::string& id) { g_level_override = id; }
 
+void set_pause_options_arrow(int side, u32 button) {
+    if (side < 0 || side > 1 || !button) return;
+    g_pause_arrows[side] = button;
+    g_pause_arrow_vtable = mem::r32(button);
+}
+void play_page_sound() {
+    static u32 swipe = guest::wstring("deadspace/ui/swipe");
+    if (fn_play_sound) cpu::call(fn_play_sound, {swipe});
+}
 bool options_page(int dir) { return window_open() && turn_page(g_window, dir); }
 bool options_open() { return window_open(); }
 bool options_turning() { return window_open() && mem::r32(g_window + 0xbc) != 0; }

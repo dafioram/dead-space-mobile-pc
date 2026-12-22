@@ -22,6 +22,8 @@ void frame();
 // False if no options window is open or it is already at that end.
 bool options_page(int dir);
 bool options_open();     // an options window is on screen
+void set_pause_options_arrow(int side, u32 button);  // the pause menu's side arrow (0 left, 1 right) was created
+void play_page_sound();  // the menus' page-turn swipe
 bool options_turning();  // the open options window is mid-page-slide animation
 bool loading_wait();     // the loading screen that waits for a tap is up
 bool options_wheel(int dy);  // scrolls a category page by rows (mouse wheel, keyboard); false if it did not move

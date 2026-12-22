@@ -370,8 +370,11 @@ inline constexpr bool select_item_on_page(int item_idx, int page) {
 
 // Selection after moving to `page`: keeps a selection already on the page, otherwise takes the first
 // enabled card, or clears it when every card is locked so OK can never launch an off-screen item.
-inline constexpr int select_item_for_page(int current_item, int page, bool card0_enabled, bool card1_enabled) {
+// `prefer_last` takes the last enabled card instead (stepping backwards through the cards).
+inline constexpr int select_item_for_page(int current_item, int page, bool card0_enabled, bool card1_enabled,
+                                          bool prefer_last = false) {
     if (select_item_on_page(current_item, page)) return current_item;
+    if (prefer_last && card1_enabled) return select_item_index(page, 1);
     if (card0_enabled) return select_item_index(page, 0);
     if (card1_enabled) return select_item_index(page, 1);
     return kNoSelectItem;
@@ -1056,14 +1059,31 @@ inline constexpr std::array<SelectArtFallback, 12> kAndroidSelectArt = {{
      -23.0f, 5.0f, -12.0f, 20.0f, 1.0f},
 }};
 
-// Applies kAndroidSelectArt. Call only when the iPad ui_frontend.m3g is not being served.
-inline bool patch_android_select_art(sbin::Database& db) {
+namespace detail {
+
+struct LayoutPoint {
+    float x = 0.0f, y = 0.0f, ax = 0.0f, ay = 0.0f;  // offset in layout units + anchor (0..1) in the parent
+};
+
+// One entity handed to edit_layout_entities' callback. Changes are written back when it returns true.
+struct LayoutEntityEdit {
+    std::string name;
+    std::string image;
+    bool visible = true;
+    std::vector<LayoutPoint> points;  // top-left and bottom-right for rectangles
+};
+
+// Calls fn(entity) for every entity of the layouts `wants(layout_id)` accepts. Changed entities get their own
+// vertex array, so entities that shared one stay as they were.
+template <class Wants, class Fn>
+inline bool edit_layout_entities(sbin::Database& db, Wants&& wants, Fn&& fn) {
     const int s_layout = db.find_struct("Layout");
     const int s_entity = db.find_struct("Entity");
     const int s_vertex = db.find_struct("Vertex");
     if (s_layout < 0 || s_entity < 0 || s_vertex < 0) return false;
     const int o_id = db.field_offset(s_layout, "layoutId");
     const int o_ents = db.field_offset(s_layout, "entities");
+    const int o_name = db.field_offset(s_entity, "entityName");
     const int o_img = db.field_offset(s_entity, "image");
     const int o_vis = db.field_offset(s_entity, "isVisible");
     const int o_verts = db.field_offset(s_entity, "vertices");
@@ -1072,19 +1092,17 @@ inline bool patch_android_select_art(sbin::Database& db) {
     const int o_ax = db.field_offset(s_vertex, "anchorx");
     const int o_ay = db.field_offset(s_vertex, "anchory");
     const int esize = db.struct_size(s_entity);
-    if (o_id < 0 || o_ents < 0 || o_img < 0 || o_vis < 0 || o_verts < 0 || o_x < 0 || o_y < 0 || o_ax < 0 ||
-        o_ay < 0 || esize <= 0)
+    if (o_id < 0 || o_ents < 0 || o_name < 0 || o_img < 0 || o_vis < 0 || o_verts < 0 || o_x < 0 || o_y < 0 ||
+        o_ax < 0 || o_ay < 0 || esize <= 0)
         return false;
 
     bool any = false;
     const std::size_t original_count = db.object_count();
     for (std::size_t i = 0; i < original_count; ++i) {
         if (db.kind(i) != 0 || int(db.struct_of(i)) != s_layout) continue;
-        const std::string layout = db.string(detail::read_le<std::uint16_t>(db.body(i) + o_id));
-        if (std::none_of(kAndroidSelectArt.begin(), kAndroidSelectArt.end(),
-                         [&](const SelectArtFallback& f) { return layout == f.layout; }))
-            continue;
-        const std::int32_t eref = detail::read_le<std::int32_t>(db.body(i) + o_ents);
+        const std::string layout = db.string(read_le<std::uint16_t>(db.body(i) + o_id));
+        if (!wants(layout)) continue;
+        const std::int32_t eref = read_le<std::int32_t>(db.body(i) + o_ents);
         if (eref < 0 || std::size_t(eref) >= original_count) continue;
         const std::size_t arr = std::size_t(eref);
         if (db.kind(arr) != 2 || db.array_elem_type(arr) != 16 || int(db.array_struct(arr)) != s_entity) continue;
@@ -1092,35 +1110,39 @@ inline bool patch_android_select_art(sbin::Database& db) {
         std::vector<std::uint8_t> ents(db.body(arr), db.body(arr) + std::size_t(n) * std::size_t(esize));
         bool changed = false;
         for (std::uint32_t k = 0; k < n; ++k) {
-            std::uint8_t* e = &ents[std::size_t(k) * std::size_t(esize)];
-            const std::string image = db.string(detail::read_le<std::uint16_t>(e + o_img));
-            for (const auto& f : kAndroidSelectArt) {
-                if (layout != f.layout || image != f.from) continue;
-                if (!f.to) {
-                    e[std::size_t(o_vis)] = 0;
-                    changed = true;
-                    break;
-                }
-                const std::int32_t vref = detail::read_le<std::int32_t>(e + o_verts);
-                if (vref < 0 || std::size_t(vref) >= db.object_count()) break;
-                const std::size_t varr = std::size_t(vref);
-                const std::uint32_t vn = db.array_count(varr);
-                const std::uint32_t stride = db.array_stride(varr);
-                if (vn < 2u || stride == 0u) break;
-                std::vector<std::uint8_t> v(db.body(varr), db.body(varr) + std::size_t(vn) * std::size_t(stride));
-                const float xy[2][2] = {{f.x0, f.y0}, {f.x1, f.y1}};
-                for (std::size_t p = 0; p < 2; ++p) {
-                    detail::write_le<float>(v.data() + p * stride + o_x, xy[p][0]);
-                    detail::write_le<float>(v.data() + p * stride + o_y, xy[p][1]);
-                    detail::write_le<float>(v.data() + p * stride + o_ax, f.ax);
-                    detail::write_le<float>(v.data() + p * stride + o_ay, 0.0f);
-                }
-                const auto new_verts = std::int32_t(db.add_array(db.array_elem_type(varr), db.array_struct(varr), vn, v));
-                detail::write_le<std::int32_t>(e + o_verts, new_verts);
-                detail::write_le<std::uint16_t>(e + o_img, db.add_string(f.to));
-                changed = true;
-                break;
+            std::uint8_t* e = ents.data() + std::size_t(k) * std::size_t(esize);
+            const std::int32_t vref = read_le<std::int32_t>(e + o_verts);
+            if (vref < 0 || std::size_t(vref) >= db.object_count()) continue;
+            const std::size_t varr = std::size_t(vref);
+            const std::uint32_t vn = db.array_count(varr);
+            const std::uint32_t stride = db.array_stride(varr);
+            if (vn == 0u || stride == 0u) continue;
+            std::vector<std::uint8_t> v(db.body(varr), db.body(varr) + std::size_t(vn) * std::size_t(stride));
+
+            LayoutEntityEdit edit;
+            edit.name = db.string(read_le<std::uint16_t>(e + o_name));
+            edit.image = db.string(read_le<std::uint16_t>(e + o_img));
+            edit.visible = e[std::size_t(o_vis)] != 0;
+            for (std::uint32_t p = 0; p < vn; ++p) {
+                const std::uint8_t* q = v.data() + std::size_t(p) * stride;
+                edit.points.push_back(
+                    {read_le<float>(q + o_x), read_le<float>(q + o_y), read_le<float>(q + o_ax), read_le<float>(q + o_ay)});
             }
+            const std::string old_image = edit.image;
+            if (!fn(layout, edit) || edit.points.size() != vn) continue;
+
+            for (std::uint32_t p = 0; p < vn; ++p) {
+                std::uint8_t* q = v.data() + std::size_t(p) * stride;
+                write_le<float>(q + o_x, edit.points[p].x);
+                write_le<float>(q + o_y, edit.points[p].y);
+                write_le<float>(q + o_ax, edit.points[p].ax);
+                write_le<float>(q + o_ay, edit.points[p].ay);
+            }
+            e[std::size_t(o_vis)] = edit.visible ? 1 : 0;
+            if (edit.image != old_image) write_le<std::uint16_t>(e + o_img, db.add_string(edit.image));
+            write_le<std::int32_t>(
+                e + o_verts, std::int32_t(db.add_array(db.array_elem_type(varr), db.array_struct(varr), vn, v)));
+            changed = true;
         }
         if (!changed) continue;
         db.add_array(16, std::uint16_t(s_entity), n, ents);
@@ -1130,61 +1152,94 @@ inline bool patch_android_select_art(sbin::Database& db) {
     return any;
 }
 
-// The Options screens carry two side arrows (BTN_ARROW_LEFT/RIGHT) that do nothing: pages turn with the
-// header arrows. Their artwork exists only in the iPad pack or via kAndroidSelectArt, so park them
-// off-screen. The entities stay because the game looks them up by name.
-inline constexpr float kParkedArrowOffsetX = -4000.0f;
+}  // namespace detail
 
-inline bool patch_options_side_arrows(sbin::Database& db) {
-    const int s_layout = db.find_struct("Layout");
-    const int s_entity = db.find_struct("Entity");
-    const int s_vertex = db.find_struct("Vertex");
-    if (s_layout < 0 || s_entity < 0 || s_vertex < 0) return false;
-    const int o_id = db.field_offset(s_layout, "layoutId");
-    const int o_ents = db.field_offset(s_layout, "entities");
-    const int o_name = db.field_offset(s_entity, "entityName");
-    const int o_verts = db.field_offset(s_entity, "vertices");
-    const int o_x = db.field_offset(s_vertex, "x");
-    const int esize = db.struct_size(s_entity);
-    if (o_id < 0 || o_ents < 0 || o_name < 0 || o_verts < 0 || o_x < 0 || esize <= 0) return false;
-
-    bool any = false;
-    const std::size_t original_count = db.object_count();
-    for (std::size_t i = 0; i < original_count; ++i) {
-        if (db.kind(i) != 0 || int(db.struct_of(i)) != s_layout) continue;
-        const std::string layout = db.string(detail::read_le<std::uint16_t>(db.body(i) + o_id));
-        if (layout != "UI_OPTIONS_MAIN" && layout != "HUD_OPTIONS") continue;
-        const std::int32_t eref = detail::read_le<std::int32_t>(db.body(i) + o_ents);
-        if (eref < 0 || std::size_t(eref) >= original_count) continue;
-        const std::size_t arr = std::size_t(eref);
-        if (db.kind(arr) != 2 || db.array_elem_type(arr) != 16 || int(db.array_struct(arr)) != s_entity) continue;
-        const std::uint32_t n = db.array_count(arr);
-        std::vector<std::uint8_t> ents(db.body(arr), db.body(arr) + std::size_t(n) * std::size_t(esize));
-        bool changed = false;
-        for (std::uint32_t k = 0; k < n; ++k) {
-            std::uint8_t* e = &ents[std::size_t(k) * std::size_t(esize)];
-            const std::string name = db.string(detail::read_le<std::uint16_t>(e + o_name));
-            if (name != "BTN_ARROW_LEFT" && name != "BTN_ARROW_RIGHT") continue;
-            const std::int32_t vref = detail::read_le<std::int32_t>(e + o_verts);
-            if (vref < 0 || std::size_t(vref) >= db.object_count()) continue;
-            const std::size_t varr = std::size_t(vref);
-            const std::uint32_t vn = db.array_count(varr);
-            const std::uint32_t stride = db.array_stride(varr);
-            std::vector<std::uint8_t> v(db.body(varr), db.body(varr) + std::size_t(vn) * std::size_t(stride));
-            for (std::uint32_t p = 0; p < vn; ++p) {
-                std::uint8_t* x = v.data() + std::size_t(p) * stride + o_x;
-                detail::write_le<float>(x, detail::read_le<float>(x) + kParkedArrowOffsetX);
+// Applies kAndroidSelectArt. Call only when the iPad ui_frontend.m3g is not being served.
+inline bool patch_android_select_art(sbin::Database& db) {
+    return detail::edit_layout_entities(
+        db,
+        [](const std::string& layout) {
+            return std::any_of(kAndroidSelectArt.begin(), kAndroidSelectArt.end(),
+                               [&](const SelectArtFallback& f) { return layout == f.layout; });
+        },
+        [](const std::string& layout, detail::LayoutEntityEdit& e) {
+            for (const auto& f : kAndroidSelectArt) {
+                if (layout != f.layout || e.image != f.from) continue;
+                if (!f.to) {
+                    e.visible = false;
+                    return true;
+                }
+                if (e.points.size() < 2) return false;
+                e.image = f.to;
+                e.points[0] = {f.x0, f.y0, f.ax, 0.0f};
+                e.points[1] = {f.x1, f.y1, f.ax, 0.0f};
+                return true;
             }
-            const auto parked = std::int32_t(db.add_array(db.array_elem_type(varr), db.array_struct(varr), vn, v));
-            detail::write_le<std::int32_t>(e + o_verts, parked);
-            changed = true;
-        }
-        if (!changed) continue;
-        db.add_array(16, std::uint16_t(s_entity), n, ents);
-        db.replace_with_last(arr);
-        any = true;
+            return false;
+        });
+}
+
+// Side arrows of the paged menus (Options, Survival Select, Chapter Select). The visible artwork is
+// 35 x 25 units, inset 5 units horizontally and 24 vertically in its button.
+inline constexpr float kArrowArtW = 35.0f;
+inline constexpr float kArrowArtH = 25.0f;
+inline constexpr float kArrowArtInsetX = 5.0f;
+inline constexpr float kArrowArtInsetY = 24.0f;
+
+// Retail iPad puts the Options arrows just outside the window frame, centred on its height. The frame of
+// the 480 x 320 layouts the port uses spans x -208..197, y -144..108 around the screen centre.
+inline constexpr float kOptionsFrameLeft = -208.0f;
+inline constexpr float kOptionsFrameRight = 197.0f;
+inline constexpr float kOptionsFrameCentreY = -18.0f;
+inline constexpr float kOptionsRowsHalfW = 174.0f;  // the option rows reach this far from the centre
+inline constexpr float kArrowScreenMargin = 4.0f;
+inline constexpr float kArrowMinScale = 0.5f;
+
+// Size of the arrows for a screen `layout_width` units wide: full size down to 4:3, smaller where only a
+// narrow strip is left beside the option rows (5:4).
+inline float menu_arrow_scale(float layout_width) {
+    const float strip = layout_width * 0.5f - kArrowScreenMargin - kOptionsRowsHalfW;
+    return std::clamp(strip / kArrowArtW, kArrowMinScale, 1.0f);
+}
+
+// Positions BTN_ARROW_LEFT/RIGHT on the title-screen and pause-menu Options, and sizes the shared arrow
+// artwork and its hit area. Run after patch_android_select_art.
+inline bool patch_menu_arrows(sbin::Database& db, float layout_width) {
+    const float limit = layout_width * 0.5f - kArrowScreenMargin;
+    const float left = std::max(kOptionsFrameLeft - kArrowArtW, -limit);
+    const float right = std::min(kOptionsFrameRight + kArrowArtW, limit);
+    const float top = kOptionsFrameCentreY - kArrowArtH * 0.5f - kArrowArtInsetY;
+    const float scale = menu_arrow_scale(layout_width);
+
+    const bool placed = detail::edit_layout_entities(
+        db, [](const std::string& layout) { return layout == "UI_OPTIONS_MAIN" || layout == "HUD_OPTIONS"; },
+        [&](const std::string&, detail::LayoutEntityEdit& e) {
+            if (e.points.size() < 2 || (e.name != "BTN_ARROW_LEFT" && e.name != "BTN_ARROW_RIGHT")) return false;
+            const float x0 = e.name == "BTN_ARROW_LEFT" ? left - kArrowArtInsetX : right + kArrowArtInsetX - kArrowArtW;
+            e.points[0] = {x0, top, 0.5f, 0.5f};
+            e.points[1] = {x0 + kArrowArtW, top + kArrowArtH, 0.5f, 0.5f};
+            return true;
+        });
+    if (scale < 1.0f) {
+        detail::edit_layout_entities(
+            db, [](const std::string& layout) { return layout.starts_with("UI_BUTTON_ARROW_"); },
+            [&](const std::string& layout, detail::LayoutEntityEdit& e) {
+                if (layout == "UI_BUTTON_ARROW_LEFT" || layout == "UI_BUTTON_ARROW_RIGHT") {
+                    if (e.name != "BTN_REGION") return false;
+                    // keep the hit area off the option rows
+                    const float inner = 2.0f * kArrowArtInsetX + kArrowArtW * scale;
+                    for (auto& p : e.points)
+                        if (p.x != 0.0f) p.x = std::copysign(inner, p.x);
+                    return true;
+                }
+                for (auto& p : e.points) {
+                    p.x *= scale;
+                    p.y = kArrowArtH * 0.5f + (p.y - kArrowArtH * 0.5f) * scale;
+                }
+                return true;
+            });
     }
-    return any;
+    return placed;
 }
 
 struct KillBreakdown {

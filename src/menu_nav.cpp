@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <utility>
 
 #include "config.h"
 #include "cpu.h"
@@ -14,6 +15,7 @@
 #include "menu_geometry.h"
 #include "menu_widget_safety.h"
 #include "menu_window_cache.h"
+#include "survival_mode.h"
 
 namespace menu_nav {
 
@@ -46,6 +48,7 @@ u32 g_focus = 0;          // highlighted button
 float g_fx = -1, g_fy = -1;  // its last centre
 int g_repick_tries = 0;   // frames spent waiting for the new page's rows
 int g_repick = 0;         // frames until the highlight is placed again (page turning)
+std::vector<std::string> g_want_focus;  // buttons to highlight next, in order of preference
 bool g_keyboard = false;  // highlight shown (a navigation key was used since the last mouse use)
 std::function<void(float, float)> g_tap;
 std::function<void()> g_quit;
@@ -290,7 +293,8 @@ std::vector<Button> usable() {
         }
         u32 sub = mem::r32(b.obj + 0x38);
         if (!mem::r8(b.obj + 0x24) || (sub && !mem::r8(sub + 0x54))) continue;  // disabled / hidden
-        // the options screens keep two invisible, inactive side arrows from the chapter-select layout
+        // the options screens' side arrows are for the mouse: Left / Right belong to the option rows, and
+        // Page Up / Down turn pages
         if (options && b.name.rfind("BTN_ARROW_", 0) == 0) continue;
         // title screen: invisible links to EA's other games / store
         if (b.name == "BTN_DS" || b.name == "BTN_EA") continue;
@@ -299,6 +303,12 @@ std::vector<Button> usable() {
         if (cx < 0 || cy < 0 || cx > g_screen_w || cy > g_screen_h) continue;  // off screen
         out.push_back(b);
     }
+    // Survival / Chapter Select: Left / Right past the cards turns the page, so the page arrows take the
+    // highlight only when every card on the page is locked
+    const auto starts = [](const Button& b, const char* prefix) { return b.name.rfind(prefix, 0) == 0; };
+    if (survival::select_screen_open() &&
+        std::any_of(out.begin(), out.end(), [&](const Button& b) { return starts(b, "BTN_CARD_"); }))
+        out.erase(std::remove_if(out.begin(), out.end(), [&](const Button& b) { return starts(b, "BTN_PAGE_"); }), out.end());
     // Quit is port artwork, not a guest widget. Use the same bottom-bar geometry
     // as its layout patch, and expose it only while the four main-menu buttons work.
     int main_buttons = 0;
@@ -481,6 +491,24 @@ std::string focused() {
     return b ? b->name : "";
 }
 void hide() { g_keyboard = false; }
+void request_focus(std::vector<std::string> names) {
+    if (g_keyboard) g_want_focus = std::move(names);
+}
+
+// Left / Right on Survival / Chapter Select: true if it was used to turn the page (or there is none that way),
+// false to move the highlight as usual.
+bool select_screen_step(const std::vector<Button>& v, const Button& cur, int dx) {
+    if (!survival::select_screen_open()) return false;
+    const auto is_card = [](const Button& b) { return b.name.rfind("BTN_CARD_", 0) == 0; };
+    if (is_card(cur)) {
+        const Button* n = step(v, cur, dx, 0, true);
+        if (n && is_card(*n)) return false;
+    } else if (cur.name.rfind("BTN_PAGE_", 0) != 0) {
+        return false;  // the bottom bar
+    }
+    survival::select_page(dx, dx < 0);
+    return true;
+}
 
 bool event(const SDL_Event& e, bool gameplay_active) {
     if (gameplay_active) {
@@ -507,6 +535,11 @@ bool event(const SDL_Event& e, bool gameplay_active) {
     default: return false;
     }
     if (page_dir != 0) {
+        if (survival::select_screen_open()) {
+            g_keyboard = true;
+            survival::select_page(page_dir);
+            return true;
+        }
         if (!patches::options_open()) return false;
         g_keyboard = true;
         if (patches::options_page(page_dir)) {
@@ -544,6 +577,7 @@ bool event(const SDL_Event& e, bool gameplay_active) {
         g_tap(cur->x + cur->w * 0.5f, cur->y + cur->h * 0.5f);
         return true;
     }
+    if (dx && cur && select_screen_step(v, *cur, dx)) return true;
     // left / right: stay in the row; at its end an options page turns, elsewhere move to the nearest
     // button that way
     const Button* n = step(v, *cur, dx, dy, dx != 0);
@@ -593,6 +627,12 @@ void frame(bool gameplay_active) {
     if (patches::options_turning()) return;
     if (g_repick > 0 && --g_repick > 0) return;
     auto v = usable();
+    for (const auto& name : std::exchange(g_want_focus, {})) {
+        const auto it = std::find_if(v.begin(), v.end(), [&](const Button& w) { return w.name == name; });
+        if (it == v.end()) continue;
+        set_focus(&*it);
+        break;
+    }
     const Button* b = find(v, g_focus);
     if (!b) {
         if (v.empty()) return;
