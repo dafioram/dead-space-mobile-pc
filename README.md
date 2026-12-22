@@ -1,8 +1,8 @@
 # Dead Space (2011 mobile) — native PC port
 
 An unofficial, fan-made port of EA / IronMonkey's 2011 Android game *Dead Space* (set between *Dead Space*
-and *Dead Space 2*) for Windows (x86-64), Linux (x86-64 and ARM64), and macOS (Apple Silicon, Legacy
-renderer). This project is a high-level
+and *Dead Space 2*) for Windows (x86-64), Linux (x86-64 and ARM64), and macOS (Apple Silicon, macOS 15+).
+This project is a high-level
 emulation (HLE) binary loader (often called an Android `.so` loader or compatibility wrapper), paired with
 the **dynarmic** CPU JIT and a custom PC enhancement layer built on SDL2 and desktop OpenGL — no full
 Android emulator needed. It runs the game's original 32-bit ARM code directly and includes patches to fix
@@ -21,15 +21,20 @@ which may be older; check the release notes and the included `BUILD_INFO.txt`.
 - Full keyboard + mouse and controller support
 - Game is complete
 - Surround sound audio
-- New Game+
+- New Game+, with an optional difficulty selector (`unlock_ng_plus_difficulty = 1` in `userdata/port_settings.ini`)
+- Chapter Select: replay any chapter a save has reached, without changing the save
+- **Survival Mode (beta)** and iPad HD textures, if you also own the iPad version: put its `.ipa` next to the
+  executable with your APK ([how to add it](docs/INSTALL.md#adding-your-game-files))
 - Checkpoint save system, and works with original saved games
 - Runs smoothly on low-end desktops
-- Windows (x86-64), Linux (x86-64 / ARM64), and macOS (Apple Silicon, Legacy renderer) support
-- Optional Native renderer: dynamic lights, shadows, ambient occlusion, bloom, anti-aliasing
+- Windows (x86-64), Linux (x86-64 / ARM64), and macOS (Apple Silicon, macOS 15+) support
+- Optional Native renderer (on by default on macOS): dynamic lights, shadows, ambient occlusion, bloom, anti-aliasing
 - Texture pack support in both Legacy and Native renderers (PNG and Reanimated HD KTX1 — see [docs/TEXTURE_PACKS.md](docs/TEXTURE_PACKS.md))
 - Higher frame rates, skippable cutscenes, Quit button, extended Options menu
 - In-game dev options (god mode, spawn enemies, level select, ...)
 - Many bug fixes and enhancements over the original
+
+Not in v1.4: the iPad version's Heavy Pulse Rifle. Support for it is planned for a later release.
 
 ## Install
 
@@ -62,8 +67,8 @@ chmod +x deadspace
 ./deadspace
 ```
 
-macOS builds run on Apple Silicon (M1–M4, macOS 15+) with SDL2 bundled in `lib/` (no Homebrew required) and
-use the Legacy renderer only for now. See [docs/MACOS_PLAYTEST.md](docs/MACOS_PLAYTEST.md) for macOS notes.
+macOS builds run on Apple Silicon (M1–M4, macOS 15+) with SDL2 bundled in `lib/` (no Homebrew required). They use
+an OpenGL 4.1 Core Profile with the Native renderer on by default; switch to Legacy with `F8` or in Options > Graphics. See [docs/MACOS_PLAYTEST.md](docs/MACOS_PLAYTEST.md) for macOS notes.
 
 The Windows binaries are not code-signed, so Windows or your antivirus may warn about an unknown
 publisher or report a false positive.
@@ -79,11 +84,11 @@ More detail (updating, uninstalling, portable mode, isolated APK testing, Linux 
 
 | Component | Legacy mode (minimum) | Native renderer (optional) |
 | --- | --- | --- |
-| **OS** | Windows 10/11 (64-bit), Linux x86-64 / ARM64 (Debian 12 / `glibc 2.36+`; 4/16/64 KiB ARM64 pages), or macOS 15+ (Apple Silicon) | Windows 10/11 (64-bit) or Linux x86-64 / ARM64 (not yet available on macOS) |
+| **OS** | Windows 10/11 (64-bit), Linux x86-64 / ARM64 (Debian 12 / `glibc 2.36+`; 4/16/64 KiB ARM64 pages), or macOS 15+ (Apple Silicon) | Same (on by default on macOS) |
 | **CPU** | Dual-core 64-bit x86-64 (~2.0 GHz+; SSE4.1/4.2 helpful for JIT) or ARM64 (ARMv8-A) | Same (quad-core recommended for high frame rates / HD texture decoding) |
 | **RAM** | 2 GB minimum (4 GB recommended; ~300–500 MB committed in practice, 4 GiB virtual address space reserved) | 4 GB recommended (more with HD texture packs) |
-| **GPU** | OpenGL 2.1 Compatibility Profile with FBO support (e.g. Intel HD 2000/3000, GeForce 8-series, Radeon HD 2000+, or software Mesa `llvmpipe` at lower resolution) | OpenGL 3.0+ Compatibility Profile (OpenGL 3.3–4.6 unlocks all Native effects) |
-| **Storage** | ~400 MB for imported stock assets (~750 MB with Reanimated HD pack), plus temporary space during APK import | Same |
+| **GPU** | OpenGL 2.1 Compatibility Profile with FBO support (e.g. Intel HD 2000/3000, GeForce 8-series, Radeon HD 2000+, or software Mesa `llvmpipe` at lower resolution); on macOS, OpenGL 4.1 Core Profile | OpenGL 3.0+ Compatibility Profile (OpenGL 3.3–4.6 unlocks all Native effects); on macOS, OpenGL 4.1 Core Profile |
+| **Storage** | ~400 MB for imported stock assets (~750 MB with Reanimated HD pack; about 850 MB more with an iPad IPA), plus temporary space during import | Same |
 | **Controller** | Optional (any SDL-supported gamepad) | Optional |
 
 ## Player guide

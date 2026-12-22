@@ -4,6 +4,7 @@ All IPA and APK fixtures are generated in temporary directories; no retail asset
 or real binaries are stored in Git.
 """
 import argparse
+import json
 from pathlib import Path
 import struct
 import subprocess
@@ -147,6 +148,33 @@ class IpaImportTests(unittest.TestCase):
         self.assertTrue((dest / "assets/published/data/level_index.sb").is_file())
         self.assertTrue((dest / "ios_assets/published/models/burst_rifle.bin").is_file())
         self.assertTrue((dest / "ios_assets/published_ipad2/textures/wall_spec.m3g").is_file())
+
+    def test_launcher_manifest_imports_both_and_can_skip_the_ipa(self):
+        """RecompLauncher drops an argument that holds a skipped optional input, so flag and file must be one argument."""
+        manifest = json.loads((Path(__file__).resolve().parents[1] / "recomplauncher.json").read_text(encoding="utf-8"))
+        ipa_input = next(i for i in manifest["inputs"] if i["formats"][0]["extensions"] == ["ipa"])
+        self.assertTrue(ipa_input["optional"])
+        apk, ipa = self.root / "my game.apk", self.root / "my game.ipa"
+        build_zip(apk, [("lib/armeabi/libDeadSpace.so", minimal_arm32_elf()), ("assets/published/sample", b"a")])
+        build_zip(ipa, valid_ipa_members())
+        placeholder = "{input:%s}" % ipa_input["id"]
+        for folder, picked in (("both", True), ("apk only", False)):
+            with self.subTest(folder):
+                data = self.root / folder
+                args = [a.replace("{input:game}", str(apk)).replace(placeholder, str(ipa)).replace("{data}", str(data))
+                        for a in manifest["prepare"]["args"] if picked or placeholder not in a]
+                r = self.run_cli(*args)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                for done in manifest["prepare"]["done"]:
+                    self.assertTrue(Path(done.replace("{data}", str(data))).is_file())
+                self.assertEqual((data / "gamedata/ios_assets").is_dir(), picked)
+
+    def test_one_argument_form_rejects_empty_and_duplicate_files(self):
+        dest = self.root / "gamedata"
+        for args in (["--ipa="], ["--apk="], ["--ipa=a.ipa", "--ipa", "b.ipa"], ["--ipa=a.ipa", "--ipa=b.ipa"]):
+            r = self.run_cli(*args, "--game-dir", str(dest), "--import-only")
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            self.assertFalse(dest.exists())
 
     def test_rejects_malformed_and_unsafe_ipas(self):
         cases = {

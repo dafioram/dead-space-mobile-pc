@@ -29,6 +29,12 @@ std::optional<int> import_cli(int argc, char* const argv[]) {
             auto& value = arg == "--apk" ? source : (arg == "--ipa" ? ipa_source : dest);
             if (!value.empty()) return usage("duplicate source/destination option");
             value = argv[++i];
+        } else if (arg.starts_with("--apk=") || arg.starts_with("--ipa=")) {
+            // one-argument form: launchers can leave out an optional file together with its flag
+            auto& value = arg.starts_with("--apk=") ? source : ipa_source;
+            if (!value.empty()) return usage("duplicate source/destination option");
+            value = arg.substr(6);
+            if (value.empty()) return usage("missing APK/IPA or game-directory value");
         } else return usage("only --apk, --ipa, --game-dir and --verbose are accepted with --import-only (no gameplay/debug flags)");
     }
     if ((source.empty() && ipa_source.empty()) || dest.empty())

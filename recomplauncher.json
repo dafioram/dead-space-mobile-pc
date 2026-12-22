@@ -12,13 +12,24 @@
       "formats": [
         { "type": "file", "extensions": ["apk"] }
       ]
+    },
+    {
+      "id": "dlc1",
+      "label": "Dead Space for iPad (IPA)",
+      "help": "Optional: your iPad copy of the game. Adds Survival Mode (beta) and iPad HD assets.",
+      "role": "dlc",
+      "optional": true,
+      "formats": [
+        { "type": "file", "extensions": ["ipa"] }
+      ]
     }
   ],
   "prepare": {
-    "label": "Importing game data from APK",
+    "label": "Importing game data",
     "program": ["deadspace.exe", "deadspace"],
     "args": [
       "--apk", "{input:game}",
+      "--ipa={input:dlc1}",
       "--game-dir", "{data}/gamedata",
       "--import-only"
     ],
