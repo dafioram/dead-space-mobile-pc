@@ -615,6 +615,7 @@ footer p{margin:.5rem 0}
       <li><a href="#controls">Controls</a></li>
       <li><a href="#saving">Saving</a></li>
       <li><a href="#ng-plus">New Game+</a></li>
+      <li><a href="#survival">Survival &amp; Chapter Select</a></li>
       <li><a href="#upgrades">Upgrades</a></li>
       <li><a href="#weapons">Weapons</a></li>
       <li><a href="#enemies">Enemies</a></li>
@@ -643,6 +644,7 @@ footer p{margin:.5rem 0}
       <button type="button" class="pill" data-filter="control" aria-pressed="false">Controls</button>
       <button type="button" class="pill" data-filter="saving" aria-pressed="false">Saving</button>
       <button type="button" class="pill" data-filter="ng-plus" aria-pressed="false">New Game+</button>
+      <button type="button" class="pill" data-filter="survival" aria-pressed="false">Survival &amp; Chapter Select</button>
       <button type="button" class="pill" data-filter="upgrade" aria-pressed="false">Upgrades</button>
       <button type="button" class="pill" data-filter="weapon" aria-pressed="false">Weapons</button>
       <button type="button" class="pill" data-filter="enemy" aria-pressed="false">Enemies</button>
@@ -1125,6 +1127,59 @@ footer p{margin:.5rem 0}
         <li><strong>Difficulty lock:</strong> The difficulty of New Game+ cannot be changed; it is locked to the difficulty selected for that slot. To choose a new one, set <code>unlock_ng_plus_difficulty = 1</code> in <code>userdata/port_settings.ini</code> while the game is closed.</li>
       </ul>
     </div>
+  </section>
+
+  <!-- 5b. Survival Mode & Chapter Select -->
+  <section class="guide-section" id="survival" data-section="survival" aria-labelledby="survival-heading">
+    <h2 id="survival-heading">Survival Mode (Beta) &amp; Chapter Select</h2>
+    <p class="note">Both are under <strong>Play</strong>, after you pick a save slot (v1.4+). Survival Mode needs the assets of the iPad version: <a href="https://github.com/dafioram/dead-space-mobile-pc/blob/main/docs/INSTALL.md#adding-your-game-files">put your iPad IPA next to the game</a>. Chapter Select works with the Android APK alone.</p>
+    <ul class="cards" id="survival-list">
+      <li class="card" data-kind="survival">
+        <details open>
+          <summary><span class="title-text">Survival Mode</span> <span class="meta">4 arenas · 2 modes · beta</span></summary>
+          <div class="body">
+            <p>The iPad version's extra mode: hold out against waves of Necromorphs in one of four arenas: <strong>Miner Threat</strong>, <strong>The Boom Room</strong>, <strong>Waterworks</strong> and <strong>No Pressure</strong>. All four are open from the start.</p>
+            <dl class="dl-box">
+              <div class="dl-row">
+                <dt>Endless</dt>
+                <dd>Survive as long as you can; it ends when you die. Your best time and best total are kept for each arena.</dd>
+              </div>
+              <div class="dl-row">
+                <dt>5 Minutes to Kill</dt>
+                <dd>Score as much as you can against the clock. Every kill adds a little time, and a Brute adds a lot. Your best total is kept for each arena.</dd>
+              </div>
+            </dl>
+            <p><strong>Your gear:</strong> you bring the weapons and upgrades of the save slot you picked. An empty slot gets a starter loadout.</p>
+          </div>
+        </details>
+      </li>
+
+      <li class="card" data-kind="survival">
+        <details open>
+          <summary><span class="title-text">Survival Credits for Story</span> <span class="meta">Kill streaks · Brutes</span></summary>
+          <div class="body">
+            <p>Killing several enemies in quick succession earns bonus Credits, and so does every Brute. They are set aside for the save slot you picked and added to your Credits the next time you load its Story.</p>
+            <ul class="bullets">
+              <li>Longer streaks pay much more, but a streak ends after a few seconds without a kill.</li>
+              <li>Apart from these Credits, Survival Mode does not touch your Story progress.</li>
+            </ul>
+          </div>
+        </details>
+      </li>
+
+      <li class="card" data-kind="survival">
+        <details open>
+          <summary><span class="title-text">Chapter Select</span> <span class="meta">Replay any chapter reached</span></summary>
+          <div class="body">
+            <p>Replay a chapter with your current weapons and upgrades. Nothing you do in the replay is saved, and you return to the main menu when the chapter ends.</p>
+            <ul class="bullets">
+              <li><strong>Unlocking chapters:</strong> every chapter up to the one your save slot has reached is open. Finishing the game opens all 12.</li>
+              <li><strong>Per save slot:</strong> the slot you pick decides what is open. An empty slot has none.</li>
+            </ul>
+          </div>
+        </details>
+      </li>
+    </ul>
   </section>
 
   <!-- 6. Upgrades -->
