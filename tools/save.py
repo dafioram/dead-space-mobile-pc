@@ -317,7 +317,7 @@ def check_save(save, kind):
         yield from check_player(player, purchases)
     if level in LEVELS:
         yield from check_progress(level, misc, player)
-    elif level or not misc.get("gameCompleted"):  # a finished game has no level until New Game+ is started
+    elif level or not misc.get("gameCompleted"):  # empty in a finished game until New Game+ is started
         yield IMPOSSIBLE, "unknown level %r" % level
 
 

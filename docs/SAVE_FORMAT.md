@@ -78,7 +78,8 @@ Names are exactly as stored. Meanings are what the key name and the game's own f
   `objectives`, `triggers`, `misc`.
 - `current_level`: `level_id` (string, for example `03_water_02`), `savetype` (`new_level` or `checkpoint`; other values
   **unknown**), `next_actor_id` (counter behind the generated actor names `uan_NNNN`), `cheat_game` (1 when the game was started by a
-  debug option such as a level jump), `demo_game`. A finished game has no `level_id` until New Game+ is started.
+  debug option such as a level jump), `demo_game`. In a finished game `level_id` is an empty
+  string until New Game+ is started (`markLevelEnd` writes the next level, and there is none).
 - `misc`: `difficulty` (string; `SOFT` seen in saves; `SaveGame::getDifficultyString` / `getDifficulty` in the game
   library map `-1=NONE`, `0=NORMAL` (Medium), `1=HARD`, `2=SOFT` (Easy), `3=DIFF_NIGHT` (Nightmare) — see
   [DIFFICULTY_AND_HEALTH.md](DIFFICULTY_AND_HEALTH.md)), `time` and `level_time` (int32 milliseconds;

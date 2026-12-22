@@ -67,7 +67,7 @@ def full_save(kind="checkpoint", level="03_water_02", player=(), misc=(), weapon
              "plus": (9, 0)}
     for key, value in dict(misc).items():
         facts[key] = (facts[key][0], value)
-    current = [("cheat_game", 9, cheat), ("savetype", 13, kind)] + ([("level_id", 13, level)] if level else [])
+    current = [("cheat_game", 9, cheat), ("savetype", 13, kind)] + ([] if level is None else [("level_id", 13, level)])
     db.put(root, 1, db.dict_body([
         ("player", 15, person), ("current_level", 15, db.add(1, db.dict_body(current))),
         ("misc", 15, db.add(1, db.dict_body([(key, typ, value) for key, (typ, value) in facts.items()]))),
@@ -143,7 +143,7 @@ class SaveTest(unittest.TestCase):
         self.write("settings.sb", settings(1, 0, 0))
         self.write("00_CheckpointSave.sb", slot_save("05_tube_01", 9000000, other_gun=1))
         self.assertRegex(self.run_tool()[1], r"1  Chapter 10 +05_tube_01 +Hard +2h 30m\n")
-        self.write("00_CheckpointSave.sb", full_save(level=None, misc={"gameCompleted": 1}))
+        self.write("00_CheckpointSave.sb", full_save(level="", misc={"gameCompleted": 1}))
         self.assertRegex(self.run_tool()[1], r"1  Finished +Hard +1h 06m\n")
 
     def test_accepts_the_folder_with_the_files_and_changes_nothing(self):
@@ -178,7 +178,8 @@ class SaveTest(unittest.TestCase):
         self.checked()
         self.checked(bench={5: ["HP1", "BLANK1", "BLANK2", "HP2"]}, player={"upgrade_level_health": 2, "hp": 250.0})
         self.checked(level="01_gov_02", misc={"plus": 1, "gameCompleted": 1}, weapons={"corer": (1, 1, 0)})  # New Game+
-        self.checked(level=None, misc={"gameCompleted": 1})  # finished, New Game+ not started yet
+        self.checked(level="", misc={"gameCompleted": 1})  # finished, New Game+ not started yet
+        self.checked(level=None, misc={"gameCompleted": 1})
         self.checked(level="02_mines_01", weapons={"linegun": (0, 0, 0)})
 
     def test_check_finds_impossible_values(self):
@@ -192,6 +193,7 @@ class SaveTest(unittest.TestCase):
         self.checked("credits is negative", credits=-1)
         self.checked("unknown level '99_x'", level="99_x")
         self.checked("unknown level None", level=None)
+        self.checked("unknown level ''", level="")
         self.checked("unknown difficulty 'HARDER'", misc={"difficulty": "HARDER"})
         self.checked("never finished", misc={"plus": 1})
 
