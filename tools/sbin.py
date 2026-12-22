@@ -3,7 +3,8 @@
 game's own save files (settings.sb, AchievementsSave.sb, NN_CheckpointSave.sb, NN_LevelSave.sb).
 
 usage:
-  sbin.py FILE [LAYOUT_ID]                list the layouts of layouts.xml.sb (the original behaviour)
+  sbin.py FILE [LAYOUT_ID] [--tree] [--anchors] [--grep REGEX]   inspect layouts.xml.sb (file or .ipa)
+  sbin.py layouts-diff A B [LAYOUT_ID] [--grep REGEX]            diff two layouts.xml.sb files (or .ipa)
   sbin.py dump FILE [PATH] [--types] [--ids]   print the decoded tree (or one subtree)
   sbin.py diff A [B] [--types]            semantic diff of files or dirs (default: .bak against current)
   sbin.py verify FILE... [--coverage] [--strict]   check hashes, lengths, references, types and unexplained bytes
@@ -38,6 +39,7 @@ import os
 import re
 import struct
 import sys
+import zipfile
 
 TYPE_SIZE = {1: 1, 2: 1, 3: 2, 4: 2, 5: 4, 6: 4, 7: 8, 8: 8, 9: 1, 10: 4, 11: 8, 12: 2, 13: 2, 15: 4, 17: 4,
              18: 4, 19: 4, 20: 2}
@@ -143,26 +145,238 @@ class SBin:
         return "kind%d" % kind, None
 
 
-def layouts_main(argv):
-    """sbin.py FILE [LAYOUT_ID]: list the layouts of layouts.xml.sb (the original behaviour)."""
-    with open(argv[0], "rb") as f:
-        db = SBin(f.read())
-    want = argv[1] if len(argv) > 1 else None
+def split_archive_spec(spec):
+    """Split 'path/to/app.ipa:internal/member' safely (preserving Windows drive letters like C:\\)."""
+    m = re.search(r"\.(ipa|zip):", spec, re.I)
+    if m:
+        split_at = m.end() - 1
+        return spec[:split_at], spec[split_at + 1:]
+    return spec, None
+
+
+def read_sbin_bytes(spec, default_member=None):
+    """Read raw SBIN bytes from a file path, 'archive.ipa:member', or a bare .ipa/.zip archive."""
+    arch_path, member = split_archive_spec(spec)
+    if member is not None or (default_member and arch_path.lower().endswith((".ipa", ".zip"))):
+        try:
+            with zipfile.ZipFile(arch_path, "r") as z:
+                names = z.namelist()
+                target = member
+                if target is None:
+                    cands = [n for n in names if n.lower().endswith("/" + default_member.lower()) or n.lower() == default_member.lower()]
+                    if not cands:
+                        raise Problem("%s: no member matching %r" % (arch_path, default_member))
+                    cands.sort(key=lambda n: ("layoutdata" not in n.lower(), len(n)))
+                    target = cands[0]
+                elif target not in names:
+                    # Allow shorthand basename match inside archive
+                    cands = [n for n in names if n.lower().endswith("/" + target.lower()) or n.lower() == target.lower()]
+                    if not cands:
+                        raise Problem("%s: member %r not found" % (arch_path, target))
+                    cands.sort(key=len)
+                    target = cands[0]
+                return z.read(target)
+        except (OSError, zipfile.BadZipFile) as e:
+            raise Problem("cannot read %s: %s" % (spec, e))
+    try:
+        with open(spec, "rb") as f:
+            return f.read()
+    except OSError as e:
+        raise Problem("cannot read %s: %s" % (spec, e.strerror or e))
+
+
+def _format_vertices(verts, show_anchors=False):
+    parts = []
+    for v in verts:
+        ax = v.get("anchorx", 0.0)
+        ay = v.get("anchory", 0.0)
+        if show_anchors or ax != 0.0 or ay != 0.0:
+            parts.append("(%g,%g a=%g,%g)" % (v["x"], v["y"], ax, ay))
+        else:
+            parts.append("(%g,%g)" % (v["x"], v["y"]))
+    return " ".join(parts)
+
+
+def _load_layouts_map(db):
+    """Return ordered list of (obj_idx, layout_id, layout_dict) and lookup dict layout_id -> (obj_idx, layout_dict)."""
+    ordered = []
+    by_id = {}
     for i in range(len(db.ohdr)):
         kind, _ = db.obj(i)
         if kind != 0:
             continue
         name, o = db.read_object(i)
-        if name != "Layout" or (want and o["layoutId"] != want):
+        if name != "Layout":
             continue
-        print("Layout #%d %s" % (i, o["layoutId"]))
-        if want:
-            for e in db.read_array(o["entities"][1]):
-                verts = db.read_array(e["vertices"][1]) if e["vertices"][1] >= 0 else []
-                vs = " ".join("(%g,%g)" % (v["x"], v["y"]) for v in verts)
-                print("  %-28s type=%-14s str=%-22s layout=%-22s img=%s w=%g h=%g flags=%d vis=%d %s" % (
-                    e["entityName"], e["type"], e["stringId"], e["layout"], e["image"], e["width"], e["height"],
-                    e["flags"], e["isVisible"], vs))
+        lid = o["layoutId"]
+        ordered.append((i, lid, o))
+        by_id[lid] = (i, o)
+    return ordered, by_id
+
+
+def _layout_entities(db, layout_obj):
+    arr_ref = layout_obj["entities"][1]
+    if arr_ref < 0:
+        return []
+    out = []
+    for e in db.read_array(arr_ref):
+        v_ref = e["vertices"][1]
+        verts = db.read_array(v_ref) if v_ref >= 0 else []
+        out.append((e, verts))
+    return out
+
+
+def _print_layout_entities(db, layout_id, by_id, indent=1, tree=False, show_anchors=False, stack=None):
+    if layout_id not in by_id:
+        print("%s(missing layout %s)" % ("  " * indent, layout_id))
+        return
+    stack = set() if stack is None else set(stack)
+    stack.add(layout_id)
+    _, lo = by_id[layout_id]
+    pad = "  " * indent
+    for e, verts in _layout_entities(db, lo):
+        vs = _format_vertices(verts, show_anchors=show_anchors)
+        print("%s%-28s type=%-14s str=%-22s layout=%-22s img=%s w=%g h=%g flags=%d vis=%d %s" % (
+            pad, e["entityName"], e["type"], e["stringId"], e["layout"], e["image"], e["width"], e["height"],
+            e["flags"], e["isVisible"], vs))
+        if tree and e["layout"] and e["layout"] != layout_id and (e["type"] == "SUBLAYOUT" or e["layout"] in by_id):
+            sub_id = e["layout"]
+            if sub_id in stack:
+                print("%s  (cycle -> %s)" % (pad, sub_id))
+            else:
+                print("%s  [SUBLAYOUT %s]" % (pad, sub_id))
+                _print_layout_entities(db, sub_id, by_id, indent=indent + 2, tree=True,
+                                       show_anchors=show_anchors, stack=stack)
+
+
+def layouts_main(argv):
+    """sbin.py FILE [LAYOUT_ID] [--tree] [--anchors] [--grep REGEX]: inspect layouts.xml.sb."""
+    tree = False
+    show_anchors = False
+    grep_pat = None
+    pos = []
+    it = iter(argv)
+    for a in it:
+        if a == "--tree":
+            tree = True
+        elif a == "--anchors":
+            show_anchors = True
+        elif a == "--grep":
+            grep_pat = next(it, None)
+            if not grep_pat:
+                raise Problem("--grep requires a pattern")
+        else:
+            pos.append(a)
+    if not pos:
+        print(__doc__)
+        return 0
+    raw = read_sbin_bytes(pos[0], default_member="layouts.xml.sb")
+    db = SBin(raw)
+    want = pos[1] if len(pos) > 1 else None
+    rx = re.compile(grep_pat, re.I) if grep_pat else None
+    ordered, by_id = _load_layouts_map(db)
+    for i, lid, _o in ordered:
+        if want and lid != want:
+            continue
+        if rx and not rx.search(lid or ""):
+            continue
+        print("Layout #%d %s" % (i, lid))
+        if want or tree:
+            _print_layout_entities(db, lid, by_id, indent=1, tree=tree, show_anchors=show_anchors)
+    return 0
+
+
+def _entity_key(e, counts):
+    base = (e["entityName"], e["type"])
+    n = counts.get(base, 0)
+    counts[base] = n + 1
+    return base if n == 0 else (base[0], base[1], n)
+
+
+def _diff_entity_fields(ea, va, eb, vb):
+    diffs = []
+    for k in ("stringId", "layout", "image", "font", "align", "width", "height", "flags", "isVisible"):
+        if k in ea or k in eb:
+            xa, xb = ea.get(k), eb.get(k)
+            if xa != xb:
+                diffs.append("%s: %r -> %r" % (k, xa, xb))
+    fa = [(v["x"], v["y"], v.get("anchorx", 0.0), v.get("anchory", 0.0)) for v in va]
+    fb = [(v["x"], v["y"], v.get("anchorx", 0.0), v.get("anchory", 0.0)) for v in vb]
+    if fa != fb:
+        diffs.append("verts: %s -> %s" % (_format_vertices(va, show_anchors=True), _format_vertices(vb, show_anchors=True)))
+    return diffs
+
+
+def cmd_layouts_diff(args):
+    dba = SBin(read_sbin_bytes(args.a, default_member="layouts.xml.sb"))
+    dbb = SBin(read_sbin_bytes(args.b, default_member="layouts.xml.sb"))
+    ord_a, map_a = _load_layouts_map(dba)
+    ord_b, map_b = _load_layouts_map(dbb)
+    rx = re.compile(args.grep, re.I) if args.grep else None
+
+    def keep(lid):
+        if args.layout_id and lid != args.layout_id:
+            return False
+        if rx and not rx.search(lid or ""):
+            return False
+        return True
+
+    ids_a = [lid for _, lid, _ in ord_a if keep(lid)]
+    ids_b = [lid for _, lid, _ in ord_b if keep(lid)]
+    set_a, set_b = set(ids_a), set(ids_b)
+
+    only_b = [lid for lid in ids_b if lid not in set_a]
+    only_a = [lid for lid in ids_a if lid not in set_b]
+    shared = [lid for lid in ids_b if lid in set_a]
+
+    if only_b:
+        print("=== Layouts only in B (%d) ===" % len(only_b))
+        for lid in only_b:
+            ents = _layout_entities(dbb, map_b[lid][1])
+            print("  + %s (%d entities)" % (lid, len(ents)))
+        print()
+
+    if only_a:
+        print("=== Layouts only in A (%d) ===" % len(only_a))
+        for lid in only_a:
+            ents = _layout_entities(dba, map_a[lid][1])
+            print("  - %s (%d entities)" % (lid, len(ents)))
+        print()
+
+    changed = []
+    for lid in shared:
+        ca, cb = {}, {}
+        ea_map = {_entity_key(e, ca): (e, v) for e, v in _layout_entities(dba, map_a[lid][1])}
+        eb_map = {_entity_key(e, cb): (e, v) for e, v in _layout_entities(dbb, map_b[lid][1])}
+        lines = []
+        for k, (eb, vb) in eb_map.items():
+            if k not in ea_map:
+                lines.append("    + %-26s type=%-12s str=%s img=%s layout=%s %s" % (
+                    eb["entityName"], eb["type"], eb["stringId"], eb["image"], eb["layout"],
+                    _format_vertices(vb)))
+            else:
+                ea, va = ea_map[k]
+                fdiffs = _diff_entity_fields(ea, va, eb, vb)
+                if fdiffs:
+                    lines.append("    ~ %-26s %s" % (eb["entityName"], "; ".join(fdiffs)))
+        for k, (ea, va) in ea_map.items():
+            if k not in eb_map:
+                lines.append("    - %-26s type=%-12s str=%s img=%s layout=%s" % (
+                    ea["entityName"], ea["type"], ea["stringId"], ea["image"], ea["layout"]))
+        if lines:
+            changed.append((lid, lines))
+
+    if changed:
+        print("=== Changed layouts (%d of %d shared) ===" % (len(changed), len(shared)))
+        for lid, lines in changed:
+            print("  %s:" % lid)
+            for l in lines:
+                print(l)
+        print()
+
+    print("Summary: %d shared (%d changed), %d only in A, %d only in B" % (
+        len(shared), len(changed), len(only_a), len(only_b)))
+    return 1 if (only_a or only_b or changed) else 0
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1036,12 +1250,17 @@ def load(path):
         raise Problem("cannot parse %s as SBIN (%s)" % (path, e))
 
 
-COMMANDS = {"dump", "diff", "verify", "census", "set"}
+COMMANDS = {"dump", "diff", "verify", "census", "set", "layouts-diff"}
 
 
 def build_parser():
     ap = argparse.ArgumentParser(prog="sbin.py", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("layouts-diff", help="diff layouts, entities, and anchored vertices between two layouts.xml.sb files")
+    p.add_argument("a", help="first layouts.xml.sb (file, archive.ipa:member, or .ipa)")
+    p.add_argument("b", help="second layouts.xml.sb (file, archive.ipa:member, or .ipa)")
+    p.add_argument("layout_id", nargs="?", help="optional single Layout ID to compare")
+    p.add_argument("--grep", help="compare only Layout IDs matching REGEX")
     p = sub.add_parser("dump", help="print the decoded tree")
     p.add_argument("file")
     p.add_argument("path", nargs="?")
@@ -1075,11 +1294,21 @@ def main(argv=None):
         print(__doc__)
         return 0
     if argv[0] not in COMMANDS:
-        layouts_main(argv)
-        return 0
+        try:
+            return layouts_main(argv)
+        except Problem as e:
+            print("error: %s" % e, file=sys.stderr)
+            return 2
     args = build_parser().parse_args(argv)
     try:
-        return {"dump": cmd_dump, "diff": cmd_diff, "verify": cmd_verify, "census": cmd_census, "set": cmd_set}[args.cmd](args)
+        return {
+            "dump": cmd_dump,
+            "diff": cmd_diff,
+            "verify": cmd_verify,
+            "census": cmd_census,
+            "set": cmd_set,
+            "layouts-diff": cmd_layouts_diff,
+        }[args.cmd](args)
     except Problem as e:
         print("error: %s" % e, file=sys.stderr)
         return 2
