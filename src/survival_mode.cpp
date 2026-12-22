@@ -3657,6 +3657,7 @@ void game_frame(u32 world, u32 player) {
         std::vector<std::pair<std::size_t, float>> in_range;
         std::vector<std::pair<std::size_t, float>> far_fallback;
         std::vector<std::pair<std::size_t, float>> any_fallback;
+        bool farther_zone_busy = false;
     };
 
     std::vector<WavePool> wave_pools;
@@ -3693,11 +3694,13 @@ void game_frame(u32 world, u32 player) {
             const u32 cur_enemy = mem::r32(c.addr + kSpawnZoneCurrentEnemyOffset);
             const bool is_idle = (state == static_cast<u32>(SpawnZoneState::Idle) ||
                                   state == static_cast<u32>(SpawnZoneState::Finished));
-            if (!is_idle || cur_enemy != 0) continue;  // currently busy spawning
-
             const objs::Vec3 zpos = objs::pos(c.addr);
             const float dx = zpos.x - ppos.x, dy = zpos.y - ppos.y, dz = zpos.z - ppos.z;
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (!is_idle || cur_enemy != 0) {  // currently busy spawning
+                if (dist >= survival_core::kPreferredMinSpawnDist) wp.farther_zone_busy = true;
+                continue;
+            }
             switch (survival_core::classify_spawn_distance(dist, c.rmin, c.rmax)) {
             case survival_core::SpawnPoolTier::PreferredInRange:
                 wp.preferred_in_range.push_back({ci, dist});
@@ -3721,7 +3724,8 @@ void game_frame(u32 world, u32 player) {
 
     // Pass 1: pick the first due wave that has an idle zone in the preferred 7..22 m combat band.
     // Pass 2: otherwise pick from the nearest-distance band (+8 m slack) of the top due wave, skipping
-    // zones closer than 7 m when the chosen tier has a farther one.
+    // zones closer than 7 m when any tier has a farther one. A wave with only closer zones free waits
+    // for a busy farther one and lets the next due wave go first.
     const CandidateZone* chosen = nullptr;
     std::size_t chosen_wi = 0;
     float chosen_dist = 0.0f;
@@ -3735,22 +3739,30 @@ void game_frame(u32 world, u32 player) {
             break;
         }
     }
-    if (!chosen && !wave_pools.empty()) {
-        const auto& wp = wave_pools.front();
-        const auto& pool = !wp.in_range.empty()
-                               ? wp.in_range
-                               : (!wp.far_fallback.empty() ? wp.far_fallback : wp.any_fallback);
-        std::vector<float> dists;
-        dists.reserve(pool.size());
-        for (const auto& entry : pool) dists.push_back(entry.second);
+    for (const auto& wp : wave_pools) {
+        if (chosen) break;
+        const auto distances = [](const std::vector<std::pair<std::size_t, float>>& zones) {
+            std::vector<float> out;
+            out.reserve(zones.size());
+            for (const auto& zone : zones) out.push_back(zone.second);
+            return out;
+        };
+        const auto tier = survival_core::select_fallback_tier(distances(wp.in_range), distances(wp.far_fallback),
+                                                              distances(wp.any_fallback));
+        const auto& pool = tier == survival_core::SpawnPoolTier::InRange       ? wp.in_range
+                           : tier == survival_core::SpawnPoolTier::FarFallback ? wp.far_fallback
+                                                                               : wp.any_fallback;
+        const std::vector<float> dists = distances(pool);
         const auto band = survival_core::select_nearest_band_indices(
             dists, survival_core::kFallbackNearestSlackMeters, survival_core::kPreferredMinSpawnDist);
-        if (!band.empty()) {
-            const std::size_t pick = band[std::uniform_int_distribution<std::size_t>(0, band.size() - 1)(g_rng)];
-            chosen = &wp.cands[pool[pick].first];
-            chosen_dist = pool[pick].second;
-            chosen_wi = wp.wi;
+        if (band.empty()) continue;
+        if (survival_core::should_wait_for_farther_zone(dists[band.front()], wp.farther_zone_busy, alive_enemies)) {
+            continue;
         }
+        const std::size_t pick = band[std::uniform_int_distribution<std::size_t>(0, band.size() - 1)(g_rng)];
+        chosen = &wp.cands[pool[pick].first];
+        chosen_dist = pool[pick].second;
+        chosen_wi = wp.wi;
     }
     if (chosen) {
         // Re-assert idle + reusable flags before spawning so the zone always resets cleanly.

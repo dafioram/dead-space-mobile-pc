@@ -713,6 +713,31 @@ void test_survival_ai_pathing_and_spawn_helpers() {
         const auto close = survival_core::select_nearest_band_indices({5.0f, 1.5f}, 8.0f, 7.0f);
         require(close.size() == 2, "close zones are still used when nothing farther exists");
     }
+    {
+        // Boom Room: the only idle zone within its 20 m range is beside the player, others wait at 22 m
+        using Tier = survival_core::SpawnPoolTier;
+        const std::vector<float> beside = {1.1f}, away = {4.0f, 22.0f, 45.0f}, none;
+        require(survival_core::classify_spawn_distance(1.1f, 0.0f, 20.0f) == Tier::InRange &&
+                    survival_core::classify_spawn_distance(22.0f, 0.0f, 20.0f) == Tier::FarFallback,
+                "Boom Room zones split at 20 m");
+        require(survival_core::select_fallback_tier(beside, away, none) == Tier::FarFallback,
+                "point-blank in-range zone gives way to a farther fallback zone");
+        const auto band = survival_core::select_nearest_band_indices(away, 8.0f, 7.0f);
+        require(band.size() == 1 && band[0] == 1, "22 m zone is picked over the 1.1 m one");
+        require(survival_core::select_fallback_tier({1.1f, 24.0f}, away, none) == Tier::InRange,
+                "in-range tier is kept when it has a zone past 7 m");
+        require(survival_core::select_fallback_tier(beside, {3.0f}, none) == Tier::InRange,
+                "point-blank zone is still used when no tier has a farther one");
+        require(survival_core::select_fallback_tier(none, {3.0f}, {1.5f}) == Tier::FarFallback &&
+                    survival_core::select_fallback_tier(none, none, {1.5f}) == Tier::AnyFallback,
+                "empty tiers are skipped in order");
+        require(survival_core::should_wait_for_farther_zone(1.1f, true, 2),
+                "wave waits when only a point-blank zone is free and a farther one is busy");
+        require(!survival_core::should_wait_for_farther_zone(1.1f, true, 0) &&
+                    !survival_core::should_wait_for_farther_zone(1.1f, false, 2) &&
+                    !survival_core::should_wait_for_farther_zone(7.0f, true, 2),
+                "wave does not wait with no enemies alive, no farther zone, or a zone past 7 m");
+    }
 
     // Upper-twin ceiling node detection + component propagation (catches un-twinned dspathnode_147)
     const std::vector<survival_core::PathNodePos> nodes = {

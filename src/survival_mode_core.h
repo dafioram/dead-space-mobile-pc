@@ -284,6 +284,30 @@ inline std::vector<std::size_t> select_nearest_band_indices(const std::vector<fl
     return out;
 }
 
+// Chooses which fallback tier to spawn from, given the zone distances in each. The order is InRange,
+// FarFallback, AnyFallback, but a tier whose zones are all closer than `min_dist` is passed over while a
+// later one has a farther zone. The Boom Room's zones only count as in range within 20 m, so the sole
+// idle one could be 1 m from the player with others waiting at 21 m and beyond.
+inline SpawnPoolTier select_fallback_tier(const std::vector<float>& in_range, const std::vector<float>& far_fallback,
+                                          const std::vector<float>& any_fallback,
+                                          float min_dist = kPreferredMinSpawnDist) {
+    const auto far_enough = [&](const std::vector<float>& tier) {
+        return std::any_of(tier.begin(), tier.end(), [&](float d) { return d >= min_dist; });
+    };
+    if (far_enough(in_range)) return SpawnPoolTier::InRange;
+    if (far_enough(far_fallback)) return SpawnPoolTier::FarFallback;
+    if (far_enough(any_fallback)) return SpawnPoolTier::AnyFallback;
+    if (!in_range.empty()) return SpawnPoolTier::InRange;
+    return far_fallback.empty() ? SpawnPoolTier::AnyFallback : SpawnPoolTier::FarFallback;
+}
+
+// A zone stays busy for several seconds after a spawn, so all the farther ones can be in use at once. The
+// wave then waits for one of them instead of spawning beside the player, unless no enemies are left alive.
+inline bool should_wait_for_farther_zone(float nearest_pick_dist, bool farther_zone_busy, int alive_enemies,
+                                         float min_dist = kPreferredMinSpawnDist) {
+    return nearest_pick_dist < min_dist && farther_zone_busy && alive_enemies > 0;
+}
+
 // Per-kill time bonus in milliseconds for 5 Minutes to Kill (EA iPad Tweaks / GameObject::GetObjectSurvivalTimePlus).
 inline constexpr int kTimedKillBonusSwarmMs = 500;
 inline constexpr int kTimedKillBonusStandardMs = 1000;
