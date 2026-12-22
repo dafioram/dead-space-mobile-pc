@@ -11,7 +11,7 @@ build their own databases.
 | File | What it holds |
 |---|---|
 | `settings.sb` | Port/game settings and which of the three profile slots are in use. |
-| `AchievementsSave.sb` | Lifetime statistics, 40 achievement flags and 22 per-level records. No slot number: profile-wide. |
+| `AchievementsSave.sb` | Lifetime statistics, 40 achievement flags and one record per level (22, or 26 with the iPad Survival arenas). No slot number: profile-wide. |
 | `NN_LevelSave.sb` | The state at the start of a level (`savetype` is `new_level`). `NN` is the slot, 00..02. |
 | `NN_CheckpointSave.sb` | The state at the last checkpoint (`savetype` is `checkpoint`); adds the actor and objective records. |
 
@@ -60,7 +60,7 @@ All four files use the same container as `layouts.xml.sb`; `tools/sbin.py` docum
   (1, 7, 8, ... 12 entries). The game reallocated the object each time a statistic was first recorded and never
   compacted the file. The order of the newest keys is the order they first happened. The level and checkpoint saves and the
   settings are compacted (`SaveGame::compact`).
-- `AchievementsSave.sb` also has 66 objects nothing points to: 3 per level entry, 22 entries. This is a retail bug in
+- `AchievementsSave.sb` also has 66 objects nothing points to: 3 per level entry, 22 entries (78 with 26 entries). This is a retail bug in
   `AchievementData::saveData` (`0x1fe600`): its nested `level` (`0..21`) / `difficulty` (`0..3`) loop writes all 4
   `{level, difficulty, complete}` objects into the same array slot `levelCompletes[level]` instead of appending,
   overwriting `difficulty` `0`, `1`, and `2` with `3` (`DIFF_NIGHT`) and leaving `22 × 3 = 66` orphaned objects behind.
@@ -105,14 +105,38 @@ Names are exactly as stored. Meanings are what the key name and the game's own f
 - Counters, int32 each: `kinesisHits`, `limbDismemberments`, `powerNodesFound`, `meleeKills`, `creditsSpent`, `grabBreaks`,
   and arrays `enemyKills`, `enemyHits`, `enemyStomps`, `enemyDecapitations` (9 slots, indexed by the game's `EnemyType`)
   and `weaponHits`, `weaponKills` (7 slots, `WeaponType`). The register calls are `AchievementData::registerKill`,
-  `registerHit`, `registerStompKill`, `registerDecapitation`, ... **Unknown:** which index is which enemy or weapon.
+  `registerHit`, `registerStompKill`, `registerDecapitation`, ... Gun and Stasis
+  hits count once per enemy and weapon, not per shot; every saw hit counts.
+- Index tables, **sure** (`getEnemyType` / `getWeaponType` of each class; they also fit a real file):
+
+  | Index | `WeaponType` | `EnemyType` |
+  |---|---|---|
+  | 0 | none: not counted | not counted: Brute, Swarm and the boss |
+  | 1 | Stasis | Lurker |
+  | 2 | Plasma Saw (kills include severing a limb to break a grab) | - |
+  | 3 | Plasma Cutter | Slasher |
+  | 4 | Ripper | - |
+  | 5 | Line Gun | Pregnant |
+  | 6 | Corer | - |
+  | 7 | | Exploder |
+  | 8 | | - |
+
+  No enemy returns 2, 4, 6 or 8; Enhanced enemies share the number of the normal ones. **Inferred:** those were meant
+  for the Enhanced versions.
+- `enemyHits` and `weaponHits` **overlap**, a retail bug: in memory `enemyHits` (`AchievementData + 0xa0`) has room for 7
+  counters but is used and saved as 9, so its last two are `weaponHits[0]` and `[1]` (`+0xbc`). In every file
+  `enemyHits[7]` = `weaponHits[0]` = Exploder hits, and `enemyHits[8]` = `weaponHits[1]` = Stasis hits. No achievement is
+  affected: the only ones that count hits are the three Stasis ones (`weaponHits[1]`), and no enemy adds to that slot. The
+  kill counters do not overlap.
 - `levelCompletes`: in memory (`AchievementData::loadAchievementList`, `0x203090`), a `22 × 4` boolean table sized to
   `MapIndexData` (17 campaign maps `0..16` plus 5 non-campaign entries) by the 4 `SaveGame::Difficulty` indices
   (`0=NORMAL`, `1=HARD`, `2=SOFT`, `3=DIFF_NIGHT`), updated by `markLevelCompleted(level, difficulty)`. On disk, the
   retail `AchievementData::saveData` bug above overwrites each `levelCompletes[level]` slot with each difficulty in
   turn, leaving 22 referenced records all with `difficulty = 3` (`DIFF_NIGHT`) and 66 unreferenced objects for
-  difficulties `0..2`. Unlocked achievements are unaffected across restarts because they evaluate while the table is
-  in memory and persist separately in `achievementCompletes`.
+  difficulties `0..2`. With the iPad Survival arenas the level index has 4 more levels, so there are 26 records;
+  `loadData` stops at the number of levels it knows, so an Android-only install loads such a file safely. Unlocked
+  achievements are unaffected across restarts because they evaluate while the table is in memory and persist
+  separately in `achievementCompletes`.
 - `achievementCompletes`: 40 records `{name, complete}` (`markAchievementCompleted`).
 
 **settings.sb**: `brightness`, `sfx_volume`, `music_volume`, `sensitivity` (floats), `language`, `profile_index`,
@@ -127,9 +151,8 @@ Launching the port with `--unlock-hard` invokes the game's own `Settings::unlock
 ## Still open
 
 1. `extra`; types 1-4, 7, 8, 11, 12, 18-20; whether 6 is really unsigned (edit a value above 2^31 and look at what the game does).
-2. The enum values behind `state`, objective states, `tutorial_flags`, `savetype`, and the achievement index tables
-   (`EnemyType`, `WeaponType`). Two ways in: diff a save after one deliberate change, or read the game's own strings
-   (`AchievementData::loadAchievementList`, the actor-record functions).
+2. The enum values behind `state`, objective states, `tutorial_flags` and `savetype`. Two ways in: diff a save after one
+   deliberate change, or read the game's own code (the actor-record functions).
 3. What the game does with slots 01 and 02, with a missing key, and with a type it does not expect.
 4. Whether an Android-origin save and a port-written one differ in anything but values.
 
