@@ -8,6 +8,13 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 void require(bool yes,const char* why){if(!yes)throw std::runtime_error(why);}
@@ -51,5 +58,23 @@ try{
     auto redirected=folder/fs::path(u8"\u91cd\u5b9a\u5411.log");f=host_file::open(name,"rb");require(f,"synthetic reopen source");
     require(host_file::reopen(host_file::utf8(redirected),"wb",f),"Unicode freopen equivalent");std::fputs("redirect",f);std::fclose(f);
     require(read(redirected)=="redirect","Unicode reopen contents");
+    auto message=folder/"cmd.txt";auto message_name=host_file::utf8(message);std::string taken="unchanged";
+    require(!host_file::take_text(message_name,taken)&&taken=="unchanged","missing message is not taken");
+    {std::ofstream out(message,std::ios::binary);out<<"wait 1\r\nsync a\n";}
+    require(host_file::take_text(message_name,taken)&&taken=="wait 1\r\nsync a\n"&&!fs::exists(message),"message is read and deleted");
+    {std::ofstream out(message,std::ios::binary);}
+    require(host_file::take_text(message_name,taken)&&taken.empty()&&!fs::exists(message),"empty message is consumed");
+#ifdef _WIN32
+    // Another process can briefly block reading (FILE_SHARE_DELETE only) or deleting (FILE_SHARE_READ only).
+    for(DWORD share:{DWORD(FILE_SHARE_DELETE),DWORD(FILE_SHARE_READ)}){
+        {std::ofstream out(message,std::ios::binary);out<<"sync b\n";}
+        HANDLE lock=CreateFileW(message.c_str(),GENERIC_READ,share,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        require(lock!=INVALID_HANDLE_VALUE,"synthetic lock");taken="unchanged";
+        const bool early=host_file::take_text(message_name,taken);CloseHandle(lock);
+        require(!early&&taken=="unchanged"&&fs::exists(message),"locked message is kept, not lost or taken early");
+        require(host_file::take_text(message_name,taken)&&taken=="sync b\n","message is taken once unlocked");
+        require(!host_file::take_text(message_name,taken),"message is taken only once");
+    }
+#endif
     fs::remove_all(root);std::cout<<"Synthetic Unicode asset/library/log/PNG/mod/reopen tests passed; no game/profile loaded\n";return 0;
 }catch(const std::exception& e){logging::close_file();std::cerr<<e.what()<<'\n';if(!root.empty()){std::error_code ec;fs::remove_all(root,ec);}return 1;}}

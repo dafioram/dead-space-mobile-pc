@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 
 // Host-only I/O, not guest stdio or transactional profile I/O. Path strings at
@@ -26,5 +28,19 @@ inline std::FILE* reopen(const std::string& name, const char* mode, std::FILE* s
 #else
     return std::freopen(name.c_str(), mode, stream);
 #endif
+}
+// Reads and deletes a one-shot message file. Returns false, leaving the file for a later try, when it is
+// missing or another process briefly blocks reading or deleting it, so each message is taken exactly once.
+inline bool take_text(const std::string& name, std::string& out) {
+    std::ifstream f(path(name), std::ios::binary);
+    if (!f.is_open()) return false;
+    std::ostringstream text;
+    if (f.peek() != std::ifstream::traits_type::eof()) text << f.rdbuf();
+    if (f.bad() || text.fail()) return false;
+    f.close();
+    std::error_code ec;
+    if (!std::filesystem::remove(path(name), ec) || ec) return false;
+    out = text.str();
+    return true;
 }
 }  // namespace host_file

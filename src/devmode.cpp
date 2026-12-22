@@ -624,15 +624,8 @@ void run(const std::string& line) {
 }
 
 void read_commands() {
-    std::string path = g_dir + "/cmd.txt";
-    std::error_code ec;
-    if (!fs::exists(host_file::path(path), ec)) return;
-    std::ifstream f(host_file::path(path));
-    std::stringstream ss;
-    ss << f.rdbuf();
-    f.close();
-    fs::remove(host_file::path(path), ec);
-    std::string all = ss.str();
+    std::string all;
+    if (!host_file::take_text(g_dir + "/cmd.txt", all)) return;  // none yet, or briefly locked: retry next frame
     for (char& ch : all)
         if (ch == ';') ch = '\n';
     std::istringstream is(all);
