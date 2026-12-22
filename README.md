@@ -34,7 +34,8 @@ which may be older; check the release notes and the included `BUILD_INFO.txt`.
 ## Install
 
 **Windows:** download `deadspace-TAG-windows-x86_64-portable.zip` from [Releases](../../releases), extract
-it into a writable folder, and either put your APK next to `deadspace.exe` or run:
+it into a writable folder, and either put your APK (and an optional iPad IPA, for Survival Mode and HD assets) next to
+`deadspace.exe` or run:
 
 ```powershell
 .\deadspace.exe --apk "D:\Games\game.apk"   # first run only

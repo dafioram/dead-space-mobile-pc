@@ -10,13 +10,7 @@ notices. `deadspace.exe` is statically linked and needs no separate SDL2 or MinG
 about 400 MB for the imported stock game (or ~750 MB with a Reanimated HD texture pack), plus extra free
 space for staged extraction.
 
-Place your Dead Space APK next to `deadspace.exe` (it is imported automatically on first start), or run
-in PowerShell:
-
-```powershell
-.\deadspace.exe --apk "D:\Games\game.apk"  # first run: imports into gamedata/
-.\deadspace.exe                            # afterwards
-```
+Then [add your game files](#adding-your-game-files) and start `deadspace.exe`.
 
 Windows may warn that `deadspace.exe` is from an unknown publisher: it is not code-signed.
 
@@ -64,7 +58,9 @@ are built on Debian 12 (`glibc 2.36+`); the ARM64 build supports 4 KiB, 16 KiB a
    sudo apt install libsdl2-2.0-0 libgl1 zlib1g libstdc++6
    ```
 
-3. Open a terminal in the extracted folder and run:
+3. Put your APK (and optional IPA) next to `deadspace` as described in
+   [Adding your game files](#adding-your-game-files), allow `deadspace` to run as a program (file
+   properties, or `chmod +x`) and start it, or open a terminal in the extracted folder and run:
 
    ```sh
    chmod +x deadspace
@@ -94,7 +90,7 @@ SDL2 is bundled inside `lib/` next to `deadspace`.
    chmod +x deadspace
    ```
 
-3. Import your own APK on first run (or place the `.apk` beside `deadspace`):
+3. Import your own APK on first run (or place the `.apk`, and an optional `.ipa`, beside `deadspace`):
 
    ```sh
    ./deadspace --apk "$HOME/Games/game.apk"  # first run: imports into gamedata/
@@ -105,6 +101,34 @@ macOS builds use **OpenGL 4.1 Core Profile** with the **Native renderer** enable
 ambient occlusion, dynamic lights, shadows, MSAA, HD texture packs, controls, and audio). Press `F8` or
 use **Options > Graphics** to switch live between **Native** and **Legacy** pass-through mode. See
 [MACOS_PLAYTEST.md](MACOS_PLAYTEST.md) for macOS-specific details and troubleshooting.
+
+## Adding your game files
+
+No command line is needed; this works the same on Windows, Linux (including handhelds) and macOS:
+
+1. Put your Dead Space Android APK next to the `deadspace` executable. It is **required**.
+2. Optional: put your iPad IPA there too, to add Survival Mode and the iPad HD assets.
+3. Start the game. The first start imports the APK, then the IPA, and takes longer than usual before the
+   window appears.
+
+**Adding the IPA later:** put it next to the executable of an install that already works and start the game.
+Only the iPad assets are added (`gamedata/ios_assets/`); your game data and saves are not touched. An IPA alone,
+without an APK or an existing `gamedata/`, is not imported.
+
+- File names do not matter, and neither does the case of `.apk` / `.ipa`. If there are several, the first by
+  name is used.
+- Each file is imported once. You can delete both afterwards. To import a different IPA, close the game, delete
+  `gamedata/ios_assets/` and put the new IPA next to the executable.
+- If the IPA cannot be imported, the game says so and starts without it.
+
+Or pass the files on the command line (nothing next to the executable is picked up with `--apk`, `--game-dir` or
+`--assets`):
+
+```powershell
+.\deadspace.exe --apk "D:\Games\game.apk"  # first run: imports into gamedata/
+.\deadspace.exe --ipa "D:\Games\game.ipa"  # optional: adds Survival Mode and iPad HD assets
+.\deadspace.exe                            # afterwards
+```
 
 ## Saves and backups
 

@@ -45,6 +45,7 @@ add_executable(deadspace
     src/log.cpp
     src/host_diagnostics.cpp
     src/apk.cpp
+    src/drop_in_import.cpp
     src/apk_cli.cpp
     src/sha256.cpp
     src/asset_file.cpp

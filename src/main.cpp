@@ -22,6 +22,7 @@
 #include "cli_arguments.h"
 #include "config.h"
 #include "crash.h"
+#include "drop_in_import.h"
 #include "settings.h"
 #include "temporary_profile.h"
 #include "save_io.h"
@@ -394,31 +395,29 @@ int main(int argc, char** argv) {
     crash::install(base);
     if (crash_test) *static_cast<volatile int*>(nullptr) = 1;  // debug: verify crash reporting
 
-    // Game files: imported from the user's APK into gamedata/ (once), or given explicitly.
+    // Game files: imported from the user's APK (and optional IPA) into gamedata/ (once), or given explicitly.
     const std::string gamedata = game_dir.empty() ? base + "gamedata" : game_dir;
-    if (game_dir.empty() && apk_path.empty() && assets.empty() && !fs::exists(save_io::utf8_path(gamedata + "/libDeadSpace.so"))) {
-        std::error_code ec;
-        for (auto& e : fs::directory_iterator(host_file::path(base), ec))
-            if (e.path().extension() == ".apk") {
-                apk_path = save_io::path_utf8(e.path());
-                break;
-            }
-    }
-    if (!apk_path.empty()) {
-        LOGI("importing game data from %s ...", logging::display_path(apk_path).c_str());
-        if (!apk::import(apk_path, gamedata)) {
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
-                                     "Could not import the APK. Existing game data was not overwritten.\nUse a fresh --game-dir for another APK.\nSee deadspace.log.", nullptr);
-            return 1;
-        }
-    }
-    if (!ipa_path.empty()) {
-        LOGI("importing iOS/iPad assets from %s ...", logging::display_path(ipa_path).c_str());
-        if (!apk::import_ipa(ipa_path, gamedata + "/ios_assets")) {
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
-                                     "Could not import the IPA. Existing iOS assets were not overwritten.\nUse a fresh --game-dir for another IPA.\nSee deadspace.log.", nullptr);
-            return 1;
-        }
+    switch (drop_in::import_game_data({.base = base,
+                                       .gamedata = gamedata,
+                                       .apk = apk_path,
+                                       .ipa = ipa_path,
+                                       .game_dir_given = !game_dir.empty(),
+                                       .assets_given = !assets.empty()})) {
+    case drop_in::Result::ok: break;
+    case drop_in::Result::apk_failed:
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
+                                 "Could not import the APK. Existing game data was not overwritten.\nUse a fresh --game-dir for another APK.\nSee deadspace.log.", nullptr);
+        return 1;
+    case drop_in::Result::ipa_failed:
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
+                                 "Could not import the IPA. Existing iOS assets were not overwritten.\nUse a fresh --game-dir for another IPA.\nSee deadspace.log.", nullptr);
+        return 1;
+    case drop_in::Result::drop_in_ipa_failed:
+        LOGW("could not import the optional .ipa next to the executable; starting without iOS/iPad assets");
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Dead Space",
+                                 "Could not import the IPA next to the game, so it starts without Survival Mode and the iPad HD assets.\n"
+                                 "Remove or replace the .ipa file to stop seeing this message.\nSee deadspace.log.", nullptr);
+        break;
     }
     {  // (left by the importer when the APK was an unmodified one; --atc-textures forces it)
         std::error_code ec;
@@ -432,16 +431,19 @@ int main(int argc, char** argv) {
                                : first_existing({gamedata + "/libDeadSpace.so"});
     if (data.empty()) data = base + "userdata";
     if (assets.empty() || lib.empty()) {
-        LOGE("could not find the game files. Run once with --apk <Dead Space APK> (or put the APK next to the executable)");
+        LOGE("could not find the game files. Put your Dead Space Android APK (required) next to the executable, or run once "
+             "with --apk <Dead Space APK>. An iPad IPA (optional, for Survival Mode and HD assets) can go next to it too");
 #ifdef __APPLE__
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
-                                 "Game data not found.\n\nPut your Dead Space APK next to deadspace and start it again, "
-                                 "or run from Terminal:\n  ./deadspace --apk <path to APK>",
+                                 "Game data not found.\n\nPut your Dead Space Android APK (required) next to deadspace and start it again, "
+                                 "or run from Terminal:\n  ./deadspace --apk <path to APK>\n\n"
+                                 "Optional: also put an iPad IPA there to add Survival Mode and HD assets.",
                                  nullptr);
 #else
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
-                                 "Game data not found.\n\nRun the installer again and pick your Dead Space APK, or put the APK next to deadspace.exe and start it "
-                                 "again, or run:  deadspace --apk <path to APK>",
+                                 "Game data not found.\n\nPut your Dead Space Android APK (required) next to the deadspace executable and start it "
+                                 "again, or run:  deadspace --apk <path to APK>\n\n"
+                                 "Optional: also put an iPad IPA there to add Survival Mode and HD assets.",
                                  nullptr);
 #endif
         return 1;

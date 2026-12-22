@@ -1,4 +1,5 @@
 #include "apk.h"
+#include "drop_in_import.h"
 #include "sha256.h"
 #include "cli_arguments.h"
 #include <fstream>
@@ -11,6 +12,18 @@ int main(int argc, char** argv) {
     argc = arguments.count;
     argv = arguments.values;
     if (auto result = apk::import_cli(argc, argv)) return *result;
+    if (argc >= 3 && std::string(argv[1]) == "--drop-in") {  // --drop-in EXE_DIR/ [startup options]: the import step of a normal start
+        drop_in::Request request{.base = argv[2], .gamedata = std::string(argv[2]) + "gamedata"};
+        for (int i = 3; i + 1 < argc; i += 2) {
+            const std::string option = argv[i], value = argv[i + 1];
+            if (option == "--apk") request.apk = value;
+            else if (option == "--ipa") request.ipa = value;
+            else if (option == "--assets") request.assets_given = true;
+            else if (option == "--game-dir") request.gamedata = value, request.game_dir_given = true;
+            else return 2;
+        }
+        return int(drop_in::import_game_data(request)) * 10;  // 0 ok, 10 APK, 20 --ipa, 30 .ipa beside the executable
+    }
     if (argc == 3 && std::string(argv[1]) == "--hash") {
         std::string p = argv[2];
         std::ifstream f(std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(p.data()), p.size())), std::ios::binary);

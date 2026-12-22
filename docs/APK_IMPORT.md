@@ -46,6 +46,26 @@ original ARM library under `assets/guest_libs`; the port decodes its textures as
 (library under `lib/armeabi*`) has real ATC textures: the importer leaves a note (`gamedata/atc_textures`)
 and the game then uses the ATC decoder; `--atc-textures` forces it.
 
+## Drop-in import (no command line)
+
+On a normal start, the game looks for archives next to the executable (`src/drop_in_import.cpp`):
+
+1. **APK:** while `gamedata/libDeadSpace.so` does not exist, the first `.apk` is imported into `gamedata/`.
+2. **IPA:** once `gamedata/libDeadSpace.so` exists (imported just now or by an earlier run or version) and
+   `gamedata/ios_assets` does not, the first `.ipa` is imported into `gamedata/ios_assets/`.
+
+| Next to the executable | `gamedata/` before | Result |
+|---|---|---|
+| APK + IPA | none | APK, then IPA, then the game starts with Survival Mode |
+| IPA | from an earlier install | only `ios_assets/` is added; game data and saves are untouched |
+| IPA | none | nothing is imported; the missing-APK message is shown |
+| APK and/or IPA | with `ios_assets/` | nothing is imported; the archives can be deleted |
+
+"First" is by file name. Only regular files count, the extension's case does not matter, and hidden files (such as
+the `._*` files macOS adds) are skipped. There is no scan with `--game-dir` or `--assets`, no APK scan with `--apk`,
+and no IPA scan with `--apk` or `--ipa`; `--import-only` never scans. An IPA picked up this way that cannot be
+imported gives a warning and the game starts without it, while a failed `--ipa` stops the start.
+
 ## Commands
 
 ```powershell

@@ -14,6 +14,7 @@ add_executable(apk_import_probe
     apk_import_probe.cpp
     ../src/apk.cpp
     ../src/apk_cli.cpp
+    ../src/drop_in_import.cpp
     ../src/sha256.cpp
     ../src/log.cpp
 )
@@ -144,7 +145,9 @@ add_test(NAME ipa_import COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/test_ipa_import.py" --importer "$<TARGET_FILE:apk_import_probe>")
 add_test(NAME apk_test_preparation COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/test_prepare_apk.py" --probe "$<TARGET_FILE:apk_import_probe>")
-set_tests_properties(apk_import ipa_import apk_test_preparation PROPERTIES TIMEOUT 120)
+add_test(NAME drop_in_import COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_drop_in_import.py" --importer "$<TARGET_FILE:apk_import_probe>")
+set_tests_properties(apk_import ipa_import apk_test_preparation drop_in_import PROPERTIES TIMEOUT 120)
 add_test(NAME asset_policy COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}" -p test_asset_policy.py -v)
 add_test(NAME starttest_exit_status COMMAND "${Python3_EXECUTABLE}" -m unittest discover
