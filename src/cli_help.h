@@ -52,7 +52,8 @@ Display and graphics:
   --fps N                   Frame cap for this run; 0 = unlimited.
   --native-prep MODE         optimized (default) or reference; Native CPU vertices/
                              normals only. Does not select or change Legacy renderer.
-  --msaa N                  Anti-aliasing: 0, 2, 4 or 8 samples.
+  --msaa N                  Anti-aliasing for this run: 0, 2, 4 or 8 samples.
+                             Does not change the saved Options > Graphics setting.
   --atc-textures            Force original-APK ATC texture decoding.
                              Renderer selection is in Options > Graphics / F8.
 

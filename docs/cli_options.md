@@ -68,7 +68,7 @@ Usage: deadspace [options]
 | `--windowed` | Start in a resizable window instead of borderless fullscreen. |
 | `--fullscreen` | Start in borderless fullscreen. This is now the default; kept for compatibility (logs an informational note). |
 | `--fps N` | Override the frame rate cap for this run (`0` = unlimited). Does not change the saved Frame Rate Limit setting. |
-| `--msaa N` | Override anti-aliasing sample count (`0`, `2`, `4`, or `8`). |
+| `--msaa N` | Override the anti-aliasing sample count for this run (`0`, `2`, `4`, or `8`). Does not change the saved Anti-Aliasing setting; **Options > Graphics** shows the level in use, and changing it there saves it. |
 | `--native-prep MODE` | Select Native renderer CPU vertex/normal preparation mode: `optimized` (default) or `reference`. Startup-only; does not select the Native renderer or affect Legacy. Invalid modes exit with code `2`. Details: [NATIVE_PREPARATION.md](NATIVE_PREPARATION.md). |
 | `--atc-textures` | Force original-APK ATC texture decoding instead of ETC2. Normally auto-detected via `gamedata/atc_textures` during APK import; see [APK_IMPORT.md](APK_IMPORT.md#texture-format-notes). |
 | `--legacy-audio` | Fall back to the legacy guest `EAAudioCore` audio engine instead of the default host SDL2 mixer. Details: [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#host-audio-backend-default). |

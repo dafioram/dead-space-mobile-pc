@@ -23,6 +23,7 @@
 #include "menu_window_cache.h"
 #include "movement_handoff.h"
 #include "options_paging.h"
+#include "msaa_setting.h"
 #include "ng_plus_difficulty.h"
 #include "settings.h"
 
@@ -105,7 +106,7 @@ void test_settings(const fs::path& root) {
 
     // Fresh install seeding: must not eagerly create port_settings.ini, must persist
     // combine_kinesis=0 once any setting is written later, and must also flush
-    // immediately if an earlier startup write (e.g. --msaa 0) already created the file.
+    // immediately if an earlier startup write (e.g. a lowered msaa) already created the file.
     auto fresh_late = root / "fresh_late.ini";
     settings::load(fresh_late.string());
     {
@@ -128,13 +129,13 @@ void test_settings(const fs::path& root) {
 
     auto fresh_early = root / "fresh_early.ini";
     settings::load(fresh_early.string());
-    settings::set_int("msaa", 0);  // e.g. --msaa 0 before input::install()
+    settings::set_int("msaa", 0);  // e.g. the driver refused the default before input::install()
     {
         auto cfg = input::resolve_initial_controls(settings::loaded_from_file(),
                                                    settings::get_string("control_preset", ""),
                                                    settings::get_string("combine_kinesis", ""));
         require(!cfg.combine_kinesis && !cfg.persist_migration,
-                "fresh install with early --msaa still resolves separate Interact/Kinesis");
+                "fresh install with an early settings write still resolves separate Interact/Kinesis");
         settings::seed_int("combine_kinesis", cfg.combine_kinesis ? 1 : 0);
     }
     settings::load(fresh_early.string());
@@ -145,6 +146,30 @@ void test_settings(const fs::path& root) {
         require(settings::loaded_from_file() && !cfg.combine_kinesis && !cfg.migrated_from_classic,
                 "fresh install keeps separate Interact/Kinesis when an earlier startup write created port_settings.ini");
     }
+
+    // --msaa N is for one run: it decides the level but is never saved, not even when the driver lowers it.
+    auto msaa_path = root / "msaa.ini";
+    const std::string saved_msaa = "msaa = 8\n";
+    std::ofstream(msaa_path) << saved_msaa;
+    settings::load(msaa_path.string());
+    const auto msaa_file = [&] {
+        std::ifstream f(msaa_path);
+        return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    };
+    require(msaa_setting::requested(-1) == 8, "without --msaa the saved level is used");
+    require(msaa_setting::requested(2) == 2 && msaa_setting::requested(0) == 0, "--msaa wins for the run, 0 included");
+    msaa_setting::accepted(2, 2);
+    msaa_setting::accepted(16, 4);
+    require(settings::get_int("msaa", -1) == 8 && msaa_file() == saved_msaa, "--msaa does not overwrite the saved level");
+    msaa_setting::accepted(-1, 8);
+    require(msaa_file() == saved_msaa, "an accepted saved level needs no write");
+    msaa_setting::accepted(-1, 4);
+    require(msaa_file().find("msaa = 4") != std::string::npos, "a saved level the driver lowers is still corrected");
+    auto msaa_fresh = root / "msaa_fresh.ini";
+    settings::load(msaa_fresh.string());
+    require(msaa_setting::requested(-1) == msaa_setting::kDefault, "the default level without a file");
+    msaa_setting::accepted(0, 0);
+    require(!fs::exists(msaa_fresh), "--msaa on a first run does not create a setting");
 
     // First run: the New Game+ selector setting is seeded in memory, then written with the other defaults.
     using ng_plus_difficulty::kSettingDefault;

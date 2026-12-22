@@ -49,6 +49,7 @@
 #include "hle/hle.h"
 #include "jni/jni.h"
 #include "log.h"
+#include "msaa_setting.h"
 #include "log_path.h"
 #include "host_diagnostics.h"
 #include "host_file.h"
@@ -238,7 +239,7 @@ int main(int argc, char** argv) {
     int fps_arg = -1;  // --fps N overrides the Frame Rate Limit setting
     u64 exit_frame = 0, gl_trace_frame = 0;
     bool res_set = false;
-    int msaa_arg = -1;
+    int msaa_arg = -1;  // --msaa N overrides the Anti-Aliasing setting
     bool ng_plus_arg = false;  // --unlock-ng-plus-difficulty: on for this run, whatever the setting says
     int survival_arg = 0;
     bool crash_test = false;
@@ -485,7 +486,6 @@ int main(int argc, char** argv) {
                  survival_arg);
         }
     }
-    if (msaa_arg >= 0) settings::set_int("msaa", msaa_arg);
     LOGI("assets: %s", logging::display_path(assets).c_str());
     if (!game_dir.empty())
         LOGI("[apk-import] explicit game-dir=%s (no fallback to another installation); --data controls profile independently", logging::display_path(game_dir).c_str());
@@ -600,9 +600,8 @@ int main(int argc, char** argv) {
                  orig_w, orig_h, g_config.screen_w, g_config.screen_h, max_dim);
     }
     // the game always sees a fixed "device screen"; the frontend scales it to the window
-    hle::present_init(g_config.screen_w, g_config.screen_h, settings::get_int("msaa", 4));
-    if (settings::get_int("msaa", 4) != hle::msaa_samples())
-        settings::set_int("msaa", hle::msaa_samples());
+    hle::present_init(g_config.screen_w, g_config.screen_h, msaa_setting::requested(msaa_arg));
+    msaa_setting::accepted(msaa_arg, hle::msaa_samples());
     if (render::init(kCoreProfile)) {
         const char* default_renderer = render::core_profile::default_renderer_name(kCoreProfile);
         render::set_enabled(settings::get_string("renderer", default_renderer) == "native");
