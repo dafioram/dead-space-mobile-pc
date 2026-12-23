@@ -54,6 +54,8 @@ enum class SpawnZoneState : u32 {
 // Native LayerMainMenu::State values (verified in LayerMainMenu::stateToTag).
 enum class MainMenuState : u32 {
     Reveal = 0x01u,  // what a new menu starts with: the camera flies in, then MainMenu
+    HardUnlocked = 0x05u,         // notices shown once after finishing the game
+    NewGamePlusUnlocked = 0x06u,
     MainMenu = 0x07u,
     Profile = 0x08u,
     Difficulty = 0x0au,
@@ -3258,6 +3260,11 @@ bool results_freeze_active() {
 bool select_screen_open() {
     return g_on_custom_menu.load(std::memory_order_relaxed) &&
            is_select_state(static_cast<u32>(g_active_select_state)) && !g_select_needs_init;
+}
+bool unlock_notice_open() {
+    if (g_main_menu < kMinValidGuestPtr || !mem::range_mapped(g_main_menu + kMainMenuStateOffset, 4)) return false;
+    const u32 st = mem::r32(g_main_menu + kMainMenuStateOffset);
+    return st == static_cast<u32>(MainMenuState::HardUnlocked) || st == static_cast<u32>(MainMenuState::NewGamePlusUnlocked);
 }
 bool select_can_page(int dir) {
     if (!select_screen_open()) return false;

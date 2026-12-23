@@ -60,6 +60,8 @@ bool event(const SDL_Event& e);
 // Survival Select / Chapter Select (main thread): whether one is on screen, whether it has a page that way
 // (dir -1 / +1), and a request to turn it. `step_back` keeps the last card selected when stepping backwards.
 bool select_screen_open();
+// The main menu's "Hard unlocked" / "New Game+ unlocked" notice is up. The game takes only a touch there.
+bool unlock_notice_open();
 bool select_can_page(int dir);
 bool select_page(int dir, bool step_back = false);
 

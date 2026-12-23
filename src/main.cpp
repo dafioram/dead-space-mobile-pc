@@ -728,6 +728,12 @@ int main(int argc, char** argv) {
                 }
                 continue;
             }
+            // "Hard unlocked" / "New Game+ unlocked": the same for keys and controller buttons (a click works by itself)
+            if (e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.sym < SDLK_F1 || e.key.keysym.sym > SDLK_F12) &&
+                survival::unlock_notice_open()) {
+                g_taps.push_back({frames + 1, float(g_config.screen_w) * 0.5f, float(g_config.screen_h) * 0.7f, 4, 0, 0});
+                continue;
+            }
             if (e.type == SDL_MOUSEWHEEL && patches::options_open()) {  // scrolls an options page
                 patches::options_wheel(e.wheel.y);
                 continue;
