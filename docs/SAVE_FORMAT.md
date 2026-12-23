@@ -95,9 +95,10 @@ Names are exactly as stored. Meanings are what the key name and the game's own f
   `clip` is what is loaded; the spare rounds are only in `items`, and one gun can have several stacks there.
 - **Heavy Pulse Rifle (iPad only):** the iPad program saves a sixth weapon, `player.weapons.burst_rifle`, with the same four
   fields (`GameObjectPlayable::ToSerialized` / `FromSerialized` go through six weapon slots; the rifle is at player `+0x2e4`,
-  between the Corer and Stasis). It is a store item, and the purchase itself is kept for all slots in
-  the `dlc_modules` of `settings.sb`: `GameObjectPlayable::CheckDLCModules` gives the gun to a player who does not have it
-  yet when `Settings::IsModuleUnlocked("burst_rifle")` finds it there. The Android library has the names `burst_rifle` and `ICON_BURST` left in it but no such
+  between the Corer and Stasis). There are two ways to get it. The Store sells it for 200,000 Credits
+  (item type 0, `Item::GetStoreCost`), which `GameObjectPlayable::Pickup` records in that slot only. It was also a
+  real-money purchase, kept for all slots in the `dlc_modules` of `settings.sb`: `GameObjectPlayable::CheckDLCModules`
+  gives the gun to a player who does not have it yet when `Settings::IsModuleUnlocked("burst_rifle")` finds it there. The Android library has the names `burst_rifle` and `ICON_BURST` left in it but no such
   weapon, and its `+0x2e4` is Stasis, so writing the entry into an Android save does not add the gun. From the
   programs' code; no iPad save with the rifle has been seen.
 - `bench_purchases`: 6 arrays of `BTN_*` strings (`BTN_CAP1`, `BTN_DMG1`, `BTN_REL1`, `BTN_DUR1`, `BTN_HP1`, ...); the index
