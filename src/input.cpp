@@ -1258,6 +1258,7 @@ void reset_pad_bindings() {
     g_binding_gen.fetch_add(1, std::memory_order_relaxed);
 }
 std::string action_label_for(const std::string& key, bool pad, PadFamily family) {
+    if (key == "pause") return pad ? display_code_name(kPadCode + SDL_CONTROLLER_BUTTON_START, family) : "Esc";  // fixed
     if (pad) {
         if (key.rfind("move_", 0) == 0) return "Left Stick";
         const bool has_tp = (family == PadFamily::playstation) &&

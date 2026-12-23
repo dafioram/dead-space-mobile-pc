@@ -608,7 +608,7 @@ void on_get_string(cpu::Ctx& c) {
     };
     std::string formatted;
     if (!input::format_prompt(id, live, swipe_ctx, formatted)) return;
-    constexpr size_t kMaxPromptUnits = 511;
+    constexpr size_t kMaxPromptUnits = 4095;  // (the Help page is the long one)
     static u32 scratch = 0;
     if (!scratch) scratch = mem::data_alloc(u32((kMaxPromptUnits + 1) * 2), 2);
     std::vector<uint16_t> units;

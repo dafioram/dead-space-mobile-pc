@@ -119,7 +119,7 @@ Any controller SDL recognises works and can be plugged in or swapped at any time
 - **Cinematic skip path:** skipping ends the cinematic immediately through the game's own
   end-of-animation path (state 2, then 3) so control, HUD, objective and tutorial resume naturally.
   If one is still playing 0.5 s later, the game clock is fast-forwarded through it instead.
-- **Dynamic prompts:** touch instructions are reworded for keyboard/mouse and controllers (English
+- **Dynamic prompts:** touch instructions, the Help page included, are reworded for keyboard/mouse and controllers (English
   only; non-English prompt strings are left untouched) and tutorial touch graphics (arrows, hand,
   device pictures) are hidden. Prompts, loading hints, open tutorial boxes and grab prompts update
   live for custom bindings, `Combine Kinesis/Interact`, and Xbox, PS4/PS5, PS3 and keyboard/mouse.

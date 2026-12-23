@@ -451,6 +451,22 @@ void test_dynamic_control_prompts() {
                 "Every known prompt ID formats for controller");
     }
 
+    // Help page: live bindings, no touch instructions, every action known, and short enough for its buffer.
+    auto help_map = kb_map;
+    help_map["pause"] = "Esc";
+    help_map["stasis"] = "G";
+    require(input::format_prompt("help_text", make_bindings(false, false, "A", help_map), SwipePromptContext::struggle, out),
+            "Help page formats");
+    const auto has = [&](const char* s) { return out.find(s) != std::string::npos; };
+    require(has("Stasis\r\nPress G to") && has("Press F to pick it up") && has("Use WASD to walk") && has("Press Esc."),
+            "Help page follows the bindings");
+    require(!has("?") && !has("wipe") && !has("ouch") && !has("tilt") && !has("shake") && !has("Pulse Rifle"),
+            "Help page has no unknown action, touch instruction or missing weapon");
+    require(out.size() < 4095, "Help page fits the text buffer");
+    require(input::format_prompt("help_text", make_bindings(true, false, "A", help_map), SwipePromptContext::struggle, out) &&
+                has("Press E to pick it up"),
+            "Help page uses Interact for a combined kinesis button");
+
     // UTF-8 -> UTF-16 BMP decoding (ASCII, accented keys, truncation, malformed bytes).
     std::vector<uint16_t> u16;
     input::utf8_to_utf16("Press \xC3\x84", u16, 64);  // "Press Ä"

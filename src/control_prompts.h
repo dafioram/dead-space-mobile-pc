@@ -49,7 +49,7 @@ struct PromptBindings {
     std::function<std::string(const char*)> key;
 };
 
-inline constexpr std::array<std::string_view, 39> kPromptIds = {
+inline constexpr std::array<std::string_view, 40> kPromptIds = {
     "TAP_TO_CONTINUE",
     "SWIPE",
     "TAP",
@@ -89,12 +89,59 @@ inline constexpr std::array<std::string_view, 39> kPromptIds = {
     "LOADING_TIP_16",
     "LOADING_TIP_17",
     "LOADING_TIP_18",
+    "help_text",
 };
 
 inline bool is_prompt_id(std::string_view id) {
     for (std::string_view known : kPromptIds)
         if (known == id) return true;
     return false;
+}
+
+// The Help page (main menu > Info, and the pause menu): the original's sections, less the Heavy Pulse Rifle,
+// which this port does not have. The pages of other languages keep the original text.
+inline std::string help_page(const PromptBindings& b, const std::string& move_and_run) {
+    const auto key = [&](const char* action) { return b.key(action); };
+    const std::string look = b.pad ? "the Right Stick" : "the mouse";
+    const std::string kinesis = b.combine_kinesis ? key("interact") : key("kinesis");
+    const std::string saw = b.pad ? key("melee") + " with your weapon lowered" : key("melee");
+    std::string text;
+    const auto section = [&](const char* title, const std::string& body) {
+        text += std::string(title) + "\r\n" + body + "\r\n\r\n";
+    };
+    text += "Controls\r\n\r\n";
+    section("Move Character", move_and_run);
+    section("Move Camera", "Use " + look + ".");
+    section("180 Turn", "Press " + key("quick_turn") + ".");
+    section("Aim", "Hold " + key("aim") + " to raise your weapon, then use " + look + ".");
+    section("Fire Weapon", "Press " + key("fire") + " while aiming.");
+    section("Secondary Fire Mode", "Press " + key("alt_fire") + " while aiming, outside Zero-G.");
+    section("Reload", "Press " + key("reload") + ".");
+    section("Plasma Saw", "Get close to an enemy or power box and press " + saw + ".");
+    section("Stomp", "Get close to a crawling enemy or stomp box and press " + key("stomp") +
+                         " with your weapon lowered.");
+    section("Stasis", "Press " + key("stasis") + " to slow down enemies and machinery.");
+    section("Kinesis", "If an item can be picked up with kinesis, a grip icon appears on that object. Press " + kinesis +
+                           " to pick it up and again to drop it. Press " + key("fire") + " to launch it.");
+    section("Interact", "Press " + key("interact") + " to use doors, lockers, Stores and Benches and to pick up items.");
+    section("Zero-G Jump", "In a Zero-G area, look at a walkable surface and press " + key("jump") + ".");
+    section("Locator", "Press " + key("locator") + " to show the way to your objective.");
+    section("Change Weapons", b.pad ? "Press " + key("weapon_prev") + " or " + key("weapon_next") + "."
+                                    : std::string("Press 1-4 or use the mouse wheel."));
+    section("RIG", "Press " + key("rig") + " to open or close it.");
+    section("Pause", "Press " + key("pause") + ".");
+    text += "Controls can be changed in Options.\r\n\r\n\r\nWeapons\r\n\r\n";
+    section("Plasma Cutter", "Primary Fire - shoots a vertical energy blast.\r\n"
+                             "Secondary Fire - shoots a horizontal energy blast.");
+    section("Ripper", "Primary Fire - shoots a remote controlled titanium blade. Steer it with " + look + ".\r\n"
+                      "Secondary Fire - shoots a blade forward, slicing whatever is in its way.");
+    section("Line Gun", "Primary Fire - shoots a horizontal energy beam.\r\n"
+                        "Secondary Fire - shoots a timed mine that explodes, causing significant damage to enemies nearby.");
+    section("Core Extractor", "Primary Fire - shoots four co-ordinated plasma beams.\r\n"
+                              "Secondary Fire - shoots a powerful, concentrated plasma beam. Steer it with " + look + ".");
+    text += "\r\nGrapple\r\n\r\nSometimes enemies will grapple your character. Tap " + key("melee") +
+            " rapidly to fend them off, and to kill a Swarm that attaches to you.\r\n";
+    return text;
 }
 
 inline bool format_prompt(std::string_view id, const PromptBindings& b, SwipePromptContext swipe_ctx,
@@ -127,7 +174,7 @@ inline bool format_prompt(std::string_view id, const PromptBindings& b, SwipePro
     }
 
     const std::string look = pad ? "Use the Right Stick" : "Move the mouse";
-    if (id == "TUTORIAL_MOVE_TEXT") {
+    if (id == "TUTORIAL_MOVE_TEXT" || id == "help_text") {
         const std::string fwd = key("move_forward"), back = key("move_back"), left = key("move_left"),
                           right = key("move_right");
         std::string move =
@@ -141,6 +188,7 @@ inline bool format_prompt(std::string_view id, const PromptBindings& b, SwipePro
                 ? ("Hold " + key("run") + " or press " + run_toggle + " to run.")
                 : ("Hold " + key("run") + " to run.");
         out = "Use " + move + " to walk and strafe. " + move_run;
+        if (id == "help_text") out = help_page(b, out);
         return true;
     }
     if (id == "TUTORIAL_LOOK_TEXT") {
