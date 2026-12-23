@@ -138,6 +138,20 @@ class SaveTest(unittest.TestCase):
         self.assertRegex(out, r"2  Chapter 10 +05_tube_01 +Hard +3h 00m  finished before, too late for Speed Run, One Gun ruled out\n")
         self.assertRegex(out, r"3  empty\n")
 
+    def test_shows_weapons_and_ammo(self):
+        self.write("settings.sb", settings(1, 0, 0))
+        self.write("00_CheckpointSave.sb", full_save())
+        out = self.run_tool()[1]
+        self.assertIn("     guns, loaded + spare: Plasma Cutter 12 + 18 (in hand), Ripper 8 + 7, Line Gun 5 + 0\n", out)
+        self.assertIn("     other gear: Plasma Saw, Stasis, Kinesis\n", out)
+        self.write("00_CheckpointSave.sb", full_save(weapons={"burst_rifle": (0, 1, 0)}))  # as in an iPad save
+        self.assertIn("Line Gun 5 + 0, Heavy Pulse Rifle\n", self.run_tool()[1])
+        nothing = {gun: (0, 0, 0) for gun in ("plasmacutter", "ripper", "linegun", "stasis")}
+        self.write("00_CheckpointSave.sb", full_save(weapons=nothing, player={"telekinesis_available": 0, "plasmasaw_available": 0}))
+        out = self.run_tool()[1]
+        self.assertIn("     guns, loaded + spare: none\n", out)
+        self.assertIn("     other gear: none\n", out)
+
     def test_no_warning_for_achievements_already_earned(self):
         self.write("AchievementsSave.sb", achievements({"SPEED_RUN": 1, "KILL_BOSS_PLASMA_CUTTER": 1}))
         self.write("settings.sb", settings(1, 0, 0))

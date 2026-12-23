@@ -92,6 +92,14 @@ Names are exactly as stored. Meanings are what the key name and the game's own f
   mask, **unknown** bit meanings), `weapons` and `inventory`.
 - `player.weapons`: `plasmacutter`, `ripper`, `linegun`, `corer`, `stasis`, each with `clip` (uint32), `available`, `altmode`,
   `current`. `player.inventory`: `credits`, `nodes` (int32) and `items`, an array of `{type, count}` (ammo stacks).
+  `clip` is what is loaded; the spare rounds are only in `items`, and one gun can have several stacks there.
+- **Heavy Pulse Rifle (iPad only):** the iPad program saves a sixth weapon, `player.weapons.burst_rifle`, with the same four
+  fields (`GameObjectPlayable::ToSerialized` / `FromSerialized` go through six weapon slots; the rifle is at player `+0x2e4`,
+  between the Corer and Stasis). It is a store item, and the purchase itself is kept for all slots in
+  the `dlc_modules` of `settings.sb`: `GameObjectPlayable::CheckDLCModules` gives the gun to a player who does not have it
+  yet when `Settings::IsModuleUnlocked("burst_rifle")` finds it there. The Android library has the names `burst_rifle` and `ICON_BURST` left in it but no such
+  weapon, and its `+0x2e4` is Stasis, so writing the entry into an Android save does not add the gun. From the
+  programs' code; no iPad save with the rifle has been seen.
 - `bench_purchases`: 6 arrays of `BTN_*` strings (`BTN_CAP1`, `BTN_DMG1`, `BTN_REL1`, `BTN_DUR1`, `BTN_HP1`, ...); the index
   is `Bench::UpgradeType` (`SaveGame::getBenchPurchases`): 0 Plasma Cutter, 1 Ripper, 2 Line Gun, 3 Corer, 4 Stasis,
   5 RIG. **Sure** for all but Stasis, whose list was always empty (it is the one left over). `BTN_BLANKn` are the empty

@@ -115,6 +115,7 @@ GUNS = {
     "linegun": ("Line Gun", 5, 1, "AMMO_LINE_GUN", 6),
     "corer": ("Corer", 1, 1, "AMMO_CORER", 4),
 }
+RIFLE = "burst_rifle"  # the Heavy Pulse Rifle: only in iPad saves, and it uses no ammo (docs/SAVE_FORMAT.md)
 HEALTH, HEALTH_PER_UPGRADE = 200, 25
 MAX_LEVELS = {"upgrade_level_rig": 3, "upgrade_level_health": 4, "upgrade_level_o2": 2}
 SHORTEST_LEVEL_MS = 60 * 1000  # a level finished faster than this was skipped, not played
@@ -183,13 +184,32 @@ def play_time(ms):
     return "%dh %02dm" % (minutes // 60, minutes % 60)
 
 
-def slot_line(folder, slot, active, done):
+def weapon_lines(player):
+    """What the player carries: each gun's loaded + spare rounds, and the rest of the gear."""
+    weapons = player.get("weapons") or {}
+    if not weapons:  # a level save made before the player first appeared
+        return []
+    spare = {}
+    for item in (player.get("inventory") or {}).get("items") or []:
+        spare[item["type"]] = spare.get(item["type"], 0) + item["count"]
+    have = lambda key: weapons.get(key, {}).get("available")
+    in_hand = lambda key: " (in hand)" if weapons[key].get("current") else ""
+    guns = ["%s %d + %d%s" % (gun[0], weapons[key].get("clip", 0), spare.get(gun[3], 0), in_hand(key))
+            for key, gun in GUNS.items() if have(key)]
+    if have(RIFLE):
+        guns.append("Heavy Pulse Rifle" + in_hand(RIFLE))
+    gear = [name for name, got in (("Plasma Saw", player.get("plasmasaw_available")), ("Stasis", have("stasis")),
+                                   ("Kinesis", player.get("telekinesis_available"))) if got]
+    return ["     guns, loaded + spare: " + (", ".join(guns) or "none"), "     other gear: " + (", ".join(gear) or "none")]
+
+
+def slot_lines(folder, slot, active, done):
     if not active:
-        return "  %d  empty" % (slot + 1)
+        return ["  %d  empty" % (slot + 1)]
     saves = [read(os.path.join(folder, "%02d_%s.sb" % (slot, kind))) for kind in ("CheckpointSave", "LevelSave")]
     saves = [s for s in saves if s]
     if not saves:
-        return "  %d  in use, but its save files are missing" % (slot + 1)
+        return ["  %d  in use, but its save files are missing" % (slot + 1)]
     save = max(saves, key=lambda s: s.get("misc", {}).get("time", 0))  # the checkpoint if they are equal
     misc, level = save.get("misc", {}), save.get("current_level", {}).get("level_id")
     time = misc.get("time", 0)
@@ -205,8 +225,9 @@ def slot_line(folder, slot, active, done):
         notes.append("One Gun ruled out")
     difficulty = misc.get("difficulty")
     where = LEVELS.get(level, "?") if level else "Finished"
-    return ("  %d  %-11s %-20s %-10s %8s  %s" % (slot + 1, where, level or "", DIFFICULTIES.get(difficulty, difficulty),
-                                                 play_time(time), ", ".join(notes))).rstrip()
+    line = "  %d  %-11s %-20s %-10s %8s  %s" % (slot + 1, where, level or "", DIFFICULTIES.get(difficulty, difficulty),
+                                                play_time(time), ", ".join(notes))
+    return [line.rstrip()] + weapon_lines(save.get("player") or {})
 
 
 def owned(player):
@@ -417,7 +438,8 @@ def summary(folder, show_all=False):
     lines, done = achievement_lines(achievements, show_all) if achievements else (["Achievements: none recorded yet"], {})
     settings = read(os.path.join(folder, "settings.sb")) or {}
     lines += ["", "Save slots:"]
-    lines += [slot_line(folder, i, settings.get("profile%02d_active" % i), done) for i in range(3)]
+    for i in range(3):
+        lines += slot_lines(folder, i, settings.get("profile%02d_active" % i), done)
     return lines
 
 
