@@ -685,6 +685,7 @@ int main(int argc, char** argv) {
     if (!dev_dir.empty()) {
         dev::Host host;
         host.tap = [&](float x, float y, int hold) { g_taps.push_back({frames + 1, x, y, hold, 0, 0}); };
+        host.drag = [&](float x, float y, float dx, float dy, int n) { g_taps.push_back({frames + 1, x, y, n, dx, dy}); };
         host.screenshot = [](const std::string& path) { save_png(path, g_config.screen_w, g_config.screen_h, path.find("_full.png") != std::string::npos ? 1 : 4); };
         host.quit = [] { g_quit = true; };
         host.grab = [](int div, int& ow, int& oh) { return grab_rgb(div, ow, oh); };

@@ -11,6 +11,7 @@ namespace dev {
 
 struct Host {
     std::function<void(float x, float y, int hold)> tap;         // game screen coordinates
+    std::function<void(float x, float y, float dx, float dy, int frames)> drag;  // from x, y by dx, dy
     std::function<void(const std::string& path)> screenshot;     // PNG, quarter size
     std::function<void()> quit;
     std::function<std::vector<unsigned char>(int div, int& w, int& h)> grab;  // current frame, RGB rows, scaled down

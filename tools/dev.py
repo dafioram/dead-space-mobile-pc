@@ -357,6 +357,12 @@ class DevSession:
             cmds.append(f"wait {int(wait_frames)}")
         return self.send(cmds, timeout=timeout)
 
+    def drag(self, x1, y1, x2, y2, frames=20, wait_frames=0, timeout=30.0):
+        """Swipe from one point to another over `frames` frames, then wait `wait_frames` more."""
+        frames = max(2, int(frames))
+        return self.send([f"drag {int(round(x1))} {int(round(y1))} {int(round(x2))} {int(round(y2))} {frames}",
+                          f"wait {frames + 2 + int(wait_frames)}"], timeout=timeout)
+
     def tap_button(self, name, wait_frames=0, max_tries=20, step_frames=10, usable_only=False, timeout=30.0):
         btn = self.wait_for_button(name, max_tries=max_tries, step_frames=step_frames,
                                    usable_only=usable_only, timeout=timeout)

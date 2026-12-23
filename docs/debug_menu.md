@@ -202,6 +202,7 @@ it. Game-thread queries require a loaded/updating player. Use bounded waits and
 | `key NAME 1|0`, `press NAME [FRAMES]` | Hold/release a key or generate a bounded press |
 | `lmb|rmb|mmb 1|0`, `click lmb|rmb|mmb [FRAMES]` | Mouse button hold/release or bounded click |
 | `mouse DX DY`, `wheel N`, `tap X Y [HOLD]`, `type TEXT` | Relative look, wheel, native touch, text input |
+| `drag X1 Y1 X2 Y2 [FRAMES]` | Touch, slide and release, e.g. to scroll a list (default 20 frames); follow it with a `wait`. A list that is already at its end takes it as a click on the item |
 | `tapbtn NAME` | Touch the centre of a currently usable menu button |
 | `pad BUTTON 1|0`, `pad AXIS VALUE` | Controller input; axes `lx ly rx ry lt rt`, range -1..1 |
 | `shot NAME`, `burst NAME [N] [STEP] [DIV]`, `stat [X0 Y0 X1 Y1]` | Screenshot, filmstrip, or screen-region colour statistics |
@@ -209,7 +210,7 @@ it. Game-thread queries require a loaded/updating player. Use bounded waits and
 
 Controller buttons: `a b x y back guide start l3 r3 lb rb up down left right`.
 Screenshot names ending `_full` request full resolution. Other `shot` captures
-are quarter size. Coordinates for `tap` use the game's screen resolution; `stat`
+are quarter size. Coordinates for `tap` and `drag` use the game's screen resolution; `stat`
 uses fractions of the screen.
 
 ### State-changing and rendering commands

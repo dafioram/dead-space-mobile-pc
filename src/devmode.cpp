@@ -5,6 +5,7 @@
 //   lmb|rmb|mmb 1|0        mouse buttons                         click lmb|rmb|mmb [frames]
 //   mouse DX DY            relative mouse motion (look)
 //   tap X Y [hold]         touch at game screen coordinates
+//   drag X1 Y1 X2 Y2 [frames]  touch, slide and release (scrolls lists)
 //   shot NAME              screenshot to <dir>/NAME.png (quarter size)
 //   sync ID                writes "done ID" once everything before it has run
 //   quit
@@ -410,6 +411,9 @@ void run(const std::string& line) {
         SDL_PushEvent(&e);
     } else if (c == "tap") {
         g_host.tap(std::stof(arg(1)), std::stof(arg(2)), std::stoi(arg(3, "4")));
+    } else if (c == "drag") {  // drag X1 Y1 X2 Y2 [frames]: swipe from one point to another
+        float x = std::stof(arg(1)), y = std::stof(arg(2));
+        g_host.drag(x, y, std::stof(arg(3)) - x, std::stof(arg(4)) - y, std::max(2, std::stoi(arg(5, "20"))));
     } else if (c == "shot") {  // shot NAME: quarter-size PNG (NAME ending in _full: full resolution)
         g_host.screenshot(g_dir + "/" + arg(1, "shot") + ".png");
         out("shot " + g_dir + "/" + arg(1, "shot") + ".png");
