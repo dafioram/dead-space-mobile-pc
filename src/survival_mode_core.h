@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "sbin.h"
@@ -307,6 +308,29 @@ inline bool should_wait_for_farther_zone(float nearest_pick_dist, bool farther_z
                                          float min_dist = kPreferredMinSpawnDist) {
     return nearest_pick_dist < min_dist && farther_zone_busy && alive_enemies > 0;
 }
+
+// Tracks whether a slot's banked Survival credits are in the Story hero's inventory but not saved yet. The bank
+// may only be emptied by a save that contains them. Restarting puts the saved credits back, so they are due again.
+class StoryCreditPayout {
+public:
+    bool due() const { return !settled_; }
+    void settle_without_payment() { settled_ = true; }
+    void paid(int slot, int amount) {
+        settled_ = true;
+        slot_ = slot;
+        unsaved_ = amount;
+    }
+    // A level load, or the game replacing the hero's credits with the saved ones.
+    void credits_replaced() { *this = {}; }
+    // The hero was saved: returns the amount now in the save (0 if none) and stops tracking it.
+    int saved() { return std::exchange(unsaved_, 0); }
+    int slot() const { return slot_; }
+
+private:
+    bool settled_ = false;
+    int slot_ = -1;
+    int unsaved_ = 0;
+};
 
 // Per-kill time bonus in milliseconds for 5 Minutes to Kill (EA iPad Tweaks / GameObject::GetObjectSurvivalTimePlus).
 inline constexpr int kTimedKillBonusSwarmMs = 500;

@@ -262,9 +262,7 @@ bool g_gameplay_started = false;
 bool g_best_updated = false;
 bool g_credits_banked = false;
 int g_survival_credit_slot = kNoProfileSelected;
-bool g_story_credits_applied = false;
-int g_story_credits_applied_slot = kNoProfileSelected;
-int g_story_credits_applied_amount = 0;
+survival_core::StoryCreditPayout g_story_payout;
 int g_story_credit_toast_amount = 0;
 int g_story_credit_toast_ms = 0;
 u32 g_story_toast_last_ticks = 0;
@@ -494,9 +492,7 @@ void bank_survival_credits_locked() {
 }
 
 void reset_story_credit_state(bool clear_toast = false) {
-    g_story_credits_applied = false;
-    g_story_credits_applied_slot = kNoProfileSelected;
-    g_story_credits_applied_amount = 0;
+    g_story_payout.credits_replaced();
     if (clear_toast) {
         std::lock_guard lk(g_mu);
         g_story_credit_toast_amount = 0;
@@ -1309,14 +1305,20 @@ void on_player_to_serialized(cpu::Ctx&) {
     // Match EA's iPad GameObjectPlayable::ToSerialized(): clear the slot's pending Survival
     // credit bank only once Story Mode actually serializes the hero's inventory to a save.
     if (is_non_story_session()) return;
-    if (g_story_credits_applied_amount <= 0) return;
-    const int slot = g_story_credits_applied_slot;
-    const int cleared = g_story_credits_applied_amount;
-    g_story_credits_applied_amount = 0;
+    const int slot = g_story_payout.slot();
+    const int cleared = g_story_payout.saved();
+    if (cleared <= 0) return;
     if (slot >= 0 && slot < kProfileSlotCount) {
         clear_pending_survival_credits(slot);
         LOGI("[survival] cleared %d banked Survival credits for slot %d after Story save", cleared, slot);
     }
+}
+
+void on_inventory_from_serialized(cpu::Ctx&) {
+    // Dying or restarting restores the hero without a level load, which drops credits paid from the bank but not
+    // saved yet. EA's iPad GameObjectPlayable::FromSerialized() pays them on every restore; do the same.
+    // This function always replaces the credits (with 0 if the save has none), so paying again cannot double them.
+    g_story_payout.credits_replaced();
 }
 
 void on_settings_clear_profile(cpu::Ctx& c) {
@@ -1331,7 +1333,7 @@ void on_settings_clear_profile(cpu::Ctx& c) {
 }
 
 void maybe_apply_story_survival_credits(u32 player) {
-    if (g_story_credits_applied || player < kMinValidGuestPtr) return;
+    if (!g_story_payout.due() || player < kMinValidGuestPtr) return;
     int slot = kNoProfileSelected;
     if (fn_settings_inst && fn_settings_get_profile_index) {
         const u32 settings_obj = cpu::call(fn_settings_inst, {});
@@ -1341,11 +1343,11 @@ void maybe_apply_story_survival_credits(u32 player) {
     }
     if (slot < 0 || slot >= kProfileSlotCount) slot = g_selected_profile_slot;
     if (slot < 0 || slot >= kProfileSlotCount) {
-        g_story_credits_applied = true;
+        g_story_payout.settle_without_payment();
         return;
     }
     g_selected_profile_slot = slot;
-    g_story_credits_applied = true;
+    g_story_payout.settle_without_payment();
 
     const int pending = get_pending_survival_credits(slot);
     if (pending <= 0) return;
@@ -1357,8 +1359,7 @@ void maybe_apply_story_survival_credits(u32 player) {
     const u32 before = mem::r32(inv + kInventoryCreditsOffset);
     const u32 after = u32(std::min<u64>(kMaxInventoryCredits, u64(before) + u64(pending)));
     mem::w32(inv + kInventoryCreditsOffset, after);
-    g_story_credits_applied_slot = slot;
-    g_story_credits_applied_amount = pending;
+    g_story_payout.paid(slot, pending);
     {
         std::lock_guard lk(g_mu);
         g_story_credit_toast_amount = pending;
@@ -3242,6 +3243,10 @@ void install() {
     if (u32 fn = elf::find("_ZN18GameObjectPlayable12toSerializedERN2im13serialization6ObjectE")) {
         if (!cpu::hook_entry(fn, "GameObjectPlayable::toSerialized", on_player_to_serialized))
             LOGW("[survival] could not hook GameObjectPlayable::toSerialized");
+    }
+    if (u32 fn = elf::find("_ZN9Inventory14fromSerializedERN2im13serialization6ObjectE")) {
+        if (!cpu::hook_entry(fn, "Inventory::fromSerialized", on_inventory_from_serialized))
+            LOGW("[survival] could not hook Inventory::fromSerialized");
     }
     if (u32 fn = elf::find("_ZN8Settings12clearProfileEi")) {
         if (!cpu::hook_entry(fn, "Settings::clearProfile", on_settings_clear_profile))

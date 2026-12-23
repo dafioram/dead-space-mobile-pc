@@ -524,6 +524,27 @@ void test_survival_credits_accrual_and_reset() {
     require(sched.credits_earned() == 50, "Timed mode earns combo credits too");
 }
 
+void test_story_credit_payout_survives_restarts() {
+    survival_core::StoryCreditPayout payout;
+    require(payout.due() && payout.saved() == 0, "due after a level load; a save before payment clears nothing");
+
+    payout.paid(2, 5000);
+    require(!payout.due() && payout.slot() == 2, "paid once, to the right slot");
+
+    // Dying or restarting before a save: due again, and the save made by Restart Level must not empty the bank.
+    payout.credits_replaced();
+    require(payout.due(), "due again after a restart");
+    require(payout.saved() == 0, "a save without the credits does not clear the bank");
+
+    payout.paid(2, 5000);
+    require(payout.slot() == 2 && payout.saved() == 5000, "a save with the credits clears the bank");
+    require(payout.saved() == 0 && !payout.due(), "the bank is cleared once and not paid again");
+
+    survival_core::StoryCreditPayout empty;
+    empty.settle_without_payment();
+    require(!empty.due() && empty.saved() == 0, "nothing banked: no payment and nothing to clear");
+}
+
 void test_patch_android_play_layout() {
     sbin::Database db = build_empty_db({
         {"Layout", {{"layoutId", 13, 0}, {"entities", 17, 4}}},
@@ -1085,6 +1106,7 @@ int main() {
     test_timed_mode_countdown_and_completion();
     test_chapter_catalog_and_unlocks();
     test_survival_credits_accrual_and_reset();
+    test_story_credit_payout_survives_restarts();
     test_patch_android_play_layout();
     test_survival_ai_pathing_and_spawn_helpers();
     test_retail_select_layouts_and_results_stats();
