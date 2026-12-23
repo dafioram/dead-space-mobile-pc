@@ -136,4 +136,21 @@ inline OptionsStep options_step(const std::vector<Button>& v, const Button& cur,
     return {false, n && !n->in_window ? n : nullptr};
 }
 
+// An entry of a scrolling list: where it starts and how long it is, along the list
+struct ListEntry {
+    decltype(Button::obj) obj;
+    float at, len;
+};
+// Mouse wheel over a list showing lo..hi: the nearest entry that is not fully in view towards the end
+// (dir +1) or the start (-1); 0 when the list is already at that end.
+inline decltype(Button::obj) wheel_target(const std::vector<ListEntry>& entries, float lo, float hi, int dir) {
+    const float slack = 3.0f;  // as for "in view" elsewhere: the game draws entries slightly over the edge
+    const ListEntry* best = nullptr;
+    for (const auto& e : entries) {
+        if (dir > 0 ? e.at + e.len < hi + slack : e.at > lo - slack) continue;
+        if (!best || (dir > 0 ? e.at < best->at : e.at > best->at)) best = &e;
+    }
+    return best ? best->obj : 0;
+}
+
 }  // namespace menu_nav

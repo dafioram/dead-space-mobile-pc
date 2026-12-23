@@ -296,6 +296,31 @@ void scroll_to_item(u32 obj) {
         if (other.window == it.window && other.across == it.across) (it.across ? other.x : other.y) += d;
 }
 
+std::vector<Button> usable();
+// Mouse wheel in the store or at the bench: scrolls the list by one entry a notch. False without a list.
+bool wheel_list(int notches) {
+    const auto v = usable();
+    const auto shown = std::find_if(v.begin(), v.end(), [](const Button& b) { return b.item; });
+    if (shown == v.end() || !g_items.count(shown->obj)) return false;
+    const Item list = g_items[shown->obj];
+    for (int i = std::min(std::abs(notches), 5); i > 0; i--) {
+        float r[4];
+        if (!item_view(list, r)) break;
+        std::vector<ListEntry> entries;
+        for (auto& [o, it] : g_items) {
+            if (it.frame != list.frame || it.window != list.window || it.across != list.across) continue;
+            float w, h;
+            item_size(it, w, h);
+            entries.push_back({o, it.across ? it.x : it.y, it.across ? w : h});
+        }
+        const float lo = list.across ? r[0] : r[1], hi = lo + (list.across ? r[2] : r[3]);
+        const u32 to = wheel_target(entries, lo, hi, notches < 0 ? 1 : -1);
+        if (!to) break;
+        scroll_to_item(to);
+    }
+    return true;
+}
+
 // Buttons the player can use right now
 std::vector<Button> usable() {
     std::vector<Button> out;
@@ -485,6 +510,11 @@ bool event(const SDL_Event& e, bool gameplay_active) {
         if (g_keyboard) LOGD("menu nav: highlight hidden (mouse)");
         g_keyboard = false;
         return false;
+    }
+    if (e.type == SDL_MOUSEWHEEL && e.wheel.y != 0) {
+        if (!wheel_list(e.wheel.y)) return false;
+        g_keyboard = false;  // mouse in use, and the highlighted entry may have scrolled away
+        return true;
     }
     if (e.type != SDL_KEYDOWN) return false;
     int dx = 0, dy = 0, page_dir = 0;

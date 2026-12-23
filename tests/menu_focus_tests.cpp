@@ -104,6 +104,22 @@ void test_option_rows() {
     require(lone.size() == 2 && !lone[0].right_obj && !lone[1].right_obj, "arrows of different rows are not joined");
 }
 
+// Bench: six pictures 103 wide, three in view from 44 to 353
+void test_wheel_target() {
+    auto bench = [](float scroll) {
+        std::vector<menu_nav::ListEntry> v;
+        for (unsigned i = 0; i < 6; i++) v.push_back({i + 1, 44 + 103.0f * i + scroll, 103});
+        return v;
+    };
+    const auto target = [&](float scroll, int dir) { return menu_nav::wheel_target(bench(scroll), 44, 353, dir); };
+    require(target(0, 1) == 4, "wheel down brings the next entry into view");
+    require(target(0, -1) == 0, "wheel up does nothing at the start");
+    require(target(-309, 1) == 0, "wheel down does nothing at the end");
+    require(target(-309, -1) == 3, "wheel up brings the previous entry into view");
+    require(target(-50, 1) == 4 && target(-50, -1) == 1, "after a drag, the entry that is cut off comes first");
+    require(menu_nav::wheel_target({}, 44, 353, 1) == 0, "an empty list has nothing to scroll to");
+}
+
 }  // namespace
 
 int main() {
@@ -111,7 +127,8 @@ int main() {
         test_starting_highlight();
         test_difficulty_follows_selection();
         test_option_rows();
-        std::cout << "Menu highlight start, difficulty selection and options row tests passed; no game executed\n";
+        test_wheel_target();
+        std::cout << "Menu highlight start, difficulty selection, options row and list wheel tests passed; no game executed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
