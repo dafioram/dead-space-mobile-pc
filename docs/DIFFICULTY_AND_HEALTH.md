@@ -140,4 +140,5 @@ while level/tram transitions, level restarts, and Bench RIG HP upgrades are the 
 
 ## Related docs
 
+- [ENEMY_VARIANTS.md](ENEMY_VARIANTS.md) — health and damage of normal and Uber enemies.
 - [SAVE_FORMAT.md](SAVE_FORMAT.md) — `misc.difficulty`, `player.hp`, `player.upgrade_level_health`, and `player.upgrade_level_rig` save fields.
