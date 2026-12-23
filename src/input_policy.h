@@ -210,6 +210,12 @@ inline bool slash_action_allowed(bool query_available, bool can_slash) {
     return !query_available || can_slash;
 }
 
+// The same for ActionEventId::stomp, startStomp() and canStomp(): pressing stomp again
+// during a stomp played its sound again without another stomp.
+inline bool stomp_action_allowed(bool query_available, bool can_stomp) {
+    return !query_available || can_stomp;
+}
+
 // Keep the OS cursor hidden during gameplay capture, controller navigation, and
 // noninteractive cutscenes/scripted sequences (unless Left Alt frees it or focus
 // is lost). Menus, benches, stores, and dialogs keep the cursor visible.

@@ -1135,6 +1135,9 @@ void test_grapple_start_recovery() {
             "melee must be allowed when canSlash() is true");
     require(input::slash_action_allowed(false, false),
             "melee fails open if the native canSlash query symbol is absent");
+    require(!input::stomp_action_allowed(true, false), "stomp is ignored while the player cannot stomp");
+    require(input::stomp_action_allowed(true, true), "stomp passes when the player can stomp");
+    require(input::stomp_action_allowed(false, false), "stomp passes when canStomp is missing from the library");
     require(input::should_hide_cursor(false, false, true, false, true),
             "cursor stays hidden during focused cutscenes");
     require(!input::should_hide_cursor(false, false, true, true, true),

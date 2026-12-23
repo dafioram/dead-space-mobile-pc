@@ -100,7 +100,7 @@ constexpr u32 kGrappleGestureSwipeB = 0;
 // game functions / vtables
 u32 fn_player_event, fn_hud_event, fn_is_paused, fn_in_rig, fn_in_pause_menu, fn_is_alive;
 u32 fn_get_hud, fn_can_change_facing, fn_can_change_position;
-u32 fn_change_weapon, fn_can_change_weapon, fn_is_weapon_available, fn_can_slash;
+u32 fn_change_weapon, fn_can_change_weapon, fn_is_weapon_available, fn_can_slash, fn_can_stomp;
 u32 vt_vector2, vt_action;
 
 constexpr u32 kWeaponIndexStasis = 4;
@@ -631,6 +631,13 @@ bool slash_allowed(u32 player) {
     return slash_action_allowed(true, allowed);
 }
 
+bool stomp_allowed(u32 player) {
+    if (!player) return false;
+    if (!fn_can_stomp) return stomp_action_allowed(false, false);
+    const bool allowed = (cpu::call(fn_can_stomp, {player}) & 0xff) != 0;
+    return stomp_action_allowed(true, allowed);
+}
+
 bool dialog_open();
 
 bool player_owns_input(u32 player) {
@@ -1042,6 +1049,12 @@ void on_player_event(cpu::Ctx& c) {
         cpu::skip_function(c, 1);  // recognized/consumed, as native ActionEventId::slash returns
         return;
     }
+    if (type == u32(NativeEventType::action) && mem::r32(ev + 8) == u32(ActionEventId::stomp) &&
+        (noninteractive_sequence(c.reg(0)) || !stomp_allowed(c.reg(0)))) {
+        if (g_trace) LOGI("[input] stomp discarded while unable to stomp");
+        cpu::skip_function(c, 1);  // recognized/consumed, as native ActionEventId::stomp returns
+        return;
+    }
     if (type == u32(NativeEventType::action) && mem::r32(ev + 8) == u32(ActionEventId::stasis) &&
         !stasis_allowed(c.reg(0))) {
         if (g_trace) LOGI("[input] stasis discarded before module is acquired");
@@ -1412,6 +1425,7 @@ void install() {
     fn_can_change_weapon = elf::find("_ZNK18GameObjectPlayable15canChangeWeaponEv");
     fn_is_weapon_available = elf::find("_ZNK18GameObjectPlayable17isWeaponAvailableENS_11WeaponIndexE");
     fn_can_slash = elf::find("_ZNK18GameObjectPlayable8canSlashEv");
+    fn_can_stomp = elf::find("_ZNK18GameObjectPlayable8canStompEv");
     fn_cine_transition = elf::find("_ZN19GameObjectCinematic15stateTransitionENS_5StateE");
     vt_vector2 = elf::find("_ZTV12Vector2Event") + 8;
     vt_action = elf::find("_ZTV11ActionEvent") + 8;
