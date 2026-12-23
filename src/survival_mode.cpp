@@ -53,6 +53,7 @@ enum class SpawnZoneState : u32 {
 
 // Native LayerMainMenu::State values (verified in LayerMainMenu::stateToTag).
 enum class MainMenuState : u32 {
+    Reveal = 0x01u,  // what a new menu starts with: the camera flies in, then MainMenu
     MainMenu = 0x07u,
     Profile = 0x08u,
     Difficulty = 0x0au,
@@ -304,9 +305,8 @@ u32 g_select_ok_btn = 0;
 bool g_select_needs_init = false;
 int g_pending_page_turn = 0;      // -1 / +1 requested by the keyboard or controller
 bool g_pending_page_step_back = false;
-u32 g_return_to_menu_state = 0;  // Non-zero when BTN_LEVELS on Survival Results returns to Select
+u32 g_return_to_menu_state = 0;  // Non-zero when BTN_LEVELS on Survival Results returns to Select: the menu opens on it
 int g_return_to_arena_idx = 0;
-int g_return_to_menu_stage = 0;  // 1: trigger Profile camera pan from MainMenu, 2: enter Select on arrival
 std::atomic<bool> g_on_custom_menu{false};
 
 // Cached guest function addresses resolved in install().
@@ -361,6 +361,7 @@ u32 fn_sg_draw_image = 0;
 u32 fn_menu_state_transition = 0;
 u32 fn_menu_set_layout_name = 0;
 u32 fn_menu_set_layout_title = 0;
+u32 fn_menu_set_camera_anim = 0;
 u32 fn_gw_state_transition = 0;
 u32 g_gw_state_trans_get_layout_ret = 0;
 u32 g_gw_state_trans_btn_no_ret = 0;
@@ -1552,7 +1553,6 @@ void on_game_world_string_event(cpu::Ctx& c) {
         g_return_to_menu_state =
             static_cast<u32>(timed ? MainMenuState::SurvivalSelectTimed : MainMenuState::SurvivalSelectEndless);
         g_return_to_arena_idx = arena_num - 1;
-        g_return_to_menu_stage = 1;
         cpu::call(fn_gw_state_transition, {layer, static_cast<u32>(GameWorldState::QuitToMainMenu)});
         cpu::skip_function(c, 1);
     } else if (id == "BTN_HOME") {
@@ -1561,7 +1561,6 @@ void on_game_world_string_event(cpu::Ctx& c) {
             g_pending_results_replay = false;
         }
         g_return_to_menu_state = 0;
-        g_return_to_menu_stage = 0;
         cpu::call(fn_gw_state_transition, {layer, static_cast<u32>(GameWorldState::QuitToMainMenu)});
         cpu::skip_function(c, 1);
     }
@@ -1625,13 +1624,6 @@ void on_main_menu_init_widgets(cpu::Ctx& c) {
     g_select_needs_init = on_select;
     g_active_select_state = on_select ? static_cast<MainMenuState>(cur_state) : MainMenuState::MainMenu;
     g_on_custom_menu.store(on_play || on_select, std::memory_order_relaxed);
-    if (g_return_to_menu_state != 0) {
-        if (g_return_to_menu_stage == 1 && cur_state == static_cast<u32>(MainMenuState::MainMenu)) {
-            g_return_to_menu_stage = 2;
-        } else if (g_return_to_menu_stage == 3 && cur_state == static_cast<u32>(MainMenuState::Profile)) {
-            g_return_to_menu_stage = 4;
-        }
-    }
 
     // When returning to the main menu from Survival or Chapter Replay, clear non-story flags
     // and restore SaveGame::m_isChapterReplay to 0 so Story Mode resumes normally.
@@ -1665,30 +1657,6 @@ void on_main_menu_update_layout(cpu::Ctx& c) {
     if (menu < kMinValidGuestPtr || !mem::range_mapped(menu + kMainMenuStateOffset, 4)) return;
     const u32 st = mem::r32(menu + kMainMenuStateOffset);
 
-    // When returning from Survival Results via BTN_LEVELS, wait for LayerMainMenu's intro to
-    // finish (initLayoutWidgets on MainMenu -> stage 2), glide the camera to the monitor via
-    // Profile, and wait for the camera arrival (initLayoutWidgets on Profile -> stage 4) before
-    // entering the exact Survival Level Select screen with the last-played arena selected.
-    if (g_return_to_menu_state != 0) {
-        if (g_return_to_menu_stage == 2 && st == static_cast<u32>(MainMenuState::MainMenu) &&
-            fn_menu_state_transition) {
-            g_return_to_menu_stage = 3;
-            cpu::call(fn_menu_state_transition, {menu, static_cast<u32>(MainMenuState::Profile)});
-            return;
-        }
-        if (g_return_to_menu_stage == 4 && st == static_cast<u32>(MainMenuState::Profile)) {
-            const auto redir = static_cast<MainMenuState>(g_return_to_menu_state);
-            const int arena_idx = g_return_to_arena_idx;
-            g_return_to_menu_state = 0;
-            g_return_to_arena_idx = 0;
-            g_return_to_menu_stage = 0;
-            if (is_select_state(static_cast<u32>(redir))) {
-                enter_select_screen(menu, redir, arena_idx);
-                return;
-            }
-        }
-    }
-
     if (g_play_menu_needs_init) {
         g_play_menu_needs_init = false;
         if (st == static_cast<u32>(MainMenuState::PlayModeSelect)) {
@@ -1708,10 +1676,47 @@ void on_main_menu_update_layout(cpu::Ctx& c) {
     }
 }
 
+// BTN_LEVELS on Survival Results: opens the new main menu on Survival Select, as the iPad does
+// (Application::StartEndlessSurvivalMenuFromGame creates the menu in that state and selects the profile),
+// instead of its fly-in. False = open it as usual.
+bool open_menu_on_select(u32 menu) {
+    const auto target = static_cast<MainMenuState>(std::exchange(g_return_to_menu_state, 0u));
+    const int arena_idx = std::exchange(g_return_to_arena_idx, 0);
+    if (!is_select_state(static_cast<u32>(target)) || !fn_menu_set_camera_anim || !fn_menu_state_transition ||
+        !fn_settings_inst || !fn_settings_get_profile_index || !fn_settings_set_profile_index ||
+        menu < kMinValidGuestPtr || !mem::range_mapped(menu + kMainMenuSelectedProfileOffset, 4)) {
+        return false;
+    }
+    const u32 settings = cpu::call(fn_settings_inst, {});
+    int slot = g_selected_profile_slot;  // none yet when the arena was started with /survival_N or --survival
+    if (slot < 0 || slot >= kProfileSlotCount) slot = int(cpu::call(fn_settings_get_profile_index, {settings}));
+    if (slot < 0 || slot >= kProfileSlotCount) return false;
+    // What passing through the profile screen does: the slot is selected and its save is in memory again.
+    cpu::call(fn_settings_set_profile_index, {settings, u32(slot)});
+    mem::w32(menu + kMainMenuSelectedProfileOffset, u32(slot));
+    if (fn_settings_profile_active && fn_settings_get_profile && fn_save_load_checkpoint &&
+        (cpu::call(fn_settings_profile_active, {settings, u32(slot)}) & 0xffu) != 0) {
+        const u32 sp_ptr = cpu::call(fn_settings_get_profile, {settings, u32(slot)});
+        if (sp_ptr >= kMinValidGuestPtr && mem::range_mapped(sp_ptr, 4) && mem::r32(sp_ptr) >= kMinValidGuestPtr) {
+            cpu::call(fn_save_load_checkpoint, {mem::r32(sp_ptr)});
+        }
+    }
+    // The camera rests at the monitor that shows these screens; Home pans back from there as always.
+    cpu::call(fn_menu_set_camera_anim, {menu, cached_guest_wstring("SELECT_PROFILE_LOOP"), 0u});
+    enter_select_screen(menu, target, arena_idx);
+    LOGI("[survival] main menu opened on Survival Select (profile=%d arena=%d)", slot, arena_idx + 1);
+    return true;
+}
+
 void on_main_menu_state_transition(cpu::Ctx& c) {
     const u32 menu = c.reg(0);
     u32 target = c.reg(1);
     g_main_menu = menu;
+
+    if (g_return_to_menu_state != 0 && target == static_cast<u32>(MainMenuState::Reveal) && open_menu_on_select(menu)) {
+        cpu::skip_function(c, 0);
+        return;
+    }
 
     // The game's Back on the difficulty screen goes to the profiles; Play Mode now sits in between.
     if (target == static_cast<u32>(MainMenuState::Profile) && menu >= kMinValidGuestPtr &&
@@ -2970,6 +2975,8 @@ void install() {
     fn_menu_state_transition = elf::find("_ZN13LayerMainMenu15stateTransitionENS_5StateE");
     fn_menu_set_layout_name =
         elf::find("_ZN13LayerMainMenu9setLayoutERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEE");
+    fn_menu_set_camera_anim =
+        elf::find("_ZN13LayerMainMenu18setCameraAnimationERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEa");
     fn_menu_set_layout_title =
         elf::find("_ZN13LayerMainMenu14setLayoutTitleERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEE");
     fn_gw_state_transition = elf::find("_ZN14LayerGameWorld15stateTransitionENS_5StateE");
