@@ -58,6 +58,7 @@ add_executable(deadspace
     src/bullet_world_guard.cpp
     src/floor_drop_fixes.cpp
     src/solver_init.cpp
+    src/headless_damage.cpp
     src/subtitle_defaults.cpp
     src/audio_voices.cpp
     src/native_audio.cpp

@@ -45,14 +45,17 @@ The body also loses that amount times the limb's *share*, and when the limb come
 
 | Limb (health / share / loss) | Normal | Uber |
 |---|---|---|
-| Slasher, first part of each arm or leg pair | 10 / 2 / 25 | 10 / 3 / 10 |
-| Slasher, second part | 10 / 2 / 10 | 10 / 3 / 10 |
-| Slasher, last part | 10 / 2 / 30 | 10 / 2 / 20 |
-| Lurker, all three | 10 / 2 / 15 | 20 / 2 / 20 |
-| Exploder | 10 / 2 / 10, then 10 / 2 / 25 twice | 10 / 3 / 10, all three |
-| Pregnant, first part of each pair | 20 / 2 / 25 | 30 / 2 / 25 |
-| Pregnant, second part | 10 / 2 / 10 | 10 / 2 / 10 |
-| Brute, all four | 175 / 0 / 75 | 250 / 0 / 125 |
+| Slasher arms | 10 / 2 / 25 | 10 / 3 / 10 |
+| Slasher legs | 10 / 2 / 10 | 10 / 3 / 10 |
+| Slasher head | 10 / 2 / 30 | 10 / 2 / 20 |
+| Lurker tentacles | 10 / 2 / 15 | 20 / 2 / 20 |
+| Exploder leg | 10 / 2 / 10 | 10 / 3 / 10 |
+| Exploder arm and sack | 10 / 2 / 25 | 10 / 3 / 10 |
+| Pregnant arms | 20 / 2 / 25 | 30 / 2 / 25 |
+| Pregnant legs | 10 / 2 / 10 | 10 / 2 / 10 |
+| Brute arms and legs | 175 / 0 / 75 | 250 / 0 / 125 |
+
+Only the Slasher has a head that comes off (`getDamageZoneHead` returns -1 for the others).
 
 So most Uber limbs come off as easily as normal ones, but the body can lose more of them. A Brute's body loses nothing
 while a limb is being damaged, only when it comes off.
@@ -78,9 +81,11 @@ with 200 health.
 - **Grabs:** `GameObjectPlayable::updateGrapple` moves to the grab's second stage after 2,000 ms, or 1,000 ms for an Uber
   (`+0xb9c`, `+0xba0`). Each button press sets a 250 ms timer, or 200 ms for an Uber (`+0xbc0`, `+0xbc4`). **Inferred:**
   an Uber has to be fought off with faster presses.
-- **Headless attack:** `ai::ActionHeadlessRage` is set up with 7.5 damage, or 15 for an Uber (`+0x4c0`, `+0x4b8`), but the
-  code that lands the hit (`0x15c168`) picks them the other way round: 15 for a normal enemy, 7.5 for an Uber.
-  **Inferred:** a retail bug.
+- **Headless attack (retail bug, fixed in the port):** a Slasher that has lost its head but not its legs swings blindly
+  (`ai::ActionHeadlessRage`). The attack is set up with 7.5 damage, or 15 for an Uber (`+0x4c0`, `+0x4b8`), but the code
+  that lands the hit (`0x15c168`) has the two the other way round, so in the original game a normal Slasher hits for 15 and
+  an Uber for 7.5. The port turns that one branch round (`src/headless_damage.cpp`): 7.5 for a normal Slasher, 15 for an
+  Uber. Both were measured in the game on Normal difficulty, before and after.
 
 ## Where Ubers appear
 

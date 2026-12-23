@@ -20,6 +20,7 @@
 #include "floor_drop_fixes.h"
 #include "frustum_culling.h"
 #include "guest_util.h"
+#include "headless_damage.h"
 #include "high_fps_physics.h"
 #include "hle/gles.h"
 #include "hle/hle.h"
@@ -1544,6 +1545,7 @@ void append_asset_list(const std::string& dir, std::vector<std::string>& names) 
 
 void install() {
     solver::install_joint_row_clear();
+    headless_damage::install();
     if (!subtitle_defaults::install()) LOGW("subtitle defaults: unrecognized game code; defaults unchanged");
     if (native_audio::requested()) {
         if (!native_audio::install()) LOGW("native audio: unavailable; falling back to legacy audio");
