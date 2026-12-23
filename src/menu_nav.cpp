@@ -10,6 +10,7 @@
 #include "cpu.h"
 #include "elf_loader.h"
 #include "game_patches.h"
+#include "guest_util.h"
 #include "hle/gles.h"
 #include "input.h"
 #include "log.h"
@@ -74,7 +75,10 @@ struct WidgetMemory {
     u32 read32(u32 address) const { return mem::r32(address); }
     u8 read8(u32 address) const { return mem::r8(address); }
 };
+u32 g_achievements = 0, vt_achievements = 0, vt_achievements_panel = 0;  // Extras > Achievements: its window
+u64 g_achievements_frame = 0;  // and when it was last updated
 void on_window_event(cpu::Ctx& c) {
+    if (vt_achievements && mem::r32(c.reg(0)) == vt_achievements) g_achievements = c.reg(0), g_achievements_frame = g_frame;
     g_windows.push_back({g_window_views.observe(c.reg(0), g_frame), c.lr()});
     c.set_reg(14, g_return_stub);  // the window's onEvent returns through on_window_return
 }
@@ -321,6 +325,26 @@ bool wheel_list(int notches) {
     return true;
 }
 
+// Mouse wheel over the Achievements list: one achievement a notch. False when it is not open.
+bool wheel_achievements(int notches) {
+    const u32 win = g_achievements;
+    if (!win || g_achievements_frame + 1 < g_frame || mem::r32(win) != vt_achievements) return false;
+    const u32 panel = mem::r32(win + 0x7c);
+    if (!panel || mem::r32(panel) != vt_achievements_panel) return false;
+    const int count = int(mem::r32(panel + 0x60) - mem::r32(panel + 0x5c)) / 12;  // a vector of 12-byte entries
+    static const u32 fn_window_rect = elf::find("_ZN15ScrollingWindow13getWindowRectEv");
+    if (count <= 0 || !fn_window_rect) return false;
+    const int height = s32(guest::vcall(panel, 0x2c));  // AchievementsPanel::getHeight: rows of equal height
+    static const u32 rect = mem::heap_alloc(16);
+    cpu::call(fn_window_rect, {rect, win});
+    float shown;
+    const u32 bits = mem::r32(rect + 12);
+    std::memcpy(&shown, &bits, 4);
+    const int lowest = -std::max(0, height - int(shown));
+    mem::w32(win + 0xa0, u32(std::clamp(s32(mem::r32(win + 0xa0)) + notches * (height / count), lowest, 0)));
+    return true;
+}
+
 // Buttons the player can use right now
 std::vector<Button> usable() {
     std::vector<Button> out;
@@ -455,6 +479,8 @@ void install() {
     u32 wev = elf::find("_ZN15ScrollingWindow7onEventERKN2im5EventE");
     g_return_stub = cpu::register_hle("ScrollingWindow::onEvent return", on_window_return);
     if (wev) cpu::hook_entry(wev, "ScrollingWindow::onEvent", on_window_event);
+    if (u32 v = elf::find("_ZTV18AchievementsWindow")) vt_achievements = v + 8;
+    if (u32 v = elf::find("_ZTV17AchievementsPanel")) vt_achievements_panel = v + 8;
     const std::string draw = "4drawERN2im14SpriteGraphicsERN5eastl10shared_ptrINS0_11TexturePackENS3_9allocatorENS3_17smart_ptr_deleterIS5_EEEEffff";
     install_window_tracking(draw);
     if (u32 f = elf::find(("_ZN9StoreItem" + draw).c_str())) cpu::hook_entry(f, "StoreItem::draw", on_store_item_draw);
@@ -512,7 +538,7 @@ bool event(const SDL_Event& e, bool gameplay_active) {
         return false;
     }
     if (e.type == SDL_MOUSEWHEEL && e.wheel.y != 0) {
-        if (!wheel_list(e.wheel.y)) return false;
+        if (!wheel_list(e.wheel.y) && !wheel_achievements(e.wheel.y)) return false;
         g_keyboard = false;  // mouse in use, and the highlighted entry may have scrolled away
         return true;
     }

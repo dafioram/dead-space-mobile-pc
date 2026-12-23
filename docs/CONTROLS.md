@@ -130,8 +130,8 @@ Any controller SDL recognises works and can be plugged in or swapped at any time
   freed (moving it hides the keyboard highlight) and menu navigation keys / controller buttons drive
   its widgets. While no highlight is showing, the first key or button only shows it. It starts on the
   choice that carries on (Yes after dying, Resume, Replay) or on what the game shows as selected (the
-  difficulty, profile or card), otherwise on the top-left button. The mouse wheel scrolls the Store and
-  Bench lists one entry at a time. `B` / `Start` go back like `Esc`, and
+  difficulty, profile or card), otherwise on the top-left button. The mouse wheel scrolls the Store,
+  Bench and Achievements lists one entry at a time. `B` / `Start` go back like `Esc`, and
   close the RIG when it is open by itself. **Quit** is appended to the main menu's bottom bar and triggers the game's own exit
   confirmation dialog.
 - **Fog banks and light shafts:** the original engine fades these over a ~2 m distance band; the
