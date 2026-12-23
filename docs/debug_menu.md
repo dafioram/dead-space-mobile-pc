@@ -100,7 +100,7 @@ Commands are case-insensitive; spaces are accepted in place of underscores.
 | `/spawn_NAME_COUNT` | Spawn 1–20 enemies, e.g. `/spawn_lurker_1`; may disturb scripts |
 
 `/level_MAP` uses the game's developer level select, which also moves the current save profile to that
-level; `/level` lists the maps.
+level; `/level` lists the maps. The Survival arenas in that list start as with `/survival_N`, with saves protected.
 
 ### Playable level IDs
 

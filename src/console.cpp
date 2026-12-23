@@ -172,7 +172,14 @@ const std::vector<std::string>& level_ids() {
     return v;
 }
 
+void launch_arena(const survival_core::ArenaInfo& arena) {
+    survival::launch_arena(arena.number);
+    print("launching Survival arena " + std::to_string(arena.number) + ": " + arena.title);
+}
+
 void load_level(const std::string& id) {
+    // An arena is not a Story level: loadLevelCheated would put it in the current save slot. Start it as /survival_N does.
+    if (const auto* arena = survival_core::find_arena_by_id(id)) return launch_arena(*arena);
     // Application::loadLevelCheated: the game's developer level select (main thread, between frames)
     static u32 fn_app = elf::find("_ZN11Application11getInstanceEv"),
                fn_load = elf::find("_ZN11Application16loadLevelCheatedEN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEE");
@@ -295,9 +302,7 @@ void run(const std::string& raw) {
         if (!end || *end || n < 1 || n > 4) return fail("choose arena 1-4, e.g. /survival_1 (or type /survival)");
         if (!survival::arena_available(int(n))) return fail("survival arena " + std::to_string(n) + " not found in ios_assets");
         set_open(false);
-        survival::launch_arena(int(n));
-        const auto* a = survival_core::find_arena_by_number(int(n));
-        return print(std::string("launching Survival arena ") + std::to_string(n) + (a ? std::string(": ") + a->title : ""));
+        return launch_arena(*survival_core::find_arena_by_number(int(n)));  // (available: checked above)
     }
     if (line == "/level" || line.rfind("/level_", 0) == 0) {
         std::string id = line.size() > 7 ? line.substr(7) : "";
