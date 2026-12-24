@@ -77,7 +77,7 @@ During play and in the pause menu, the button bound to the RIG switches between 
 is saved as `companion_page`. The RIG itself is unchanged: the button still opens it when the companion is closed,
 minimized or completely covered by the game, and closes it if it is already open.
 
-While paused, there is no live player to read, so the last picture stays.
+While paused and on Survival's results screen, there is no live player to read, so the last picture stays.
 
 ## Map
 

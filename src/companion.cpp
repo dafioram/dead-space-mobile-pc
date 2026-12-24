@@ -10,6 +10,7 @@
 #include "input.h"
 #include "log.h"
 #include "settings.h"
+#include "survival_mode.h"
 
 namespace companion {
 namespace {
@@ -187,10 +188,10 @@ bool small_layout() {
     return use_small_layout(r.w, r.h, display_scale());
 }
 
-// While paused, there is no live player to read: what was shown stays.
+// While paused and on Survival's results, there is no live player to read: what was shown stays.
 void update_state() {
     State now = read_state();
-    if (now.playing || !input::paused()) g_state = std::move(now);
+    if (now.playing || !(input::paused() || survival::results_freeze_active())) g_state = std::move(now);
 }
 
 void draw_content() { draw_page(g_canvas, g_state, g_page, g_map, small_layout()); }
