@@ -219,7 +219,7 @@ void perform(Action action) {
     case Action::zoom_in: zoom(1); break;
     case Action::zoom_out: zoom(-1); break;
     case Action::turn_map:
-        if ((g_state.survival.active ? g_map.survival_zoom : g_map.story_zoom) == 0) return;  // the whole level never turns
+        if (g_state.map.room || g_map.zoom(g_state) == 0) return;  // these never turn
         g_map.turning = !g_map.turning;
         settings::set_int("companion_rotate", g_map.turning);
         break;

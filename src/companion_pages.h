@@ -26,6 +26,10 @@ struct MapOptions {
     bool turning = true;         // the way the player faces is up
     bool story_enemies = false;  // always shown in Survival
     int story_zoom = kDefaultStoryZoom, survival_zoom = kDefaultSurvivalZoom;  // into kZoomScales
+    int room_zoom = 0;  // Zero-G rooms seen from the side; not saved
+    int& zoom(const State& state) { return state.map.room ? room_zoom : state.survival.active ? survival_zoom : story_zoom; }
+    int zoom(const State& state) const { return const_cast<MapOptions*>(this)->zoom(state); }
+    bool turns(const State& state) const { return turning && !state.map.room && zoom(state) > 0; }
 };
 
 // Changes the zoom of the page that is shown; false if there is nothing further in that direction.

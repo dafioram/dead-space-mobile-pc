@@ -6,6 +6,7 @@
 #include <limits>
 #include <numeric>
 #include <queue>
+#include <string_view>
 #include <tuple>
 
 namespace companion {
@@ -22,6 +23,8 @@ constexpr float kSameFloor = 2.5f;
 constexpr float kNearPiece = 2.0f;
 constexpr float kLinkRange = 25.0f;
 constexpr float kWallCost = 3.0f;
+constexpr float kJoinRange = 12.0f, kJoinHeight = 4.0f;  // from an end of the route to a node it does not lead straight to
+constexpr float kRoomDepth = 1.0f / 15.0f, kBandWidth = 1.4f;
 constexpr float kLiftReach = 10.0f, kLiftShaft = 3.0f;
 
 float flat_distance(Point3 a, Point3 b) { return std::hypot(b.x - a.x, b.z - a.z); }
@@ -78,7 +81,7 @@ bool crosses(Point3 a, Point3 b, const Barrier& door) {
 
 }  // namespace
 
-FloorPlan::FloorPlan(const std::vector<Triangle>& floor) {
+FloorPlan::FloorPlan(const std::vector<Triangle>& floor, bool all_edges) {
     constexpr float kHuge = std::numeric_limits<float>::max();
     low_ = {kHuge, kHuge, kHuge};
     high_ = {-kHuge, -kHuge, -kHuge};
@@ -105,7 +108,7 @@ FloorPlan::FloorPlan(const std::vector<Triangle>& floor) {
         areas_[cell_key(pieces_[i].middle.x, pieces_[i].middle.z, kNearPiece)].push_back(std::uint32_t(i));
     }
     for (const auto& [key, side] : sides) {
-        if (side.count != 1) continue;
+        if (side.count != 1 && !all_edges) continue;
         const int parts = std::max(1, int(std::ceil(distance(side.a, side.b) / kMaxPieceSide)));
         for (int i = 0; i < parts; ++i) {
             edges_.push_back({between(side.a, side.b, float(i) / float(parts)), between(side.a, side.b, float(i + 1) / float(parts))});
@@ -201,6 +204,62 @@ void FloorPlan::keep_seen(const FloorPlan& before) {
     for (std::size_t i = 0; i < edges_.size(); ++i) edges_[i].seen = before.edges_[i].seen;
 }
 
+// ---------------------------------------------------------------- Zero-G rooms
+
+namespace {
+
+float dot(Point3 a, Point3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+// The tanks in the sewers are rings around the way through, and the reactor's shaft is climbed down on its walls.
+constexpr Point3 kDown{0, -1, 0};
+constexpr RoomView kRooms[] = {
+    {"03_water_02", {-55.6f, -13, -14}, {-31.4f, 15, 13}, {0, 0, 1}, kDown, {-1, 0, 0}},
+    {"03_water_02", {-25.6f, -19, -155}, {-1.4f, 9, -129}, {0, 0, 1}, kDown, {-1, 0, 0}},
+    {"06_titan_reactor_01", {-42, -10, -62}, {45, 262, 42}, {1, 0, 0}, kDown, {0, 0, 1}},
+};
+
+}  // namespace
+
+Point3 RoomView::turn(Point3 d) const { return {dot(d, right), dot(d, toward) * kRoomDepth, dot(d, down)}; }
+Point3 RoomView::place(Point3 p) const { return turn(p); }
+
+const RoomView* find_room(const char* level, Point3 player) {
+    for (const RoomView& room : kRooms) {
+        if (std::string_view(level) == room.level && room.contains(player)) return &room;
+    }
+    return nullptr;
+}
+
+FloorPlan room_plan(const RoomView& view, const std::vector<Triangle>& floor) {
+    std::vector<Triangle> out;
+    for (const Triangle& t : floor) {
+        if (!view.contains(t[0]) || !view.contains(t[1]) || !view.contains(t[2])) continue;
+        const Point3 u{t[1].x - t[0].x, t[1].y - t[0].y, t[1].z - t[0].z}, v{t[2].x - t[0].x, t[2].y - t[0].y, t[2].z - t[0].z};
+        const Point3 n{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+        const float twice_area = std::sqrt(dot(n, n));
+        if (twice_area < 0.01f) continue;
+        const Triangle seen = {view.place(t[0]), view.place(t[1]), view.place(t[2])};
+        if (area_from_above(seen) * 2 > twice_area * 0.2f) {
+            out.push_back(seen);
+            continue;
+        }
+        // Edge-on: its longest side, widened away from where one stands.
+        std::size_t a = 0;
+        for (std::size_t i = 1; i < 3; ++i) {
+            if (flat_distance(seen[i], seen[(i + 1) % 3]) > flat_distance(seen[a], seen[(a + 1) % 3])) a = i;
+        }
+        Point3 back = view.turn({-n.x, -n.y, -n.z});
+        const float length = std::hypot(back.x, back.z);
+        if (length < 0.001f) continue;
+        back = {back.x / length * kBandWidth, 0, back.z / length * kBandWidth};
+        const Point3 p = seen[a], q = seen[(a + 1) % 3];
+        const Point3 p2{p.x + back.x, p.y, p.z + back.z}, q2{q.x + back.x, q.y, q.z + back.z};
+        out.push_back({p, q, q2});
+        out.push_back({p, q2, p2});
+    }
+    return FloorPlan(out, true);
+}
+
 // ---------------------------------------------------------------- the way to the objective
 
 void add_lifts(PathGraph& graph, const std::vector<Point3>& lift_stops) {
@@ -258,7 +317,8 @@ std::vector<Point3> find_route(const PathGraph& graph, const FloorPlan& plan, Po
     if (!n) return {};
     constexpr float kNever = std::numeric_limits<float>::max();
 
-    // How far each node is from an end, for those that lead straight to it. Otherwise only the nearest one.
+    // How far each node is from an end, for those that lead straight to it. Otherwise only the nearest one, if it is
+    // close by: the network does not reach everywhere, and then there is no route to show.
     const auto reach = [&](Point3 end, const std::vector<Barrier>& doors) {
         std::vector<float> out(n, kNever);
         std::size_t nearest = 0;
@@ -273,7 +333,9 @@ std::vector<Point3> find_route(const PathGraph& graph, const FloorPlan& plan, Po
             out[i] = distance(node, end);
             any = true;
         }
-        if (!any) out[nearest] = best;
+        if (!any && flat_distance(graph.nodes[nearest], end) <= kJoinRange && std::fabs(graph.nodes[nearest].y - end.y) <= kJoinHeight) {
+            out[nearest] = best;
+        }
         return out;
     };
     std::vector<std::vector<std::pair<std::size_t, float>>> next(n);
@@ -340,7 +402,7 @@ std::pair<float, float> MapView::place(Point3 p) const {
 
 float fit_scale(const FloorPlan& plan, float width, float height) {
     const float w = std::max(1.0f, plan.high().x - plan.low().x), h = std::max(1.0f, plan.high().z - plan.low().z);
-    return std::clamp(std::min(width / w, height / h), 1.0f, kZoomScales.back());
+    return std::clamp(std::min(width / w, height / h), 0.5f, kZoomScales.back());
 }
 
 int next_zoom(int level, int step, float whole_level_scale) {

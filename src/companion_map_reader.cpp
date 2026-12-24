@@ -26,7 +26,7 @@ constexpr u32 kPartSize = 0x20u, kPartTriangles = 0x00u, kPartIndices = 0x04u, k
               kPartVertices = 0x10u, kPartVertexStride = 0x14u, kPartIndexType = 0x18u, kPartVertexType = 0x1cu;
 constexpr u32 kTypeFloat = 0u, kTypeInteger = 2u, kTypeShort = 3u;  // PHY_ScalarType
 constexpr u32 kMaxParts = 4096u, kMaxTriangles = 200000u;
-constexpr u32 kWorldPathFinder = 0x360u, kWorldObjective = 0xf4u;
+constexpr u32 kWorldPathFinder = 0x360u, kWorldObjective = 0xf4u, kWorldFlags = 0x388u, kFlagZeroG = 1u;
 constexpr u32 kPathNodeLinks = 0x1cu, kPathNodePosition = 0x28u, kPathNodeSize = 0x44u, kPathNodeWall = 2u;
 constexpr std::size_t kMaxPathNodes = 2048u, kMaxPathLinks = 64u;
 constexpr u32 kUseEnabled = 0x174u, kStompBoxBroken = 0x219u, kDoorState = 0x1e4u;
@@ -177,8 +177,11 @@ struct Level {
     std::string name;
     u32 world = 0;
     std::vector<u32> meshes;
+    std::vector<Triangle> triangles;
     std::shared_ptr<FloorPlan> floor;
     PathGraph paths;
+    const RoomView* room = nullptr;  // the one `room_floor` belongs to
+    std::shared_ptr<FloorPlan> room_floor;
     // The last time the surroundings and the route were worked out.
     std::optional<Point3> looked_from;
     std::size_t doors_shut = 0;
@@ -193,24 +196,88 @@ void load_level(const std::string& name, u32 world, std::vector<u32> meshes, con
     for (const u32 mesh : meshes) read_mesh(mesh, triangles);
     auto floor = std::make_shared<FloorPlan>(triangles);
     if (g_level.floor && g_level.name == name) floor->keep_seen(*g_level.floor);
-    g_level = {name, world, std::move(meshes), std::move(floor), read_paths(world), {}, 0, {}, false, {}};
+    const std::size_t count = triangles.size();
+    g_level = {};
+    g_level.name = name;
+    g_level.world = world;
+    g_level.meshes = std::move(meshes);
+    g_level.triangles = std::move(triangles);
+    g_level.floor = std::move(floor);
+    g_level.paths = read_paths(world);
     add_lifts(g_level.paths, lift_stops);
     join_parts(g_level.paths, *g_level.floor);
     const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - began;
-    LOGI("companion: map of %s: %zu floor triangles, %zu pieces, %zu path nodes, %.1f ms", name.c_str(), triangles.size(),
+    LOGI("companion: map of %s: %zu floor triangles, %zu pieces, %zu path nodes, %.1f ms", name.c_str(), count,
          g_level.floor->pieces().size(), g_level.paths.nodes.size(), took.count());
 }
 
 float apart(Point3 a, Point3 b) { return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
 
+// Shows the Zero-G room the player is in from its side, if it is one of those that need it.
+void show_room(MapState& out, u32 world) {
+    const RoomView* room = mem::r32(world + kWorldFlags) & kFlagZeroG ? find_room(g_level.name.c_str(), out.player) : nullptr;
+    if (!room) return;
+    if (g_level.room != room) {
+        g_level.room = room;
+        g_level.room_floor = std::make_shared<FloorPlan>(room_plan(*room, g_level.triangles));
+    }
+    out.room = true;
+    out.floor = g_level.room_floor;
+    const auto outside = [&](const auto& mark) { return !room->contains(mark.at); };
+    std::erase_if(out.marks, outside);
+    std::erase_if(out.enemies, outside);
+    std::erase_if(out.doors, [&](const DoorMark& door) { return !room->contains(door.line.a) || !room->contains(door.line.b); });
+
+    // Doors on both sides of the room are at the same place on the page: only the one that leads on is of use.
+    const auto middle = [](const DoorMark& door) {
+        return Point3{(door.line.a.x + door.line.b.x) * 0.5f, door.line.a.y, (door.line.a.z + door.line.b.z) * 0.5f};
+    };
+    const auto leaves = std::find_if(out.route.begin(), out.route.end(), [&](Point3 p) { return !room->contains(p); });
+    if (leaves != out.route.end() && leaves != out.route.begin()) {
+        const Point3 exit = *(leaves - 1);
+        const auto next = std::min_element(out.doors.begin(), out.doors.end(), [&](const auto& a, const auto& b) {
+            return apart(middle(a), exit) < apart(middle(b), exit);
+        });
+        if (next != out.doors.end()) out.doors = {DoorMark(*next)};
+        out.target = exit;
+        out.route.erase(leaves, out.route.end());
+    } else if (out.has_target && !room->contains(out.target)) {
+        if (std::any_of(out.doors.begin(), out.doors.end(), [](const auto& door) { return !door.locked; })) {
+            std::erase_if(out.doors, [](const auto& door) { return door.locked; });
+        }
+        // The target's direction means nothing in this view. Point to the only way out instead, if there is just one.
+        out.target_hidden = out.doors.size() != 1 || out.doors.front().locked;
+        if (!out.target_hidden) out.target = middle(out.doors.front());
+        out.route.clear();
+    }
+
+    const auto turn = [&](float& x, float& y, float& z) {
+        const Point3 d = room->turn({x, y, z});
+        x = d.x, y = 0, z = d.z;
+    };
+    out.player = room->place(out.player);
+    out.player.y += kPlayerHeight;
+    turn(out.facing_x, out.facing_y, out.facing_z);
+    for (Point3& p : out.route) p = room->place(p);
+    out.target = room->place(out.target);
+    for (Mark& mark : out.marks) mark.at = room->place(mark.at);
+    for (DoorMark& door : out.doors) door.line = {room->place(door.line.a), room->place(door.line.b)};
+    for (EnemyMark& enemy : out.enemies) {
+        enemy.at = room->place(enemy.at);
+        turn(enemy.facing_x, enemy.facing_y, enemy.facing_z);
+    }
+}
+
 }  // namespace
 
 MapState read_map(u32 player, u32 world, const std::string& level) {
     MapState out;
-    if (!readable(world, kWorldPathFinder + 8)) return out;
+    if (!readable(world, kWorldFlags + 4)) return out;
     out.player = point(objs::pos(player));
     if (!usable(out.player)) return out;
-    if (const objs::Vec3 f = objs::facing(player); std::hypot(f.x, f.z) > 0.1f) out.facing_x = f.x, out.facing_z = f.z;
+    if (const objs::Vec3 f = objs::facing(player); std::hypot(f.x, f.y, f.z) > 0.1f) {
+        out.facing_x = f.x, out.facing_y = f.y, out.facing_z = f.z;
+    }
 
     std::vector<u32> meshes;
     std::vector<Point3> lift_stops;
@@ -250,7 +317,7 @@ MapState read_map(u32 player, u32 world, const std::string& level) {
         case Class::enemy: {
             if (!(guest::vcall(object, kSlotIsAlive) & 0xff)) break;
             const objs::Vec3 f = objs::facing(object);
-            out.enemies.push_back({known.enemy, at, f.x, f.z});
+            out.enemies.push_back({known.enemy, at, f.x, f.y, f.z});
             break;
         }
         default: break;
@@ -286,6 +353,7 @@ MapState read_map(u32 player, u32 world, const std::string& level) {
     for (const Mark& item : items) {
         if (g_level.floor->seen_near(item.at)) out.marks.push_back(item);
     }
+    show_room(out, world);
     return out;
 }
 

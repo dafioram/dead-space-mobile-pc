@@ -165,7 +165,8 @@ void draw_map(Canvas& c, const State& s, const MapOptions& options, const MapAre
     const MapState& map = s.map;
     const FloorPlan& floor = *map.floor;
     const bool survival = s.survival.active;
-    const int zoom = std::clamp(survival ? options.survival_zoom : options.story_zoom, 0, int(kZoomScales.size()) - 1);
+    const bool all_seen = survival || map.room;
+    const int zoom = std::clamp(options.zoom(s), 0, int(kZoomScales.size()) - 1);
     MapView view;
     view.middle_x = area.x + area.w * 0.5f, view.middle_y = area.y + area.h * 0.5f;
     view.center = map.player;
@@ -175,7 +176,7 @@ void draw_map(Canvas& c, const State& s, const MapOptions& options, const MapAre
         view.center = {(low.x + high.x) * 0.5f, 0, (low.z + high.z) * 0.5f};
     } else {
         view.scale = kZoomScales[std::size_t(zoom)] * std::min(1.0f, m * 1.25f);  // small windows show about as much
-        if (options.turning) {
+        if (options.turns(s)) {
             view.face_up(map.facing_x, map.facing_z);
             view.middle_y = area.y + area.h * 0.68f;  // more of what lies ahead
         }
@@ -194,11 +195,11 @@ void draw_map(Canvas& c, const State& s, const MapOptions& options, const MapAre
     // Objects stand on their floor or hang up to two metres above it.
     const auto opacity = [&](float y) { return y > feet - 1.8f && y < feet + 2.8f ? 1.0f : kOtherFloor; };
 
-    draw_floor(c, floor, view, feet, survival, 2.8f * m);
+    draw_floor(c, floor, view, feet, all_seen, 2.8f * m);
     for (const DoorMark& door : map.doors) {
         const Point3 middle{(door.line.a.x + door.line.b.x) * 0.5f, door.line.a.y, (door.line.a.z + door.line.b.z) * 0.5f};
         const Vec a = place(door.line.a), b = place(door.line.b);
-        const bool known = survival || floor.seen_near(middle);
+        const bool known = all_seen || floor.seen_near(middle);
         const Color color = (door.locked ? kRed : known ? kBright : kDim).faded(opacity(middle.y) * (known || door.locked ? 1.0f : 0.6f));
         if (!door.open) {
             c.line(a, b, 6 * m, color);
@@ -233,7 +234,7 @@ void draw_map(Canvas& c, const State& s, const MapOptions& options, const MapAre
         drawn.push_back({one.kind, at});
         mark(c, one.kind, at, m, opacity(one.at.y));
     }
-    if (map.has_target) {
+    if (map.has_target && !map.target_hidden) {
         // Beyond the edge: an arrow where the way there leaves the page.
         std::vector<Vec> way = {place(map.player), place(map.target)};
         if (map.route.size() > 1) {
@@ -266,14 +267,19 @@ void draw_map(Canvas& c, const State& s, const MapOptions& options, const MapAre
     }
 
     const Vec at = place(map.player), forward = heading(map.facing_x, map.facing_z);
-    std::vector<Vec> rim;
-    for (int i = -6; i <= 6; ++i) {
-        const float a = float(i) * 4.0f * kPi / 180.0f;
-        rim.push_back(turned(at, forward, 170 * m * std::cos(a), 170 * m * std::sin(a)));
+    // In a room seen from the side, the player can also face straight at the viewer or away.
+    const bool sideways = std::hypot(map.facing_x, map.facing_z) > 0.3f;
+    if (sideways) {
+        std::vector<Vec> rim;
+        for (int i = -6; i <= 6; ++i) {
+            const float a = float(i) * 4.0f * kPi / 180.0f;
+            rim.push_back(turned(at, forward, 170 * m * std::cos(a), 170 * m * std::sin(a)));
+        }
+        c.fan(at, rim, kText.faded(0.42f), kText.faded(0.0f));
     }
-    c.fan(at, rim, kText.faded(0.42f), kText.faded(0.0f));
     c.glow(regular(at, 8 * m, 12, 0), 30 * m, kBlue.faded(0.5f));
-    arrow(c, at, forward, 20 * m, kBright);
+    if (sideways) arrow(c, at, forward, 20 * m, kBright);
+    else c.polygon(regular(at, 12 * m, 20, 0), kBright);
 }
 
 void draw_legend(Canvas& c, float x, float y, float width, float size) {

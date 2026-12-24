@@ -40,17 +40,19 @@ enum class EnemyKind { slasher, lurker, exploder, pregnant, swarm, brute, boss }
 struct EnemyMark {
     EnemyKind kind;
     Point3 at;
-    float facing_x = 0, facing_z = 0;
+    float facing_x = 0, facing_y = 0, facing_z = 0;
 };
 
 struct MapState {
     std::shared_ptr<const FloorPlan> floor;  // null until the level's floor has been read
+    bool room = false;  // a Zero-G room seen from the side: everything here is in its view, which never turns
     Point3 player;
-    float facing_x = 0, facing_z = -1;
+    float facing_x = 0, facing_y = 0, facing_z = -1;
     std::vector<DoorMark> doors;
     std::vector<Mark> marks;  // items only where the player has been
     std::vector<EnemyMark> enemies;
     bool has_target = false;
+    bool target_hidden = false;  // it has a distance, but no place on this map
     Point3 target;
     std::vector<Point3> route;  // empty if there is no known way
     float target_m = 0;         // along the route, or straight if there is none

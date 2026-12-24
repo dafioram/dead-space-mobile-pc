@@ -62,8 +62,12 @@ What a second window changes, and how it is handled:
   counts as explored.
 - **Other floors** are dimmer, by height difference to the player.
 - **Route:** the game's path nodes, linked across lifts, and wherever the network is in separate parts and the floor
-  leads straight from one to the other. It ignores locks. Without a way, only the direction and the straight distance
-  are shown.
+  leads straight from one to the other. It ignores locks. Without path nodes near the player or the target, only the
+  target and the straight distance are shown.
+- **Zero-G rooms:** three have walls that are walked on, which are only lines from above: both tanks in `03_water_02` and
+  the shaft in `06_titan_reactor_01`. While the player is in one and the Zero-G flag is set (world `+0x388`, bit 0), the
+  map shows just that room from one fixed side (`kRooms` in `companion_map.cpp`). The three stretches outside in
+  `06_titan_01` and the No Pressure arena are mostly floor and slopes, and stay as seen from above.
 - **Items** appear once the area has been explored. Doors, benches, stores, lifts, Power Node locks and oxygen stations
   always do.
 - **Enemies** are always shown in Survival, and in Story only with "Enemies on".

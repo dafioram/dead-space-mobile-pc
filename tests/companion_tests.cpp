@@ -274,6 +274,14 @@ void test_route() {
     join_parts(parts, plan);
     require(!find_route(parts, plan, player, target, {}).empty(), "joined where the floor leads across");
 
+    // Far from the network, there is no route instead of one that leads back to it.
+    std::vector<Triangle> shaft = rooms();
+    add_floor(shaft, 60, 0, 70, 10, -200, -200);
+    const FloorPlan deep(shaft);
+    require(find_route(graph, deep, player, {65, -199, 5}, {}).empty(), "nothing leads down the shaft");
+    require(find_route(graph, deep, {65, -199, 5}, target, {}).empty(), "nor up");
+    require(!find_route(graph, deep, player, {31, 1.5f, 11}, {}).empty(), "but the target may be a little off the floor");
+
     std::vector<Triangle> floors;
     add_floor(floors, 0, 0, 10, 3, 0, 0);
     add_floor(floors, 0, 0, 10, 3, 9, 9);
@@ -283,6 +291,31 @@ void test_route() {
     require(find_route(lift, tower, {1, 1, 1}, {9, 10, 1}, {}).empty(), "no way up");
     add_lifts(lift, {{5, 0, 1.5f}, {5, 9, 1.5f}});
     require(!find_route(lift, tower, {1, 1, 1}, {9, 10, 1}, {}).empty(), "by lift");
+}
+
+void test_zero_g_rooms() {
+    const RoomView* tank = find_room("03_water_02", {-43, -7, -1});
+    require(tank && find_room("03_water_02", {-13, -13, -142}) && tank != find_room("03_water_02", {-13, -13, -142}), "both tanks");
+    require(!find_room("03_water_02", {-62, 1, -1}) && !find_room("03_water_02", {56, -2, -90}), "not what is around them");
+    require(!find_room("01_gov_01", {-43, -7, -1}), "nor other levels");
+    require(find_room("06_titan_reactor_01", {-22, 145, 14}), "the reactor's shaft");
+
+    // Seen along the way through: what is above stays above, and both ends are at the same place.
+    const Point3 bottom = tank->place({-43, -9, -1}), top = tank->place({-43, 11, -1});
+    require(std::fabs(bottom.z - top.z - 20) < 0.01f && std::fabs(bottom.x - top.x) < 0.01f, "up is up");
+    const Point3 in = tank->place({-55, 0, -1}), out = tank->place({-32, 0, -1});
+    require(std::fabs(in.x - out.x) < 0.01f && std::fabs(in.z - out.z) < 0.01f, "the doors are behind each other");
+    require(std::fabs(in.y - out.y) < 1.6f, "and count as the same floor");
+
+    // Two walls of the ring, seen edge-on, and a corridor outside the room.
+    std::vector<Triangle> level;
+    level.push_back({Point3{-45, -9, -3}, {-41, -9, -3}, {-41, -9, 1}});
+    level.push_back({Point3{-45, 0, 9}, {-41, 0, 9}, {-41, 6, 9}});
+    add_floor(level, -100, -1, -60, 1, 0, 0);
+    const FloorPlan plan = room_plan(*tank, level);
+    require(!plan.pieces().empty() && !plan.edges().empty(), "walls seen edge-on are bands, not lost");
+    require(plan.high().z - plan.low().z < 20 && plan.high().x - plan.low().x < 16, "without the corridor");
+    require(FloorPlan(level).pieces().size() > 0 && room_plan(*tank, {}).pieces().empty(), "an empty room");
 }
 
 void test_map_view() {
@@ -323,6 +356,7 @@ int main() {
         test_walking_straight();
         test_seen_areas();
         test_route();
+        test_zero_g_rooms();
         test_map_view();
         std::cout << "companion tests passed\n";
         return 0;

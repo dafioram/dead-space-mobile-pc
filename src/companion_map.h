@@ -36,7 +36,9 @@ public:
     };
 
     FloorPlan() = default;
-    explicit FloorPlan(const std::vector<Triangle>& floor);
+    // `all_edges`: also those between two triangles. For triangles that cover each other in part, which then hide
+    // the edges inside.
+    explicit FloorPlan(const std::vector<Triangle>& floor, bool all_edges = false);
 
     const std::vector<Piece>& pieces() const { return pieces_; }
     const std::vector<Edge>& edges() const { return edges_; }
@@ -64,6 +66,25 @@ private:
     std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> areas_;  // pieces by place
     Point3 low_, high_;
 };
+
+// A Zero-G room whose walls are walked on. From above, those are only lines, so it is always shown from one side.
+struct RoomView {
+    const char* level;
+    Point3 low, high;
+    // What points right and down on the page, and towards the viewer.
+    Point3 right, down, toward;
+
+    bool contains(Point3 p) const {
+        return p.x >= low.x && p.x <= high.x && p.y >= low.y && p.y <= high.y && p.z >= low.z && p.z <= high.z;
+    }
+    // Into the coordinates of a floor plan seen from above. Depth is reduced: the whole room counts as one floor,
+    // and only what is far behind is dimmed.
+    Point3 place(Point3 p) const;
+    Point3 turn(Point3 direction) const;
+};
+const RoomView* find_room(const char* level, Point3 player);
+// The room's surfaces, with those seen edge-on as bands.
+FloorPlan room_plan(const RoomView& view, const std::vector<Triangle>& floor);
 
 // The network enemies walk on, which the game's own locator line follows too.
 struct PathGraph {

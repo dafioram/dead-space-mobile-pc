@@ -307,14 +307,14 @@ void map_button(Buttons& buttons, float x, float y, float w, float h, const std:
 }
 
 void map_buttons(Buttons& buttons, const State& s, const MapOptions& o, float x, float y, float w, float h, float gap, bool stacked) {
-    const int zoom = s.survival.active ? o.survival_zoom : o.story_zoom;
+    const int zoom = o.zoom(s);
     const bool can_out = zoom > 0, can_in = zoom + 1 < int(kZoomScales.size());
     const float half = (w - gap) * 0.5f;
     map_button(buttons, x, y, half, h, "", can_out, Action::zoom_out);
     map_button(buttons, x + half + gap, y, half, h, "", can_in, Action::zoom_in);
     y += h + gap;
     const auto state = [&](const char* name, bool on) { return stacked ? std::string(name) : name + std::string(on ? " on" : " off"); };
-    const bool turning = o.turning && zoom > 0;  // the whole level never turns
+    const bool turning = o.turns(s);
     map_button(buttons, x, y, w, h, state("Rotate", turning), turning, Action::turn_map);
     if (s.survival.active) return;
     map_button(buttons, x, y + h + gap, w, h, state("Enemies", o.story_enemies), o.story_enemies, Action::show_enemies);
@@ -427,7 +427,7 @@ void window_frame(Canvas& c, float w, float h, float u) {
 bool zoom_map(MapOptions& options, const State& s, int step, bool small) {
     if (!s.map.floor) return false;
     const MapArea& area = small ? kSmallMap : kWideMap;
-    int& level = s.survival.active ? options.survival_zoom : options.story_zoom;
+    int& level = options.zoom(s);
     const int wanted = next_zoom(level, step, fit_scale(*s.map.floor, area.w, area.h));
     if (wanted == level) return false;
     level = wanted;
