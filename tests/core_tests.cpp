@@ -569,6 +569,16 @@ struct FakeWidgetMemory {
     }
 };
 
+// Dying in a grab, or leaving the level in one, must not leave its button prompt on the screen.
+void test_grab_ends_with_the_player() {
+    for (int state = 0; state <= input::kGrabStateSwarmAttached; ++state) {
+        require(input::live_grab_state(state, true, true) == state, "a living player's grab is reported as it is");
+        require(input::live_grab_state(state, true, false) == input::kGrabStateNone, "a dead player is not grabbed");
+        require(input::live_grab_state(state, false, true) == input::kGrabStateNone, "nor one that has stopped updating");
+        require(input::live_grab_state(state, false, false) == input::kGrabStateNone, "nor one that is gone");
+    }
+}
+
 void test_menu_widget_safety() {
     // Entirely synthetic addresses/fields: no library, object dump or save is used.
     constexpr uint32_t button = 0x30000, sub = 0x50000, entity = 0x70000;
@@ -1237,6 +1247,7 @@ int main() {
         test_direct_locator();
         test_movement_handoff();
         test_noninteractive_scripted_input();
+        test_grab_ends_with_the_player();
         test_menu_widget_safety();
         test_menu_window_cache();
         std::cout << "Asset-file, settings, geometry, widget safety, input ownership and floor-snap policy checks passed.\n";

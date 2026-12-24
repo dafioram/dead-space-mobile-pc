@@ -56,6 +56,12 @@ enum class GrappleState : int {
 constexpr int kGrabStateNone = 0;
 constexpr int kGrabStateSwarmAttached = 100;
 
+// The last state seen outlives the player that was grabbed: nothing updates it once the player is dead, or gone
+// with the level.
+inline int live_grab_state(int last_seen, bool player_updating, bool alive) {
+    return player_updating && alive ? last_seen : kGrabStateNone;
+}
+
 inline bool grapple_phase_active(int grapple_state) {
     return grapple_state > int(GrappleState::slasher_intro) &&
            grapple_state < int(GrappleState::count);

@@ -1081,6 +1081,7 @@ void on_player_destroyed(cpu::Ctx& c) {
     g_movement_handoff.set_player(0);
     g_floor_snap_recovery.reset();
     g_grapple_start_recovery.reset();
+    g_grab_state = kGrabStateNone;
     g_player = 0;
     g_world = 0;
     g_hud = 0;
@@ -1378,7 +1379,11 @@ void run_on_game_thread(std::function<void(unsigned)> fn) {
     g_jobs.push_back(std::move(fn));
 }
 unsigned world() { return g_world; }
-int grab() { return g_grab_state; }
+int grab() {
+    if (g_grab_state == kGrabStateNone) return kGrabStateNone;
+    const u32 current = player();
+    return live_grab_state(g_grab_state, current != 0, player_is_alive(current));
+}
 unsigned player() { return g_frames_without_player > 2 ? 0u : unsigned(g_player); }
 unsigned context_epoch() { return g_input_epoch; }
 bool debug_mutation_allowed(unsigned player) {
