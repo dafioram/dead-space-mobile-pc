@@ -11,8 +11,8 @@ struct SDL_Window;
 
 namespace companion {
 
-// `run_only` comes from the command line: used instead of the saved setting, and not saved.
-void init(SDL_Window* game, void* gl_context, const std::string& assets_dir, std::optional<Choice> run_only);
+// `choice` comes from the command line. Off: there is no window.
+void init(SDL_Window* game, void* gl_context, const std::string& assets_dir, const Choice& choice);
 void shutdown();
 
 // Call first for every event. True: it was not meant for the game.
@@ -20,8 +20,7 @@ bool event(const SDL_Event& e);
 // Once per displayed frame, after the game's buffer swap.
 void frame();
 
-Choice choice();
-void set_choice(const Choice& choice);  // from Options: saved, and applied at the next frame()
+void set_choice(const Choice& choice);  // applied at the next frame()
 bool has_focus();
 // The RIG button: from the map to the stats or back. False if the player cannot see the companion.
 bool switch_page();

@@ -219,7 +219,7 @@ uses fractions of the screen.
 |---|---|
 | `tp X Y Z`, `turn DEG`, `face X Z`, `goto CLASS [N] [DIST] [ANGLE]` | Relocate/turn the player (`~` keeps a coordinate; `~N` adds N) |
 | `aimat`, `spawn TYPE [DIST]`, `god [1|0]` | Face a living enemy, spawn an enemy, toggle invulnerability |
-| `companion off|auto|window|displayN`, `companion shot NAME` | Companion window as set in Options / PNG of what it shows |
+| `companion off|auto|window|displayN`, `companion shot NAME` | Companion window as opened by `--companion` and its variants / PNG of what it shows |
 | `rich [CREDITS] [NODES]`, `health N` | Change inventory or player health |
 | `call OBJ SYMBOL`, `audit [DIST]` | Raw native method call / teleport-based interaction audit; expert-only |
 | `kill` | Disabled: the existing enemy-kill implementation is known broken |

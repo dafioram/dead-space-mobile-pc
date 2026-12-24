@@ -234,7 +234,7 @@ void run(const std::string& line) {
     } else if (c == "burst") {  // burst NAME [N] [STEP] [DIV]: N frames, STEP frames apart, as one filmstrip PNG (left to right, top to bottom)
         g_burst = {arg(1, "burst"), std::clamp(std::stoi(arg(2, "8")), 1, 32), std::max(1, std::stoi(arg(3, "4"))), 0,
                    std::clamp(std::stoi(arg(4, "8")), 1, 16), 0, 0, {}};
-    } else if (c == "companion") {  // companion off|auto|window|displayN: as in Options / companion shot NAME: its picture
+    } else if (c == "companion") {  // companion off|auto|window|displayN: as from the command line / companion shot NAME: its picture
         if (arg(1) == "shot") {
             std::vector<unsigned char> rgb;
             int w = 0, h = 0;

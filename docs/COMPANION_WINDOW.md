@@ -3,12 +3,30 @@
 Notes for [issue 112](https://github.com/dafioram/dead-space-mobile-pc/issues/112). Measured with a throwaway second
 window beside the game on Windows 11 (AMD GPU, one 1080p monitor, both windows windowed).
 
-**Status:** the window, its Stats page and its Map page work.
+**Status:** experimental. It opens only with `--companion`, `--companion-window` or `--companion-display N` (see
+[cli_options.md](cli_options.md)), and is not in Options yet. Closing it ends it for that run.
+
+## Settings
+
+In `userdata/port_settings.ini`, written there the first time the companion opens. They are read when it opens, so
+change them while the game is closed.
+
+| Setting | Values | |
+|---|---|---|
+| `companion_fps` | `10` to `60`, default `30` | Updates a second. Never more than the game's own frame rate |
+| `companion_rotate` | `0` or `1`, default `0` | `1` turns the map so that the way the player faces is up |
+| `companion_enemies` | `0` or `1`, default `0` | `1` shows enemies on the Story map. Survival always shows them |
+| `companion_zoom` | `0` (whole level) to `5`, default `3` | Story map. The mouse wheel over the map changes it too |
+| `companion_zoom_survival` | `0` to `5`, default `0` | The same for Survival |
+| `companion_page` | `map` or `stats` | The last page |
+| `companion_window` | `x,y,width,height` | The last position as an ordinary window |
+
+## Parts
 
 | File (`src/`) | Part |
 |---|---|
 | `companion.*`, `companion_policy.h` | The window: opening, placement, events, focus |
-| `companion_state.*` | A read-only copy of what is shown, taken 10 times a second |
+| `companion_state.*` | A read-only copy of what is shown, taken for every update |
 | `story_info.*` | The chapter and the objective, shared with the RIG (`rig_story.*`) |
 | `companion_pages.*` | The layouts: 1600x1000 for Story and Survival, and 540x360 for small or dense screens |
 | `companion_map.*` | The floor plan, what has been seen of it, the route and the zoom levels. No game access, so tests cover it |
@@ -18,7 +36,8 @@ window beside the game on Windows 11 (AMD GPU, one 1080p monitor, both windows w
 
 With the Stats page filling a second 1080p monitor, an update took 0.6 ms on average. Only the first one was slower
 (11 ms). The Map page took 0.5-0.7 ms at 1280x800, and 1.5 ms with the largest level (`03_water_02`) shown whole in a
-window of nearly 1080p. The log has these figures each time the window closes.
+window of nearly 1080p. At 30 updates a second on a 1080p monitor, that comes to 2-4% of one processor core. Reading the
+game is only 0.03-0.14 ms of each update. The log has these figures each time the window closes.
 
 ## Drawing
 
@@ -33,7 +52,7 @@ window of nearly 1080p. The log has these figures each time the window closes.
 
 - Create the renderer without `SDL_RENDERER_PRESENTVSYNC`, so it never waits for the second display.
 - After creating the window and after every update, restore the game's GL context if it changed.
-- Opening the window took 150-290 ms. Open it at startup, or accept one hitch when it is turned on in Options.
+- Opening the window took 150-290 ms. It is opened at startup, where that does not show.
 - Not tested: Linux (uses OpenGL), macOS (uses Metal), displays with different refresh rates, and unplugging a display
   that is in use.
 
@@ -43,14 +62,14 @@ What a second window changes, and how it is handled:
 
 - SDL sends `SDL_QUIT` only when the last window closes. The main loop also quits when the game's window is closed.
 - `companion::event` runs first and takes every event of another window, so keys pressed there never reach the game.
-- `input::frame` accepts gameplay input only while the game has focus, controllers included. After a click or tap the
-  companion hands focus back, unless it overlaps the game: raising the game would hide it. Meanwhile, a controller
+- `input::frame` accepts gameplay input only while the game has focus, controllers included. After a click or tap, which
+  do nothing else, the companion hands focus back, unless it overlaps the game: raising the game would hide it. Meanwhile, a controller
   keeps playing and what is held on it stays held.
-- SDL drops the click that focuses a window. The companion looks for a pressed button when it gets focus instead of
-  setting `SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH`, which would make such clicks fire in the game too.
+- SDL drops the click that focuses a window. The companion looks for a pressed button when it gets focus instead
+  of setting `SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH`, which would make such clicks fire in the game too.
 - `WS_EX_NOACTIVATE`, set after creation, did not stop a click from taking focus.
-- During gameplay the mouse stays in the game window. Mouse players can click the companion only while paused or
-  holding Left Alt. Touch is untested.
+- During gameplay the mouse stays in the game window, so there is nothing to click in the companion. The mouse wheel
+  reaches it only while paused or holding Left Alt. Touch is untested.
 
 ## RIG button
 
@@ -79,9 +98,8 @@ While paused, there is no live player to read, so the last picture stays.
   `06_titan_01` and the No Pressure arena are mostly floor and slopes, and stay as seen from above.
 - **Items** appear once the area has been explored. Doors, benches, stores, lifts, Power Node locks and oxygen stations
   always do.
-- **Enemies** are always shown in Survival, and in Story only with "Enemies on".
-- **Controls:** the buttons, or the mouse wheel to zoom. Rotation is off at first. The furthest zoom level shows
-  the whole level and never turns. Saved as `companion_rotate`, `companion_enemies`, `companion_zoom` and `companion_zoom_survival`.
+- **Enemies** are always shown in Survival, and in Story only with `companion_enemies = 1`. Otherwise the map says "Enemies hidden".
+- **Zoom:** the furthest level shows the whole level and never turns.
 
 ## Data
 

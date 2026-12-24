@@ -243,7 +243,7 @@ int main(int argc, char** argv) {
     int msaa_arg = -1;  // --msaa N overrides the Anti-Aliasing setting
     bool ng_plus_arg = false;  // --unlock-ng-plus-difficulty: on for this run, whatever the setting says
     int survival_arg = 0;
-    std::optional<companion::Choice> companion_arg;  // --companion, --companion-display: for this run
+    std::optional<companion::Choice> companion_arg;  // --companion, --companion-window, --companion-display
     bool crash_test = false;
     bool dump_png = false;
     bool explicit_fullscreen = false;
@@ -311,6 +311,7 @@ int main(int argc, char** argv) {
             survival_arg = val;
         }
         else if (a == "--companion") companion_arg = companion::Choice{companion::Choice::Mode::automatic};
+        else if (a == "--companion-window") companion_arg = companion::Choice{companion::Choice::Mode::window};
         else if (a == "--companion-display") {
             companion_arg = companion::parse_choice("display" + next());
             if (!companion_arg) {
@@ -688,7 +689,7 @@ int main(int argc, char** argv) {
            {jni::JValue::I(g_config.screen_w), jni::JValue::I(g_config.screen_h)});
 
     LOGI("entering main loop");
-    companion::init(win, gl, assets, companion_arg);
+    companion::init(win, gl, assets, companion_arg.value_or(companion::Choice{}));
     bool mouse_down = false;
     u64 frames = 0;
     menu_nav::set_tap([&](float x, float y) { g_taps.push_back({frames + 1, x, y, 4, 0, 0}); });

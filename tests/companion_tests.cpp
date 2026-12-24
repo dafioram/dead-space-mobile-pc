@@ -3,6 +3,7 @@
 #include "companion_policy.h"
 #include "companion_state.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -80,6 +81,29 @@ void test_in_view() {
     require(!in_view(game, game, false, false), "exactly behind the game");
     require(in_view({100, 100, 800, 500}, game, false, true), "on top of the game while it has focus");
     require(!in_view({1920, 0, 1920, 1080}, game, true, false), "minimized");
+}
+
+void test_rate() {
+    // Which game frames get an update, when the clock is read up to 1 ms early or late.
+    const auto frames_between = [](int rate, double frame_ms) {
+        double due = 0, last = 0;
+        std::vector<int> gaps;
+        for (int i = 1, previous = 0; i < 400; ++i) {
+            const double now = i * frame_ms + (i % 3 - 1);
+            if (now < due) continue;
+            if (last > 0) gaps.push_back(i - previous);
+            previous = i, last = now, due = now + wait_ms(rate);
+        }
+        return gaps;
+    };
+    const auto always = [](const std::vector<int>& gaps, int wanted) {
+        return !gaps.empty() && std::all_of(gaps.begin(), gaps.end(), [&](int gap) { return gap == wanted; });
+    };
+    require(always(frames_between(30, 1000.0 / 60), 2), "30 a second: every other frame at 60 FPS");
+    require(always(frames_between(20, 1000.0 / 60), 3), "20 a second: every third");
+    require(always(frames_between(60, 1000.0 / 60), 1), "60 a second: every frame");
+    require(always(frames_between(30, 1000.0 / 30), 1), "never slower than a game at 30 FPS");
+    require(wait_ms(0) == wait_ms(kSlowest) && wait_ms(1000) == wait_ms(kFastest), "other values are limited");
 }
 
 void test_state_text_and_levels() {
@@ -364,6 +388,7 @@ int main() {
         test_rect_text();
         test_events_and_focus();
         test_in_view();
+        test_rate();
         test_state_text_and_levels();
         test_font();
         test_damaged_fonts();

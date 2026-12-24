@@ -22,7 +22,7 @@ inline Rect intersection(const Rect& a, const Rect& b) {
     return x1 > x0 && y1 > y0 ? Rect{x0, y0, x1 - x0, y1 - y0} : Rect{};
 }
 
-// The "companion" setting: off, auto, window or display1..display9.
+// From the command line, or the dev command: off, auto, window or display1..display9.
 struct Choice {
     enum class Mode { off, automatic, window, display };
     Mode mode = Mode::off;
@@ -80,6 +80,12 @@ inline Placement place(const Choice& choice, int display_count, int game_display
     }
     return {};
 }
+
+// Updates a second (the companion_fps setting).
+inline constexpr int kSlowest = 10, kFastest = 60, kDefaultRate = 30;
+// How long to wait after an update: a little less than its share of a second. It then lands on the same game frame each
+// time; otherwise some would just miss it and come a frame later than others.
+inline std::uint32_t wait_ms(int rate) { return std::uint32_t(1000 / std::clamp(rate, kSlowest, kFastest) - 3); }
 
 inline constexpr int kMinWindowW = 480, kMinWindowH = 300;
 

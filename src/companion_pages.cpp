@@ -291,58 +291,20 @@ void survival_small(Canvas& c, const State& s) {
 
 // ---------------------------------------------------------------- the map with what surrounds it
 
-// Collects what can be clicked, in window pixels.
-struct Buttons {
-    Canvas& c;
-    std::vector<Button> all;
-    void add(float x, float y, float w, float h, Action action) {
-        const Vec a = c.to_window({x, y}), b = c.to_window({x + w, y + h});
-        all.push_back({{a.x, a.y, b.x - a.x, b.y - a.y}, action});
-    }
-};
-
-void map_button(Buttons& buttons, float x, float y, float w, float h, const std::string& label, bool on, Action action) {
-    Canvas& c = buttons.c;
-    c.rect(x, y, w, h, kPanel);
-    c.outline({{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}}, 2, on ? kText : kLine);
-    const Color color = on ? kBright : kDim;
-    const Vec middle{x + w * 0.5f, y + h * 0.5f};
-    if (action == Action::zoom_in || action == Action::zoom_out) {
-        const float arm = h * 0.2f, width = h * 0.09f;
-        c.line({middle.x - arm, middle.y}, {middle.x + arm, middle.y}, width, color);
-        if (action == Action::zoom_in) c.line({middle.x, middle.y - arm}, {middle.x, middle.y + arm}, width, color);
-    } else {
-        const float size = h * 0.4f;
-        c.text(middle.x, middle.y + size * 0.36f, size, label, color, Align::center);
-    }
-    buttons.add(x, y, w, h, action);
-}
-
-void map_buttons(Buttons& buttons, const State& s, const MapOptions& o, float x, float y, float w, float h, float gap, bool stacked) {
-    const int zoom = o.zoom(s);
-    const bool can_out = zoom > 0, can_in = zoom + 1 < int(kZoomScales.size());
-    const float half = (w - gap) * 0.5f;
-    map_button(buttons, x, y, half, h, "", can_out, Action::zoom_out);
-    map_button(buttons, x + half + gap, y, half, h, "", can_in, Action::zoom_in);
-    y += h + gap;
-    const auto state = [&](const char* name, bool on) { return stacked ? std::string(name) : name + std::string(on ? " on" : " off"); };
-    const bool turning = o.turns(s);
-    map_button(buttons, x, y, w, h, state("Rotate", turning), turning, Action::turn_map);
-    if (s.survival.active) return;
-    map_button(buttons, x, y + h + gap, w, h, state("Enemies", o.story_enemies), o.story_enemies, Action::show_enemies);
-}
-
 std::string distance_text(const MapState& map) { return std::to_string(int(std::lround(map.target_m))) + " m"; }
 
-void map_wide(Buttons& buttons, const State& s, const MapOptions& o) {
-    Canvas& c = buttons.c;
+// Otherwise a map without enemies could look safe.
+constexpr const char* kEnemiesHidden = "Enemies hidden";
+bool enemies_hidden(const State& s, const MapOptions& o) { return !s.survival.active && !o.story_enemies; }
+
+void map_wide(Canvas& c, const State& s, const MapOptions& o) {
     draw_map(c, s, o, kWideMap, 1.0f);
     const Color shade = kBackground.faded(0.82f);  // the level goes on below the text around the map
     c.rect(-2000, -2000, 5600, 2126, shade);
     c.rect(1396, 126, 2000, 727, shade);
     c.rect(-2000, 853, 5600, 1200, kBackground);
     c.rect(56, 853, 1488, 1.6f, kLine);
-    map_buttons(buttons, s, o, 56, 140, 170, 58, 10, false);
+    if (enemies_hidden(s, o)) c.text(60, 836, 21, kEnemiesHidden, kDim);
     spine(c, 1478, 160, 0.5f, s.health, s.health_max);
     c.text(1478, 512, 38, number(s.health), number_color(s.health, s.health_max), Align::center);
     if (s.stasis_max > 0) {
@@ -365,8 +327,7 @@ void map_wide(Buttons& buttons, const State& s, const MapOptions& o) {
     for (std::size_t i = 0; i < lines.size(); ++i) c.text(84, (lines.size() > 1 ? 902 : 918) + float(i) * 36, 30, lines[i], kBright);
 }
 
-void map_small(Buttons& buttons, const State& s, const MapOptions& o) {
-    Canvas& c = buttons.c;
+void map_small(Canvas& c, const State& s, const MapOptions& o) {
     float right = 526;
     const std::string distance = !s.survival.active && s.map.has_target ? distance_text(s.map) : "";
     // At least three digits wide, so that the line breaks stay the same on the way there.
@@ -380,7 +341,7 @@ void map_small(Buttons& buttons, const State& s, const MapOptions& o) {
     c.rect(-1000, 54, 1080, 300, kBackground.faded(0.82f));
     c.rect(-1000, bar, 2600, 900, kBackground);
     c.rect(0, bar, 540, 1.2f, kLine);
-    map_buttons(buttons, s, o, 448, 66, 84, 40, 6, true);
+    if (enemies_hidden(s, o)) c.text(526, bar - 8, 15, kEnemiesHidden, kDim, Align::right);
     c.text(14, 94, 34, number(s.health), number_color(s.health, s.health_max));
     c.text(14, 116, 17, "Health", kDim);
     c.text(14, 154, 30, std::to_string(s.stasis), s.stasis ? kBright : kAmber);
@@ -447,19 +408,18 @@ bool zoom_map(MapOptions& options, const State& s, int step, bool small) {
     return true;
 }
 
-std::vector<Button> draw_page(Canvas& c, const State& s, Page page, const MapOptions& options, bool small) {
+void draw_page(Canvas& c, const State& s, Page page, const MapOptions& options, bool small) {
     c.begin(kBackground);
     const Vec size = small ? Vec{540, 360} : Vec{1600, 1000};
     const float u = std::min(c.width() / size.x, c.height() / size.y);
     const Vec origin{(c.width() - size.x * u) * 0.5f, (c.height() - size.y * u) * 0.5f};
     c.set_view(origin, u);
-    Buttons buttons{c, {}};
 
     const auto note = [&](const char* text) { c.text(size.x * 0.5f, size.y * 0.54f, small ? 23 : 32, text, kDim, Align::center); };
     if (page == Page::map) {
         if (!s.playing) note("Load a game to see the map");
         else if (!s.map.floor || s.map.floor->pieces().empty()) note("There is no map of this area");
-        else (small ? map_small : map_wide)(buttons, s, options);
+        else (small ? map_small : map_wide)(c, s, options);
     } else if (!s.playing) {
         note("Load a game to see your stats");
     } else if (s.survival.active) {
@@ -477,19 +437,16 @@ std::vector<Button> draw_page(Canvas& c, const State& s, Page page, const MapOpt
     struct Tab {
         const char* name;
         Page page;
-        Action action;
     };
     float x = small ? 0.0f : 56.0f;
-    for (const Tab& tab : {Tab{"Map", Page::map, Action::show_map}, Tab{"Stats", Page::stats, Action::show_stats}}) {
+    for (const Tab& tab : {Tab{"Map", Page::map}, Tab{"Stats", Page::stats}}) {
         const float w = small ? 270.0f : 170.0f, h = small ? 54.0f : 64.0f, y = small ? 0.0f : 44.0f, cut = small ? 0.0f : 18.0f;
         const bool on = tab.page == page;
         c.polygon({{x, y}, {x + w - cut, y}, {x + w, y + cut}, {x + w, y + h}, {x + cut, y + h}, {x, y + h - cut}}, on ? kText : kPanel);
         c.text(x + w * 0.5f, y + h * 0.5f + 9.5f, small ? 25 : 27, tab.name, on ? kInk : kDim, Align::center);
-        buttons.add(x, y, w, h, tab.action);
         x += w + (small ? 0.0f : 14.0f);
     }
     c.end();
-    return std::move(buttons.all);
 }
 
 }  // namespace companion
