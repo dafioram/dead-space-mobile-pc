@@ -9,6 +9,7 @@ window beside the game on Windows 11 (AMD GPU, one 1080p monitor, both windows w
 |---|---|
 | `companion.*`, `companion_policy.h` | The window: opening, placement, events, focus |
 | `companion_state.*` | A read-only copy of what is shown, taken 10 times a second |
+| `story_info.*` | The chapter and the objective, shared with the RIG (`rig_story.*`) |
 | `companion_pages.*` | The layouts: 1600x1000 for Story and Survival, and 540x360 for small or dense screens |
 | `companion_map.*` | The floor plan, what has been seen of it, the route and the zoom levels. No game access, so tests cover it |
 | `companion_map_reader.*` | Copies the floor, doors, objects and enemies out of the game |
