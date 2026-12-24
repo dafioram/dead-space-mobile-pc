@@ -23,7 +23,7 @@ struct Button {
 };
 
 struct MapOptions {
-    bool turning = true;         // the way the player faces is up
+    bool turning = false;        // the way the player faces is up
     bool story_enemies = false;  // always shown in Survival
     int story_zoom = kDefaultStoryZoom, survival_zoom = kDefaultSurvivalZoom;  // into kZoomScales
     int room_zoom = 0;  // Zero-G rooms seen from the side; not saved

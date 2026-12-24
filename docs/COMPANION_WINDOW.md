@@ -72,8 +72,8 @@ What a second window changes, and how it is handled:
 - **Items** appear once the area has been explored. Doors, benches, stores, lifts, Power Node locks and oxygen stations
   always do.
 - **Enemies** are always shown in Survival, and in Story only with "Enemies on".
-- **Controls:** the buttons, or the mouse wheel to zoom. The furthest zoom level shows the whole level and never turns.
-  Saved as `companion_rotate`, `companion_enemies`, `companion_zoom` and `companion_zoom_survival`.
+- **Controls:** the buttons, or the mouse wheel to zoom. Rotation is off at first. The furthest zoom level shows
+  the whole level and never turns. Saved as `companion_rotate`, `companion_enemies`, `companion_zoom` and `companion_zoom_survival`.
 
 ## Data
 
@@ -86,7 +86,7 @@ What a second window changes, and how it is handled:
 | Credits, Power Nodes | inventory `+0x18`, `+0x14` | Live |
 | Weapons | slots from player `+0x2d4`, current `+0x2e8`; `Weapon::getAmmoInClip`, `getAmmoPerClip` | Live |
 | Reserve ammo | `Inventory::getItemCount(getAmmoType())` | Live |
-| Stasis | the Stasis weapon's clip | Live |
+| Stasis | the Stasis weapon's clip; `WeaponStasis::getStasisLevel` for the charge that is coming back | Live |
 | Objective | `GameWorld +0xf4`; text key at `Objective +8`, `+0x3c`; target from `getObjectiveTarget` | Live in Story, none in Survival |
 | Survival timer, score, combo | `survival_core::Scheduler` | Already ours |
 | Path nodes | `PathFinder` at world `+0x360` | Live |

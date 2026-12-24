@@ -60,17 +60,27 @@ void spine(Canvas& c, float x, float y, float s, float health, float health_max)
     }
 }
 
-// Stasis as the crescent beside the spine, one segment for each charge.
+// Stasis as the crescent beside the spine, one segment for each charge. The next one fills while it recharges.
+constexpr Color kRecharging{84, 150, 182};
 void stasis_gauge(Canvas& c, Vec center, float radius, float width, float number_size, const State& state) {
     constexpr float kFrom = 155, kSweep = 230;
     const int n = std::max(1, state.stasis_max);
     const float each = kSweep / float(n), gap = n > 1 ? 3.0f : 0.0f;
     for (int i = 0; i < n; ++i) {
         const float a = kFrom + each * float(i);
-        c.arc(center, radius, width, a + gap, a + each - gap, i < state.stasis ? kText : kEmpty);
+        const float from = a + gap, to = a + each - gap;
+        c.arc(center, radius, width, from, to, i < state.stasis ? kText : kEmpty);
+        if (i == state.stasis) c.arc(center, radius, width, from, from + (to - from) * state.stasis_recharged, kRecharging);
     }
     c.text(center.x, center.y + number_size * 0.36f, number_size, std::to_string(state.stasis),
            state.stasis ? kBright : kAmber, Align::center);
+}
+
+// The same for the small layouts, which only have a number: a line that fills.
+void stasis_line(Canvas& c, float x, float y, float w, const State& state) {
+    if (state.stasis >= state.stasis_max) return;
+    c.rect(x, y, w, 4, kEmpty);
+    c.rect(x, y, w * state.stasis_recharged, 4, kRecharging);
 }
 
 struct ClipColors {
@@ -248,6 +258,7 @@ void story_small(Canvas& c, const State& s) {
     float y = 244;
     for (const std::string& line : c.wrap(23, s.objective, 384, 2)) c.text(136, y, 23, line, kBright), y += 29;
     c.text(136, 334, 21, "Stasis " + std::to_string(s.stasis) + " of " + std::to_string(s.stasis_max), s.stasis ? kText : kAmber);
+    stasis_line(c, 136, 342, 120, s);
     c.text(520, 334, 21, with_thousands(s.credits) + " Credits", kDim, Align::right);
 }
 
@@ -271,6 +282,7 @@ void survival_small(Canvas& c, const State& s) {
     } else {
         c.text(474, 112, 42, std::to_string(s.stasis), s.stasis ? kBright : kAmber, Align::center);
         c.text(474, 137, 20, "Stasis", kDim, Align::center);
+        stasis_line(c, 444, 144, 60, s);
     }
     small_weapon(c, s, 474, 211);
     c.text(474, 309, 42, std::to_string(v.kills), kBright, Align::center);
@@ -373,6 +385,7 @@ void map_small(Buttons& buttons, const State& s, const MapOptions& o) {
     c.text(14, 116, 17, "Health", kDim);
     c.text(14, 154, 30, std::to_string(s.stasis), s.stasis ? kBright : kAmber);
     c.text(14, 175, 17, "Stasis", kDim);
+    stasis_line(c, 14, 181, 50, s);
     if (s.oxygen_in_use) {
         c.text(14, 213, 30, clock_text(std::uint64_t(s.oxygen * 1000)), number_color(s.oxygen, s.oxygen_max), Align::left, true);
         c.text(14, 234, 17, "Oxygen", kDim);

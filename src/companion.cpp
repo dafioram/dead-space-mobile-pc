@@ -279,7 +279,7 @@ void init(SDL_Window* game, void* gl_context, const std::string& assets_dir, std
     g_assets_dir = assets_dir;
     g_run_only = run_only.has_value();
     g_choice = run_only ? *run_only : parse_choice(settings::get_string("companion", "off")).value_or(Choice{});
-    g_map.turning = settings::get_int("companion_rotate", 1) != 0;
+    g_map.turning = settings::get_int("companion_rotate", 0) != 0;
     g_map.story_enemies = settings::get_int("companion_enemies", 0) != 0;
     const auto zoom_setting = [](const char* key, int normal) {
         const int level = settings::get_int(key, normal);

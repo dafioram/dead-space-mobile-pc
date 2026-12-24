@@ -73,6 +73,10 @@ void test_events_and_focus() {
 }
 
 void test_state_text_and_levels() {
+    require(std::fabs(recharged_part(0.25f, 0, 1) - 0.25f) < 0.001f, "one charge: the level itself");
+    require(std::fabs(recharged_part(0.5f, 1, 3) - 0.5f) < 0.001f, "one of three, and half of the next");
+    require(recharged_part(1.0f, 3, 3) == 0 && recharged_part(0, 0, 0) == 0, "nothing to recharge");
+    require(recharged_part(0.2f, 1, 3) == 0 && recharged_part(1.0f, 0, 2) == 1, "never outside its segment");
     require(level_of(225, 225) == Level::good && level_of(113, 225) == Level::good, "above half is good");
     require(level_of(112.5f, 225) == Level::low && level_of(57, 225) == Level::low, "half and below is low");
     require(level_of(56.25f, 225) == Level::critical && level_of(0, 0) == Level::critical, "a quarter and below is critical");

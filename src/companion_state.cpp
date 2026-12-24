@@ -48,6 +48,9 @@ void read_weapons(u32 player, u32 inventory, State& out) {
         if (i == kStasisWeapon) {
             out.stasis = clip;
             out.stasis_max = std::max(clip, size);
+            // The gauge on the back of the RIG shows the same.
+            static const u32 fn_level = elf::find("_ZNK12WeaponStasis14getStasisLevelEv");
+            if (clip < size) out.stasis_recharged = recharged_part(call_float(fn_level, weapon), clip, size);
             continue;
         }
         WeaponState& w = out.weapons[i];

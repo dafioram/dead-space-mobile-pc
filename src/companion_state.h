@@ -65,6 +65,7 @@ struct State {
     bool oxygen_in_use = false;        // no air here, or still refilling
     float oxygen_station_m = -1;       // straight line to the nearest one while in use; -1 = none
     int stasis = 0, stasis_max = 0;    // charges
+    float stasis_recharged = 0;        // how much of the next charge is back, 0 to 1
     std::array<WeaponState, kWeaponNames.size()> weapons;
     int current_weapon = -1;  // index into weapons; -1 if none of them
     int credits = 0, nodes = 0;
@@ -84,6 +85,13 @@ enum class Level { good, low, critical };
 inline Level level_of(float value, float max) {
     const float f = max > 0 ? value / max : 0.0f;
     return f <= 0.25f ? Level::critical : f <= 0.5f ? Level::low : Level::good;
+}
+
+// `level` is the game's own: all charges and the part of the next one that is back, 0 to 1.
+inline float recharged_part(float level, int charges, int max) {
+    if (charges >= max) return 0.0f;
+    const float part = level * float(max) - float(charges);
+    return part > 0.0f ? (part < 1.0f ? part : 1.0f) : 0.0f;
 }
 
 // Small windows and small high-density screens get fewer, larger values. `scale` is the display's text scale.
