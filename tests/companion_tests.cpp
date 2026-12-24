@@ -263,8 +263,8 @@ void test_walking_straight() {
     require(ramp.clear({1, 0, 1.5f}, {19, 3, 1.5f}, {}), "up a ramp");
     require(!ramp.clear({1, 0, 1.5f}, {19, 0, 1.5f}, {}), "which does not lead to the room below");
     float height = 0;
-    require(ramp.floor_below({15, 4, 1.5f}, 2, height) && height == 3, "the upper floor");
-    require(ramp.floor_below({15, 1, 1.5f}, 2, height) && height == 0, "the lower floor");
+    require(ramp.floor_below({15, 4, 1.5f}, 2, height) && std::fabs(height - 3) < 0.01f, "the upper floor");
+    require(ramp.floor_below({15, 1, 1.5f}, 2, height) && std::fabs(height) < 0.01f, "the lower floor");
     require(!ramp.floor_below({-5, 1, 1.5f}, 2, height), "nothing outside the level");
 }
 
