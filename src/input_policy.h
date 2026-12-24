@@ -9,6 +9,12 @@ inline bool gameplay_input_allowed(bool current_player, bool alive, bool paused,
     return current_player && alive && !paused && !cinematic && !dialog;
 }
 
+// macOS turns a wheel tick into horizontal scrolling while Shift is held, which is also the default run key, and SDL
+// passes that on: up arrives as x = -1, down as x = 1. Returns the vertical ticks the player meant.
+inline int vertical_wheel_ticks(int x, int y, bool shift_swaps_axes) {
+    return y == 0 && shift_swaps_axes ? -x : y;
+}
+
 // Names describe the recovered behaviour, not original enum spellings.
 enum class HudInputRoute { player = 0, grapple = 1, object = 2, hidden = 3 };
 

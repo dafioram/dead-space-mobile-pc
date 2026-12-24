@@ -713,6 +713,10 @@ int main(int argc, char** argv) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             float gx, gy;
+#ifdef __APPLE__
+            if (e.type == SDL_MOUSEWHEEL)
+                e.wheel.y = input::vertical_wheel_ticks(e.wheel.x, e.wheel.y, (SDL_GetModState() & KMOD_SHIFT) != 0);
+#endif
             if (console::event(e)) continue;
             if (survival::event(e)) continue;
             // loading screen "press any key to continue": any key or mouse button taps where the game waits for

@@ -754,6 +754,15 @@ void test_menu_window_cache() {
     }
 }
 
+void test_vertical_wheel_ticks() {
+    require(input::vertical_wheel_ticks(0, 1, false) == 1 && input::vertical_wheel_ticks(0, -1, false) == -1,
+            "a plain wheel tick is unchanged");
+    require(input::vertical_wheel_ticks(-1, 0, true) == 1, "macOS Shift + wheel up is still up");
+    require(input::vertical_wheel_ticks(1, 0, true) == -1, "macOS Shift + wheel down is still down");
+    require(input::vertical_wheel_ticks(0, 1, true) == 1, "a vertical tick with Shift held is unchanged");
+    require(input::vertical_wheel_ticks(1, 0, false) == 0, "sideways scrolling without Shift does nothing");
+}
+
 void test_scripted_input_ownership() {
     using input::HudInputRoute;
     const int player = int(HudInputRoute::player);
@@ -1216,6 +1225,7 @@ int main() {
         test_settings(temp.path);
         test_log_paths(temp.path);
         test_interaction_geometry();
+        test_vertical_wheel_ticks();
         test_interaction_frames();
         test_oriented_zones();
         test_surface_camera_orbit();
