@@ -161,7 +161,6 @@ std::string weapon_name(const State& state) {
     return state.current_weapon < 0 ? "" : kWeaponNames[std::size_t(state.current_weapon)];
 }
 
-// Oxygen while there is no air, otherwise Stasis.
 void oxygen_gauge(Canvas& c, Vec center, float radius, const State& state) {
     constexpr float kFrom = 130, kSweep = 280;
     const float fraction = state.oxygen_max > 0 ? state.oxygen / state.oxygen_max : 0.0f;
@@ -228,8 +227,12 @@ void survival_wide(Canvas& c, const State& s) {
     c.rect(430, 601, 650, 6, kEmpty);  // time left to land the next hit
     c.rect(430, 601, 650 * std::clamp(float(v.combo_ms) / float(std::max(1, v.combo_window_ms)), 0.0f, 1.0f), 6, kBright);
     combo_bar(c, 430, 640, 650, 26, v, 24);
-    if (s.oxygen_in_use) {
-        oxygen_gauge(c, {1336, 420}, 150, s);
+    if (s.oxygen_in_use) {  // Stasis makes room for it
+        oxygen_gauge(c, {1250, 420}, 140, s);
+        if (s.stasis_max > 0) {
+            stasis_gauge(c, {1492, 420}, 40, 10, 38, s);
+            c.text(1492, 488, 21, "Stasis", kDim, Align::center);
+        }
     } else if (s.stasis_max > 0) {
         stasis_gauge(c, {1336, 440}, 130, 28, 110, s);
         c.text(1336, 590, 28, s.stasis_max == 1 ? "Stasis charge" : "Stasis charges", kDim, Align::center);
@@ -293,8 +296,10 @@ void survival_small(Canvas& c, const State& s) {
     c.rect(412, 74, 1.2f, 268, kLine);
     if (s.oxygen_in_use) {
         const Color color = number_color(s.oxygen, s.oxygen_max);
-        c.text(474, 112, 42, clock_text(std::uint64_t(s.oxygen * 1000)), color, Align::center, true);
-        c.text(474, 137, 20, "Oxygen", level_of(s.oxygen, s.oxygen_max) == Level::good ? kDim : color, Align::center);
+        c.text(474, 104, 36, clock_text(std::uint64_t(s.oxygen * 1000)), color, Align::center, true);
+        c.text(474, 125, 18, "Oxygen", level_of(s.oxygen, s.oxygen_max) == Level::good ? kDim : color, Align::center);
+        c.text(474, 152, 20, "Stasis " + std::to_string(s.stasis), s.stasis ? kText : kAmber, Align::center);
+        stasis_line(c, 444, 159, 60, s);
     } else {
         c.text(474, 112, 42, std::to_string(s.stasis), s.stasis ? kBright : kAmber, Align::center);
         c.text(474, 137, 20, "Stasis", kDim, Align::center);
