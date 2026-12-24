@@ -138,6 +138,21 @@ There are **9** call sites to `GameObjectPlayable::setHealth` in `libDeadSpace.s
 On `DIFF_NIGHT` (Nightmare), each level acts as a single-health-bar run: mid-level checkpoints preserve damaged HP,
 while level/tram transitions, level restarts, and Bench RIG HP upgrades are the only health refills.
 
+## Stasis recharge (`WeaponStasis::onUpdate`)
+
+Values read from the running game, in `GameConstants`; the iPad version has the same ones:
+
+| | Easy | Normal | Hard / Nightmare |
+|---|---:|---:|---:|
+| Delay after firing | 500 ms (`+0x170`) | 1,000 ms (`+0x16c`) | 1,500 ms (`+0x174`) |
+| Time per charge | 5,000 ms (`+0x164`) | 10,000 ms (`+0x160`) | 15,000 ms (`+0x168`) |
+
+- Charges come back one at a time, so more capacity takes longer to refill.
+- `WeaponStasis::onFire` sets the timer (weapon `+0x248`) to minus the delay. Firing again therefore loses the progress
+  of the charge that was coming back, but not the full ones.
+- The gauge on Vandal's back shows `WeaponStasis::getStasisLevel`: all charges together as a share of full.
+- The `stasis_full` sound and the cyan flash beside the gauge come only when every charge is back.
+
 ## Related docs
 
 - [ENEMY_VARIANTS.md](ENEMY_VARIANTS.md) — health and damage of normal and Uber enemies.
