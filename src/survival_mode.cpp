@@ -9,15 +9,18 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <mutex>
 #include <random>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "config.h"
 #include "cpu.h"
+#include "devmode.h"
 #include "elf_loader.h"
 #include "game_patches.h"
 #include "guest_util.h"
@@ -113,8 +116,19 @@ enum class ItemType : u32 {
 
 // Native guest object field offsets (verified against libDeadSpace.so).
 constexpr u32 kMinValidGuestPtr = 0x10000u;
-constexpr u32 kGameObjectWorldOffset = 0x10u;
 constexpr u32 kGameObjectTypeOffset = 0x28u;
+constexpr u32 kGameObjectAgeMsOffset = 0x38u;
+constexpr u32 kGameObjectWorldOffset = 0x10u;
+constexpr u32 kGameWorldPlayerOffset = 0xd4u;
+constexpr u32 kPlayerGrappleEnemyOffset = 0x384u;
+constexpr u32 kPlayerGrappleWonState = 7u;
+constexpr u32 kExplosiveLastHitIdOffset = 0x238u;
+constexpr u32 kHitEventSourceOffset = 0x00u;
+constexpr u32 kHitEventZoneOffset = 0x0cu;
+constexpr u32 kHitEventSegmentOffset = 0x10u;
+constexpr u32 kHitEventDamageTypeOffset = 0x54u;
+constexpr u32 kHitEventIdOffset = 0x6cu;
+constexpr u32 kHitEventSize = 0x70u;
 constexpr u32 kGameObjectActorDataOffset = 0x2cu;
 constexpr u32 kGameObjectFlagsOffset = 0x48u;
 constexpr u32 kGameObjectTransformOffset = 0x58u;
@@ -228,7 +242,7 @@ constexpr int kMinTweaksMaxWithBrute = 1;
 constexpr int kMaxTweaksMaxWithBrute = 12;
 constexpr float kDefaultMaxSpawnRange = 99.0f;
 constexpr u64 kDeathDedupWindowMs = 5000u;
-constexpr u64 kDeathDedupPruneAgeMs = 10000u;
+constexpr u64 kDeathDedupPruneAgeMs = 60000u;
 constexpr std::size_t kDeathDedupPruneThreshold = 64u;
 constexpr u32 kRngInitialSeed = 0x53555256u;  // "SURV"
 constexpr u32 kArenaSeedSalt = 0x9e3779b9u;
@@ -266,13 +280,16 @@ survival_core::StoryCreditPayout g_story_payout;
 int g_story_credit_toast_amount = 0;
 int g_story_credit_toast_ms = 0;
 u32 g_story_toast_last_ticks = 0;
-float g_pending_heal_frac = 0.0f;
+int g_pending_heal_hp = 0;
 u32 g_last_ticks = 0;
 u32 g_last_ai_diag_ticks = 0;
 u32 g_bound_world = 0;
 std::vector<u32> g_zone_addrs;  // parallel to g_sched.plan().zones
-std::unordered_map<u32, u64> g_counted_deaths;
-survival_core::WanderRetryTracker g_wander_retry;  // obj addr -> elapsed_ms of last counted death
+std::unordered_map<u32, u64> g_counted_deaths;  // obj addr -> elapsed_ms of last counted death
+std::unordered_map<u32, int> g_last_hit_ids;  // obj addr -> ID of the last shot or blast that hit it
+std::unordered_map<u32, int> g_blast_ids;     // exploding obj addr -> ID of its blast (see on_blast)
+int g_next_blast_id = survival_core::kNoHitId - 1;
+survival_core::WanderRetryTracker g_wander_retry;
 std::mt19937 g_rng{kRngInitialSeed};
 
 int g_pending_launch_arena = 0;  // 1..4 to launch on main thread
@@ -423,11 +440,12 @@ int get_best_time_sec(int arena_num) { return settings::get_int(best_key("best_t
 int get_best_kills(int arena_num, bool timed = false) {
     return settings::get_int(best_key("best_kills", arena_num, timed), 0);
 }
+// The keys differ from the pre-release "best_score" and "best_combo", which used other rules and would not compare.
 int get_best_score(int arena_num, bool timed = false) {
-    return settings::get_int(best_key("best_score", arena_num, timed), 0);
+    return settings::get_int(best_key("best_total", arena_num, timed), 0);
 }
 int get_best_combo(int arena_num, bool timed = false) {
-    return settings::get_int(best_key("best_combo", arena_num, timed), 0);
+    return settings::get_int(best_key("best_hit_combo", arena_num, timed), 0);
 }
 
 void save_personal_bests_locked() {
@@ -445,10 +463,10 @@ void save_personal_bests_locked() {
         settings::set_int(best_key("best_kills", g_active_arena_num, timed), kills);
     }
     if (score > get_best_score(g_active_arena_num, timed)) {
-        settings::set_int(best_key("best_score", g_active_arena_num, timed), score);
+        settings::set_int(best_key("best_total", g_active_arena_num, timed), score);
     }
     if (best_combo > get_best_combo(g_active_arena_num, timed)) {
-        settings::set_int(best_key("best_combo", g_active_arena_num, timed), best_combo);
+        settings::set_int(best_key("best_hit_combo", g_active_arena_num, timed), best_combo);
     }
 }
 
@@ -1392,14 +1410,14 @@ void trigger_level_load_now(int arena_num, survival_core::Mode mode);
 void populate_survival_results_layout(u32 results_layout, bool is_timed) {
     if (results_layout < kMinValidGuestPtr) return;
     survival_core::KillBreakdown kb{};
-    int limb_bonus = 0, run_combo = 0, run_score = 0, credits = 0, arena_num = 0;
+    int limbs = 0, run_combo = 0, run_score = 0, credits = 0, arena_num = 0;
     u64 elapsed_ms = 0;
     {
         std::lock_guard lk(g_mu);
         save_personal_bests_locked();
         bank_survival_credits_locked();
         kb = g_sched.kill_breakdown();
-        limb_bonus = g_sched.limb_bonus_score();
+        limbs = g_sched.limb_dismemberments();
         run_combo = g_sched.best_combo();
         run_score = g_sched.score();
         credits = g_sched.credits_earned();
@@ -1426,7 +1444,7 @@ void populate_survival_results_layout(u32 results_layout, bool is_timed) {
     set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SWARMS2", std::to_string(kb.uber_swarms));
     set_layout_mutable_text(results_layout, "TEXT_AMOUNT_BRUTES1", std::to_string(kb.brutes));
     set_layout_mutable_text(results_layout, "TEXT_AMOUNT_BRUTES2", std::to_string(kb.uber_brutes));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_LIMB_BONUS", std::to_string(limb_bonus));
+    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_LIMB_BONUS", std::to_string(limbs));
     set_layout_mutable_text(results_layout, "TEXT_AMOUNT_COMBO1", std::to_string(run_combo));
     set_layout_mutable_text(results_layout, "TEXT_AMOUNT_COMBO2", std::to_string(best_combo));
     if (!is_timed) {
@@ -1569,11 +1587,10 @@ void on_game_world_string_event(cpu::Ctx& c) {
     }
 }
 
-void on_limb_dismemberment(cpu::Ctx& c) {
+void on_limb_dismemberment(cpu::Ctx&) {
     if (!g_active.load(std::memory_order_relaxed)) return;
-    const int count = std::max(1, int(c.reg(1)));
     std::lock_guard lk(g_mu);
-    g_sched.record_limb_dismemberment(count);
+    g_sched.record_limb_dismemberment();  // one limb per call; the argument is the shot's hit ID
 }
 
 void on_game_world_fade_out_finished(cpu::Ctx& c) {
@@ -1870,24 +1887,50 @@ void on_main_menu_string_event(cpu::Ctx& c) {
     }
 }
 
-void on_necromorph_death(cpu::Ctx& c) {
-    if (!g_active.load(std::memory_order_relaxed)) return;
-    const u32 obj = c.reg(0);
-    if (!obj) return;
+void add_combo_hit(const char* what, u32 target, int hit_id = survival_core::kNoHitId) {
+    std::lock_guard lk(g_mu);
+    const int before = g_sched.combo();
+    g_pending_heal_hp += g_sched.record_hit(hit_id);
+    const int combo = g_sched.combo();
+    if (combo == before) return;
+    if (dev::active()) {
+        LOGI("[survival] hit: combo=%d by=%s target=%08x limbs=%d", combo, what, target,
+             g_sched.limb_dismemberments());
+    }
+    for (const auto& level : survival_core::Scheduler::kComboLevels) {
+        if (combo == level.hits) {
+            LOGI("[survival] combo %d hits: +%d credits, %s", combo, level.credits,
+                 g_sched.is_timed() ? survival_core::format_time_bonus(level.time_ms).c_str()
+                                    : ("+" + std::to_string(level.health) + " health").c_str());
+        }
+    }
+}
+
+void record_enemy_death(u32 obj) {
     survival_core::EnemyKind kind = survival_core::EnemyKind::Unknown;
     if (obj >= kMinValidGuestPtr && mem::range_mapped(obj + kGameObjectTypeOffset, 4)) {
         // GameObject::m_type is stored at +0x28 (verified in GameWorld::getObjectAliveCount).
         kind = static_cast<survival_core::EnemyKind>(mem::r32(obj + kGameObjectTypeOffset));
     }
     const bool is_brute = survival_core::is_brute_enemy(kind);
+    const u32 age_ms = obj >= kMinValidGuestPtr && mem::range_mapped(obj + kGameObjectAgeMsOffset, 4)
+                           ? mem::r32(obj + kGameObjectAgeMsOffset)
+                           : 0u;
     int kills_now = 0;
     int score_now = 0;
     int credits_now = 0;
+    int best_combo_now = 0;
+    int limbs_now = 0;
     {
         std::lock_guard lk(g_mu);
         const u64 now_ms = g_sched.elapsed_ms();
         auto it = g_counted_deaths.find(obj);
-        if (it != g_counted_deaths.end() && now_ms < it->second + kDeathDedupWindowMs) return;
+        // Several hooks see the same death, some only once its animation ends. An enemy that already existed at the
+        // counted death is that one; a younger enemy has reused its address.
+        if (it != g_counted_deaths.end() &&
+            now_ms < it->second + std::max<u64>(kDeathDedupWindowMs, age_ms)) {
+            return;
+        }
         g_counted_deaths[obj] = now_ms;
         if (g_counted_deaths.size() > kDeathDedupPruneThreshold) {
             for (auto p = g_counted_deaths.begin(); p != g_counted_deaths.end();) {
@@ -1895,19 +1938,105 @@ void on_necromorph_death(cpu::Ctx& c) {
                 else ++p;
             }
         }
-        const float heal_frac = g_sched.record_kill(kind);
-        if (heal_frac > 0.0f) g_pending_heal_frac = std::min(1.0f, g_pending_heal_frac + heal_frac);
+        g_sched.record_kill(kind, int(std::min<u32>(age_ms, u32(std::numeric_limits<int>::max()))));
         kills_now = g_sched.kills();
         score_now = g_sched.score();
         credits_now = g_sched.credits_earned();
+        best_combo_now = g_sched.best_combo();
+        limbs_now = g_sched.limb_dismemberments();
     }
     if (kills_now <= 5) {
-        LOGI("[survival] kill #%d (type=0x%x brute=%d score=%d credits=%d)", kills_now, static_cast<u32>(kind),
-             is_brute ? 1 : 0, score_now, credits_now);
+        LOGI("[survival] kill #%d (type=0x%x brute=%d score=%d credits=%d best_combo=%d limbs=%d)", kills_now,
+             static_cast<u32>(kind), is_brute ? 1 : 0, score_now, credits_now, best_combo_now, limbs_now);
     } else {
-        LOGD("[survival] kill #%d (type=0x%x brute=%d score=%d credits=%d)", kills_now, static_cast<u32>(kind),
-             is_brute ? 1 : 0, score_now, credits_now);
+        LOGD("[survival] kill #%d (type=0x%x brute=%d score=%d credits=%d best_combo=%d limbs=%d)", kills_now,
+             static_cast<u32>(kind), is_brute ? 1 : 0, score_now, credits_now, best_combo_now, limbs_now);
     }
+}
+
+void on_necromorph_death(cpu::Ctx& c) {
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    if (const u32 obj = c.reg(0)) record_enemy_death(obj);
+}
+
+// The iPad game gives every explosion its own random hit ID; the Android one leaves it empty. Negative IDs never
+// match a shot's.
+void on_blast(cpu::Ctx& c) {
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    const u32 hit = c.reg(1);
+    if (!mem::range_mapped(hit, kHitEventSize)) return;
+    std::lock_guard lk(g_mu);
+    g_blast_ids[mem::r32(hit + kHitEventSourceOffset)] = g_next_blast_id--;
+}
+
+// The five places where the iPad game registers a combo hit.
+void on_necromorph_damage(cpu::Ctx& c) {
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    const u32 obj = c.reg(0), hit = c.reg(1);
+    if (obj < kMinValidGuestPtr || !mem::range_mapped(obj, 4) || !mem::range_mapped(hit, kHitEventSize)) return;
+    if (!(guest::vcall(obj, kGameObjectVtblIsAliveSlot) & 0xffu)) return;
+    const auto type = static_cast<survival_core::DamageType>(mem::r32(hit + kHitEventDamageTypeOffset));
+    int hit_id = int(mem::r32(hit + kHitEventIdOffset));
+    {
+        std::lock_guard lk(g_mu);
+        if (type == survival_core::DamageType::Explosion) {
+            const auto blast = g_blast_ids.find(mem::r32(hit + kHitEventSourceOffset));
+            if (blast != g_blast_ids.end()) hit_id = blast->second;
+        }
+        int& last_hit_id = g_last_hit_ids.try_emplace(obj, survival_core::kNoHitId).first->second;
+        if (!survival_core::hit_adds_to_combo(type, hit_id, last_hit_id)) return;
+        last_hit_id = hit_id;
+    }
+    add_combo_hit("damage", obj, type == survival_core::DamageType::Explosion ? hit_id : survival_core::kNoHitId);
+}
+
+void on_exploder_damage(cpu::Ctx& c) {
+    // Shooting the explosive arm sets it off without reaching GameObjectNecromorph::onDamageReceived.
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    const u32 hit = c.reg(1);
+    if (!mem::range_mapped(hit, kHitEventSize)) return;
+    const auto type = static_cast<survival_core::DamageType>(mem::r32(hit + kHitEventDamageTypeOffset));
+    const u32 segment = mem::r32(hit + kHitEventSegmentOffset);
+    if (mem::r32(hit + kHitEventZoneOffset) == 3u && (segment == 4u || segment == 5u) &&
+        type != survival_core::DamageType::Explosion && type != survival_core::DamageType::Stasis) {
+        add_combo_hit("explosive arm", c.reg(0));
+    }
+}
+
+void on_explosive_hit(cpu::Ctx& c) {
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    const u32 obj = c.reg(0), hit = c.reg(1);
+    if (obj < kMinValidGuestPtr || !mem::range_mapped(obj, kExplosiveLastHitIdOffset + 4) ||
+        !mem::range_mapped(hit, kHitEventSize)) {
+        return;
+    }
+    const auto type = static_cast<survival_core::DamageType>(mem::r32(hit + kHitEventDamageTypeOffset));
+    if (type == survival_core::DamageType::Stasis || type == survival_core::DamageType::Stomp) return;
+    const u32 world = mem::r32(obj + kGameObjectWorldOffset);
+    if (world < kMinValidGuestPtr || !mem::range_mapped(world + kGameWorldPlayerOffset, 4)) return;
+    if (mem::r32(hit + kHitEventSourceOffset) != mem::r32(world + kGameWorldPlayerOffset)) return;
+    if (mem::r32(hit + kHitEventIdOffset) != mem::r32(obj + kExplosiveLastHitIdOffset)) {
+        add_combo_hit("canister", obj);
+    }
+}
+
+void on_swarm_removed(cpu::Ctx& c) {
+    // SwarmGroup starts with its live count, still including this one: only the last of a group counts.
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    const u32 group = c.reg(0);
+    if (group >= kMinValidGuestPtr && mem::range_mapped(group, 4) && mem::r32(group) == 1u) {
+        add_combo_hit("last swarmer", c.reg(1));
+    }
+}
+
+void on_player_grapple_state(cpu::Ctx& c) {
+    // Winning a Lurker's grab kills it in an animation that reaches none of the death hooks.
+    if (!g_active.load(std::memory_order_relaxed) || c.reg(1) != kPlayerGrappleWonState) return;
+    const u32 player = c.reg(0);
+    if (player < kMinValidGuestPtr || !mem::range_mapped(player + kPlayerGrappleEnemyOffset, 4)) return;
+    const u32 enemy = mem::r32(player + kPlayerGrappleEnemyOffset);
+    add_combo_hit("grab won", enemy);
+    if (enemy) record_enemy_death(enemy);
 }
 
 void on_player_die(cpu::Ctx&) {
@@ -3032,6 +3161,21 @@ void install() {
         if (!cpu::hook_entry(fn, "AchievementData::registerLimbDismemberment", on_limb_dismemberment))
             LOGW("[survival] could not hook AchievementData::registerLimbDismemberment");
     }
+    const std::tuple<const char*, const char*, cpu::HleFn> hit_hooks[] = {
+        {"_ZN10GameObject10onHitRangeER8HitEvent", "GameObject::onHitRange", on_blast},
+        {"_ZN20GameObjectNecromorph16onDamageReceivedER8HitEvent", "GameObjectNecromorph::onDamageReceived",
+         on_necromorph_damage},
+        {"_ZN18GameObjectExploder16onDamageReceivedER8HitEvent", "GameObjectExploder::onDamageReceived",
+         on_exploder_damage},
+        {"_ZN19GameObjectExplosive5onHitER8HitEvent", "GameObjectExplosive::onHit", on_explosive_hit},
+        {"_ZN10SwarmGroup11removeSwarmEP10GameObject", "SwarmGroup::removeSwarm", on_swarm_removed},
+        {"_ZN18GameObjectPlayable22stateTransitionGrappleENS_12GrappleStateE",
+         "GameObjectPlayable::stateTransitionGrapple", on_player_grapple_state},
+    };
+    for (const auto& [sym, label, handler] : hit_hooks) {
+        const u32 fn = elf::find(sym);
+        if (!fn || !cpu::hook_entry(fn, label, handler)) LOGW("[survival] could not hook %s", label);
+    }
     if (u32 fn_can_attack = elf::find("_ZN2ai19ActionDecideSlasher9canAttackEv")) {
         const u32 fn_resume = elf::find(
             "_ZN2ai19ActionDecideSlasher6resumeERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEENS_10Transition4TypeE");
@@ -3402,10 +3546,12 @@ void on_level_load(const std::string& level_id) {
             g_zones_bound = false;
             g_gear_granted = false;
             g_gameplay_started = false;
-            g_pending_heal_frac = 0.0f;
+            g_pending_heal_hp = 0;
             g_bound_world = 0;
             g_zone_addrs.clear();
             g_counted_deaths.clear();
+            g_last_hit_ids.clear();
+            g_blast_ids.clear();
         g_wander_retry.clear();
             LOGI("[survival] exited Survival Mode");
         }
@@ -3480,13 +3626,15 @@ void on_level_load(const std::string& level_id) {
     g_best_updated = false;
     g_credits_banked = false;
     g_survival_credit_slot = credit_slot;
-    g_pending_heal_frac = 0.0f;
+    g_pending_heal_hp = 0;
     g_last_ticks = SDL_GetTicks();
     g_last_ai_diag_ticks = 0;
     g_rng.seed(g_last_ticks ^ u32(arena->number * kArenaSeedSalt));
     g_bound_world = 0;
     g_zone_addrs.clear();
     g_counted_deaths.clear();
+    g_last_hit_ids.clear();
+    g_blast_ids.clear();
     g_wander_retry.clear();
     g_active.store(true, std::memory_order_relaxed);
     g_pending_survival.store(false, std::memory_order_relaxed);
@@ -3594,16 +3742,16 @@ void game_frame(u32 world, u32 player) {
     // Do not advance survival timers or spawn enemies while paused or menus are open.
     if (!input::controls_active()) return;
 
-    float pending_heal = 0.0f;
+    int pending_heal = 0;
     {
         std::lock_guard lk(g_mu);
         g_gameplay_started = true;
-        pending_heal = g_pending_heal_frac;
-        g_pending_heal_frac = 0.0f;
+        pending_heal = g_pending_heal_hp;
+        g_pending_heal_hp = 0;
     }
 
-    // Apply deferred combo-kill health bonus safely on the game thread.
-    if (pending_heal > 0.0f && fn_player_get_health_max && fn_player_set_health &&
+    // Apply the deferred combo health bonus safely on the game thread.
+    if (pending_heal > 0 && fn_player_get_health_max && fn_player_set_health &&
         mem::range_mapped(player + kPlayerHealthOffset, 4)) {
         const u32 cur_bits = mem::r32(player + kPlayerHealthOffset);
         float cur_hp = 0.0f;
@@ -3612,7 +3760,7 @@ void game_frame(u32 world, u32 player) {
         float max_hp = 0.0f;
         std::memcpy(&max_hp, &max_bits, 4);
         if (std::isfinite(cur_hp) && std::isfinite(max_hp) && cur_hp > 0.0f && max_hp > 0.0f && cur_hp < max_hp) {
-            const float next_hp = std::min(max_hp, cur_hp + max_hp * pending_heal);
+            const float next_hp = std::min(max_hp, cur_hp + float(pending_heal));
             u32 next_bits = 0;
             std::memcpy(&next_bits, &next_hp, 4);
             cpu::call(fn_player_set_health, {player, next_bits, 0});
@@ -3901,7 +4049,7 @@ void draw(int screen_w, int screen_h) {
             char hud[256];
             const char* prefix = timed ? "5 MIN | " : "";
             if (combo > 1) {
-                std::snprintf(hud, sizeof hud, "%s%s | %s | %s | KILLS %d (x%d) | SCORE %d | %s", prefix,
+                std::snprintf(hud, sizeof hud, "%s%s | %s | %s | KILLS %d | COMBO %d | SCORE %d | %s", prefix,
                               title, clock_str.c_str(), wave_str, kills, combo, score, credit_str);
             } else {
                 std::snprintf(hud, sizeof hud, "%s%s | %s | %s | KILLS %d | SCORE %d | %s", prefix, title,

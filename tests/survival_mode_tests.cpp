@@ -6,6 +6,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "sbin.h"
@@ -317,22 +319,20 @@ void test_scheduler_waves_caps_and_scoring() {
     require(due.size() == 1 && due[0] == 0, "wave 1 ready after decayed 2000ms delay");
     sched.on_wave_spawned(0);
 
-    // Scoring & combo healing tests.
-    const float h1 = sched.record_kill(false);
-    require(sched.kills() == 1 && sched.combo() == 1 && sched.score() == 100 && h1 == 0.0f, "1st kill = 100 pts, 1x");
-    const float h2 = sched.record_kill(false);
-    require(sched.combo() == 2 && sched.score() == 300 && h2 > 0.0f, "2nd kill = +200 pts, 2x combo heal");
-    const float h3 = sched.record_kill(false);
-    require(sched.combo() == 3 && sched.score() == 600 && h3 > 0.0f, "3rd kill grants combo heal");
-    const float h4 = sched.record_kill(true);
-    require(sched.combo() == 4 && sched.score() == 600 + 500 * 4 && h4 > h3, "Brute kill awards 500 * combo and larger heal");
+    // Kills score by enemy type.
+    const int time_score = int(sched.elapsed_ms() / 100u);
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    require(sched.kills() == 1 && sched.score() == time_score + 150, "Slasher kill = 150 pts");
+    sched.record_kill(survival_core::EnemyKind::UberBrute);
+    require(sched.kills() == 2 && sched.score() == time_score + 10150, "Uber Brute kill = 10000 pts, no multiplier");
 
     // Death freezes timer and blocks further kills/spawns.
     const uint64_t t_dead = sched.elapsed_ms();
     sched.mark_dead();
     sched.tick(200, 0, false, 6, 3, due);
     require(sched.elapsed_ms() == t_dead && due.empty(), "dead state freezes clock and stops spawning");
-    require(sched.record_kill(false) == 0.0f && sched.kills() == 4, "kills ignored after death");
+    sched.record_kill(survival_core::EnemyKind::Slasher);
+    require(sched.kills() == 2 && sched.record_hit() == 0 && sched.combo() == 0, "kills and hits ignored after death");
 }
 
 void test_busy_single_zone_wave10_does_not_starve_earlier_waves() {
@@ -411,7 +411,7 @@ void test_timed_mode_countdown_and_completion() {
 
     // Killing a Slasher buys +1s (1000ms) and flashes the bonus on the HUD.
     sched.record_kill(survival_core::EnemyKind::Slasher);
-    require(sched.kills() == 1 && sched.score() == 100, "kills scored while timed run active");
+    require(sched.kills() == 1 && sched.score() == 150, "kills scored while timed run active");
     require(sched.remaining_ms() == 300750u, "Slasher kill extends remaining time by +1s");
     require(sched.last_time_bonus_ms() == 1000, "time bonus flash shows +1s");
 
@@ -436,7 +436,7 @@ void test_timed_mode_countdown_and_completion() {
 
     // Kills after completion do not alter score/kills/time.
     sched.record_kill(survival_core::EnemyKind::Brute);
-    require(sched.kills() == 2 && sched.score() == 300 && sched.remaining_ms() == 0u, "post-finish kills ignored");
+    require(sched.kills() == 2 && sched.score() == 650 && sched.remaining_ms() == 0u, "post-finish kills ignored");
 }
 
 void test_chapter_catalog_and_unlocks() {
@@ -453,75 +453,112 @@ void test_chapter_catalog_and_unlocks() {
     require(survival_core::unlocked_chapter_count("01_gov_01", true, true) == 12, "completed game unlocks all 12");
 }
 
-void test_survival_credits_accrual_and_reset() {
+// Every number here was read from the iPad game's Tweaks and scoring code.
+void test_ipad_scoring_and_credits() {
+    using survival_core::EnemyKind;
+    using survival_core::Mode;
+    using survival_core::Scheduler;
     survival_core::ScenePlan plan;
     plan.zones.push_back({"z1", "S01", "", "slasher", 0.0f, 50.0f, 1});
     plan.waves.push_back({"w1", "S01", "slashers", 0, 1000, 0, 1000, {0}});
-
-    survival_core::Scheduler sched;
-    sched.reset(plan, survival_core::Mode::Endless);
     std::vector<size_t> due;
 
+    const std::pair<EnemyKind, int> kill_scores[] = {
+        {EnemyKind::Swarm, 50},          {EnemyKind::Slasher, 150},   {EnemyKind::SlasherAlt, 150},
+        {EnemyKind::UberSlasher, 300},   {EnemyKind::Exploder, 150},  {EnemyKind::UberExploder, 300},
+        {EnemyKind::Lurker, 200},        {EnemyKind::UberLurker, 400}, {EnemyKind::Pregnant, 500},
+        {EnemyKind::UberPregnant, 1000}, {EnemyKind::Brute, 5000},    {EnemyKind::UberBrute, 10000},
+    };
+    for (const auto& [kind, points] : kill_scores) {
+        Scheduler one;
+        one.reset(plan, Mode::Timed);
+        one.record_kill(kind);
+        require(one.score() == points && survival_core::kill_score(kind) == points, "points per enemy type");
+    }
+
+    // Combo levels: 10/20/30/40/50 hits, once each. Endless pays Credits and health.
+    Scheduler sched;
+    sched.reset(plan, Mode::Endless);
     require(sched.credits_earned() == 0 && sched.last_credits_bonus() == 0, "credits start at 0");
+    int health = 0, bonus = 0;
+    for (int hit = 1; hit <= 60; ++hit) {
+        const int hp = sched.record_hit();
+        const int want_hp = hit == 10 ? 5 : hit == 20 ? 15 : hit == 30 ? 25 : hit == 40 ? 35 : hit == 50 ? 100 : 0;
+        bonus += hit == 10 ? 50 : hit == 20 ? 100 : hit == 30 ? 500 : hit == 40 ? 1000 : hit == 50 ? 5000 : 0;
+        require(hp == want_hp, "combo health by level");
+        health += hp;
+        require(sched.combo() == hit && sched.score() == hit * 1000, "best combo scores 1000 per hit");
+        require(sched.credits_earned() == bonus + hit * 100, "combo Credits plus a tenth of the score");
+    }
+    require(health == 180 && bonus == 6650, "all five levels paid once");
+    require(sched.last_credits_bonus() == 5000, "credit flash shows the last bonus");
 
-    // 1st kill starts the streak without paying a milestone yet.
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    require(sched.streak_kills() == 1 && sched.credits_earned() == 0, "1st kill earns 0 credits");
+    // The combo survives until six seconds pass without a hit; kills do not extend it.
+    for (int i = 0; i < 23; ++i) sched.tick(250, 0, false, 6, 3, due);
+    sched.record_kill(EnemyKind::Slasher);
+    require(sched.combo() == 60, "combo alive at 5.75s");
+    require(sched.last_credits_bonus() == 0, "credit flash expires before the combo");
+    sched.tick(250, 0, false, 6, 3, due);
+    require(sched.combo() == 0 && sched.best_combo() == 60, "combo ends at 6s and the best is kept");
+    // Endless also scores 10 points per second survived.
+    require(sched.elapsed_ms() == 6000u && sched.score() == 60000 + 150 + 60, "score = combo + kills + time");
+    for (int hit = 0; hit < 10; ++hit) sched.record_hit();
+    require(sched.best_combo() == 60 && sched.last_credits_bonus() == 50, "a new combo pays its levels again");
 
-    // 2nd kill hits tier 1 (+50 CR).
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    require(sched.streak_kills() == 2 && sched.credits_earned() == 50 && sched.last_credits_bonus() == 50,
-            "2-kill streak awards tier 1 (+50 CR)");
+    // One explosion striking several enemies shares an ID and counts once.
+    sched.reset(plan, Mode::Endless);
+    sched.record_hit(7);
+    sched.record_hit(7);
+    require(sched.combo() == 1, "same hit ID counts once");
+    sched.record_hit();
+    sched.record_hit(8);
+    require(sched.combo() == 3, "hits without an ID always count");
 
-    // 3rd kill doesn't re-pay tier 1; 4th kill hits tier 2 (+100 CR -> 150 total).
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    require(sched.credits_earned() == 50, "3rd kill does not re-award tier 1");
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    require(sched.credits_earned() == 150 && sched.last_credits_bonus() == 100, "4-kill streak awards tier 2 (+100 CR)");
+    // 5 Minutes to Kill pays time instead of health, and does not score time.
+    sched.reset(plan, Mode::Timed);
+    require(sched.credits_earned() == 0 && sched.combo() == 0 && sched.last_credits_bonus() == 0, "reset clears credits");
+    for (int hit = 1; hit <= 50; ++hit) require(sched.record_hit() == 0, "no combo health in timed mode");
+    require(sched.remaining_ms() == Scheduler::kTimedDurationMs + 38000u, "combo levels add 1+2+5+10+20 seconds");
+    require(sched.last_time_bonus_ms() == 20000, "time bonus flash shows the combo bonus");
+    sched.tick(250, 0, false, 6, 3, due);
+    require(sched.score() == 50000, "timed mode has no survival time score");
 
-    // Advance 2500ms -> flash clears while streak (6000ms window) stays alive.
-    for (int i = 0; i < 10; ++i) sched.tick(250, 0, false, 6, 3, due);
-    require(sched.last_credits_bonus() == 0 && sched.streak_kills() == 4, "credit flash expires before combo window");
+    // Brute Credits depend on how quickly it was killed. Each also adds a tenth of its score.
+    const std::tuple<EnemyKind, int, int> brutes[] = {
+        {EnemyKind::Brute, 59999, 2500 + 500},
+        {EnemyKind::Brute, 60000, 1000 + 500},
+        {EnemyKind::UberBrute, 59999, 5000 + 1000},
+        {EnemyKind::UberBrute, 60000, 2000 + 1000},
+        {EnemyKind::UberPregnant, 0, 100},
+    };
+    for (const auto& [kind, age_ms, credits] : brutes) {
+        sched.reset(plan, Mode::Timed);
+        sched.record_kill(kind, age_ms);
+        require(sched.credits_earned() == credits, "Brute Credits by age");
+    }
 
-    // Kills 5, 6, 7 hit tier 3 (+500 CR -> 650 total).
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    require(sched.streak_kills() == 7 && sched.credits_earned() == 650 && sched.last_credits_bonus() == 500,
-            "7-kill streak awards tier 3 (+500 CR)");
-
-    // Kills 8, 9, 10 (with Brute on kill 10) hit tier 4 (+1000) + Brute bonus (+500) -> +1500 (2150 total).
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    sched.record_kill(survival_core::EnemyKind::Brute);
-    require(sched.streak_kills() == 10 && sched.credits_earned() == 2150 && sched.last_credits_bonus() == 1500,
-            "10-kill Brute stacks tier 4 (+1000) and Brute bonus (+500)");
-
-    // Kills 11, 12, 13 hit tier 5 (+5000 CR -> 7150 total).
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    require(sched.streak_kills() == 13 && sched.credits_earned() == 7150 && sched.last_credits_bonus() == 5000,
-            "13-kill streak awards tier 5 (+5000 CR)");
-
-    // Let combo expire (>6000ms), then start a new streak: tier 1 (+50 CR) can trigger again.
-    for (int i = 0; i < 25; ++i) sched.tick(250, 0, false, 6, 3, due);
-    require(sched.streak_kills() == 0 && sched.combo() == 0, "streak resets after combo window");
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    require(sched.credits_earned() == 7200, "fresh streak awards tier 1 again");
-
-    // Death prevents further credit accrual; reset() clears earned credits.
+    // Death stops everything.
     sched.mark_dead();
-    sched.record_kill(survival_core::EnemyKind::UberBrute);
-    require(sched.credits_earned() == 7200, "kills after death do not award credits");
+    const int score = sched.score(), credits = sched.credits_earned();
+    sched.record_kill(EnemyKind::UberBrute);
+    sched.record_limb_dismemberment();
+    require(sched.record_hit() == 0 && sched.score() == score && sched.credits_earned() == credits,
+            "nothing is earned after death");
+}
 
-    sched.reset(plan, survival_core::Mode::Timed);
-    require(sched.credits_earned() == 0 && sched.streak_kills() == 0 && sched.last_credits_bonus() == 0,
-            "reset clears credit state");
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    sched.record_kill(survival_core::EnemyKind::Slasher);
-    require(sched.credits_earned() == 50, "Timed mode earns combo credits too");
+void test_hits_that_add_to_the_combo() {
+    using survival_core::DamageType;
+    using survival_core::hit_adds_to_combo;
+    const auto bullet = DamageType::Weapon;
+    require(hit_adds_to_combo(bullet, 41, survival_core::kNoHitId), "a shot counts");
+    require(!hit_adds_to_combo(bullet, 41, 41), "the same shot does not count twice on one enemy");
+    require(hit_adds_to_combo(bullet, 42, 41), "the next shot counts");
+    require(!hit_adds_to_combo(bullet, survival_core::kNoHitId, 41), "damage without a shot does not count");
+    require(hit_adds_to_combo(DamageType::Explosion, 42, 41) && !hit_adds_to_combo(DamageType::Explosion, 41, 41),
+            "explosions follow the shot rule");
+    for (const auto type : {DamageType::Amputation, DamageType::Stasis, DamageType::Stomp, DamageType::Cut}) {
+        require(hit_adds_to_combo(type, survival_core::kNoHitId, survival_core::kNoHitId), "always counts");
+    }
 }
 
 void test_story_credit_payout_survives_restarts() {
@@ -885,14 +922,12 @@ void test_retail_select_layouts_and_results_stats() {
     require(kb.pregnants == 1 && kb.uber_pregnants == 1, "pregnant normal/uber split");
     require(kb.swarms == 1 && kb.uber_swarms == 0, "swarm normal/uber split");
     require(kb.brutes == 1 && kb.uber_brutes == 1, "brute normal/uber split");
-    require(sched.best_combo() == 11, "best combo tracks max unbroken streak");
+    require(sched.best_combo() == 0, "kills alone build no combo");
 
     const int score_before_limbs = sched.score();
-    sched.record_limb_dismemberment(3);
+    for (int i = 0; i < 3; ++i) sched.record_limb_dismemberment();
     require(sched.limb_dismemberments() == 3, "limb dismemberment count tracked");
-    require(sched.limb_bonus_score() == 3 * survival_core::Scheduler::kLimbDismemberBonusScore,
-            "limb bonus score computed");
-    require(sched.score() == score_before_limbs + sched.limb_bonus_score(), "limb bonus added to total score");
+    require(sched.score() == score_before_limbs + 3 * 10, "each limb scores 10");
 
     // 3. Retail Select layout patcher (WINDOW_CONTENT, 2-card panes, BTN_REGION, ICON/ICON_LOCK)
     sbin::Database db = build_empty_db({
@@ -1105,7 +1140,8 @@ int main() {
     test_busy_single_zone_wave10_does_not_starve_earlier_waves();
     test_timed_mode_countdown_and_completion();
     test_chapter_catalog_and_unlocks();
-    test_survival_credits_accrual_and_reset();
+    test_ipad_scoring_and_credits();
+    test_hits_that_add_to_the_combo();
     test_story_credit_payout_survives_restarts();
     test_patch_android_play_layout();
     test_survival_ai_pathing_and_spawn_helpers();

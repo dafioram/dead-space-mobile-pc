@@ -371,6 +371,64 @@ inline constexpr int kill_time_bonus_ms(EnemyKind kind) {
     }
 }
 
+// Points per kill (iPad GameObject::GetObjectSurvivalScore).
+inline constexpr int kill_score(EnemyKind kind) {
+    switch (kind) {
+    case EnemyKind::Boss:
+        return 1000;
+    case EnemyKind::Brute:
+        return 5000;
+    case EnemyKind::UberBrute:
+        return 10000;
+    case EnemyKind::Exploder:
+    case EnemyKind::Slasher:
+    case EnemyKind::SlasherAlt:
+        return 150;
+    case EnemyKind::UberExploder:
+    case EnemyKind::UberSlasher:
+        return 300;
+    case EnemyKind::Lurker:
+        return 200;
+    case EnemyKind::UberLurker:
+        return 400;
+    case EnemyKind::Pregnant:
+        return 500;
+    case EnemyKind::UberPregnant:
+        return 1000;
+    case EnemyKind::Swarm:
+        return 50;
+    case EnemyKind::Unknown:
+    default:
+        return 1;
+    }
+}
+
+// HitEvent::m_type, named after the HitEvent::init* functions that set it.
+enum class DamageType : std::uint32_t {
+    Weapon = 2u,
+    Amputation = 3u,
+    Explosion = 4u,
+    Stasis = 5u,
+    Stomp = 6u,
+    Cut = 7u,
+};
+inline constexpr int kNoHitId = -1;
+
+// Whether damage to a Necromorph adds to the combo (iPad GameObjectNecromorph::OnDamageReceived). A shot or blast can
+// damage the same enemy several times under one hit ID and counts once. Damage without an ID does not count, except
+// for amputations, stasis, stomps and melee, which always do.
+inline constexpr bool hit_adds_to_combo(DamageType type, int hit_id, int last_hit_id_on_target) {
+    switch (type) {
+    case DamageType::Amputation:
+    case DamageType::Stasis:
+    case DamageType::Stomp:
+    case DamageType::Cut:
+        return true;
+    default:
+        return hit_id != kNoHitId && hit_id != last_hit_id_on_target;
+    }
+}
+
 inline std::string format_time_bonus(int bonus_ms) {
     if (bonus_ms <= 0) return {};
     char buf[24];
@@ -1355,43 +1413,39 @@ public:
     static constexpr int kDefaultMaxWithBrute = 3;
     static constexpr int kGlobalSpawnStaggerMs = 650;
     static constexpr int kComboWindowMs = 6000;
-    static constexpr int kMaxCombo = 5;
     static constexpr int kBannerDurationMs = 3500;
     static constexpr int kTimeBonusFlashMs = 1800;
     static constexpr int kCreditsFlashMs = 2400;
     static constexpr std::uint64_t kTimedDurationMs = 5u * 60u * 1000u;
 
-    // Combo-streak credit milestones matching EA's iPad Survival Tweaks credit tiers (50/100/500/1000/5000),
-    // plus a Brute takedown bonus. Each streak tier pays once per unbroken combo streak.
-    static constexpr int kCreditStreakTier1Kills = 2;
-    static constexpr int kCreditStreakTier2Kills = 4;
-    static constexpr int kCreditStreakTier3Kills = 7;
-    static constexpr int kCreditStreakTier4Kills = 10;
-    static constexpr int kCreditStreakTier5Kills = 13;
-    static constexpr int kCreditTier1Reward = 50;
-    static constexpr int kCreditTier2Reward = 100;
-    static constexpr int kCreditTier3Reward = 500;
-    static constexpr int kCreditTier4Reward = 1000;
-    static constexpr int kCreditTier5Reward = 5000;
-    static constexpr int kCreditBruteBonus = 500;
+    // Scoring and rewards, from the iPad game's Tweaks. The combo counts hits, not kills, and lasts until
+    // kComboWindowMs pass without one. Each level pays once per combo: Credits in both modes, plus health in
+    // Endless or time in 5 Minutes to Kill.
+    struct ComboLevel {
+        int hits;
+        int credits;
+        int health;
+        int time_ms;
+    };
+    static constexpr std::array<ComboLevel, 5> kComboLevels{{
+        {10, 50, 5, 1000},
+        {20, 100, 15, 2000},
+        {30, 500, 25, 5000},
+        {40, 1000, 35, 10000},
+        {50, 5000, 100, 20000},
+    }};
+    static constexpr int kScorePerBestComboHit = 1000;
+    static constexpr int kScorePerLimb = 10;
+    static constexpr int kEndlessMsPerPoint = 100;
+    static constexpr int kScorePerCredit = 10;
 
-    static constexpr int kLimbDismemberBonusScore = 25;
-
-    static constexpr int streak_credit_reward(int streak_kills) {
-        switch (streak_kills) {
-        case kCreditStreakTier1Kills:
-            return kCreditTier1Reward;
-        case kCreditStreakTier2Kills:
-            return kCreditTier2Reward;
-        case kCreditStreakTier3Kills:
-            return kCreditTier3Reward;
-        case kCreditStreakTier4Kills:
-            return kCreditTier4Reward;
-        case kCreditStreakTier5Kills:
-            return kCreditTier5Reward;
-        default:
-            return 0;
-        }
+    // Killing a Brute soon after it appears pays more.
+    static constexpr int kBruteQuickKillMs = 60000;
+    static constexpr int brute_credits(EnemyKind kind, int age_ms) {
+        const bool quick = age_ms < kBruteQuickKillMs;
+        if (kind == EnemyKind::Brute) return quick ? 2500 : 1000;
+        if (kind == EnemyKind::UberBrute) return quick ? 5000 : 2000;
+        return 0;
     }
 
     void reset(const ScenePlan& plan, Mode mode = Mode::Endless) {
@@ -1410,14 +1464,13 @@ public:
         stagger_ms_ = 0;
         kills_ = 0;
         kill_breakdown_ = KillBreakdown{};
-        score_ = 0;
+        kill_score_ = 0;
         limb_dismemberments_ = 0;
-        limb_bonus_score_ = 0;
-        streak_kills_ = 0;
         best_combo_ = 0;
         combo_ = 0;
         combo_timer_ms_ = 0;
-        credits_earned_ = 0;
+        last_combo_hit_id_ = kNoHitId;
+        bonus_credits_ = 0;
         last_credits_bonus_ = 0;
         credits_flash_ms_ = 0;
         current_wave_ = 0;
@@ -1453,10 +1506,7 @@ public:
 
         if (combo_timer_ms_ > 0) {
             combo_timer_ms_ = std::max(0, combo_timer_ms_ - dt);
-            if (combo_timer_ms_ == 0) {
-                combo_ = 0;
-                streak_kills_ = 0;
-            }
+            if (combo_timer_ms_ == 0) combo_ = 0;
         }
         if (banner_ms_ > 0) {
             banner_ms_ = std::max(0, banner_ms_ - dt);
@@ -1538,13 +1588,32 @@ public:
         return wave_idx < wave_states_.size() ? wave_states_[wave_idx].next_zone_cursor : 0u;
     }
 
+    // Records a landed hit (iPad GameModeSurvival::RegisterHit) and returns the health it earns. Hits that share
+    // an ID, such as one explosion striking several enemies, count once.
+    int record_hit(int hit_id = kNoHitId) {
+        if (dead_ || finished_) return 0;
+        if (hit_id != kNoHitId) {
+            if (hit_id == last_combo_hit_id_) return 0;
+            last_combo_hit_id_ = hit_id;
+        }
+        ++combo_;
+        best_combo_ = std::max(best_combo_, combo_);
+        combo_timer_ms_ = kComboWindowMs;
+        for (const ComboLevel& level : kComboLevels) {
+            if (combo_ != level.hits) continue;
+            award_credits(level.credits);
+            if (mode_ != Mode::Timed) return level.health;
+            award_time(level.time_ms);
+        }
+        return 0;
+    }
+
     // Records a Necromorph kill. In Timed mode, kills also extend the countdown clock per EA's iPad table.
-    // Awards bonus Story-transferable Credits at combo-streak milestones and on Brute kills.
-    // Returns a small health-fraction bonus (0.0f..0.12f) for combo streaks and Brute kills.
-    float record_kill(EnemyKind kind) {
-        if (dead_ || finished_) return 0.0f;
-        const bool is_brute = is_brute_enemy(kind);
+    // `age_ms` is how long the enemy was alive; only Brute Credits depend on it.
+    void record_kill(EnemyKind kind, int age_ms = 0) {
+        if (dead_ || finished_) return;
         ++kills_;
+        kill_score_ += kill_score(kind);
         switch (kind) {
         case EnemyKind::Slasher:
         case EnemyKind::SlasherAlt:
@@ -1584,43 +1653,12 @@ public:
             ++kill_breakdown_.uber_brutes;
             break;
         }
-        ++streak_kills_;
-        if (streak_kills_ > best_combo_) best_combo_ = streak_kills_;
-        combo_ = std::min(kMaxCombo, streak_kills_);
-        combo_timer_ms_ = kComboWindowMs;
-        const int base = is_brute ? 500 : 100;
-        score_ += base * combo_;
-        int credit_bonus = streak_credit_reward(streak_kills_);
-        if (is_brute) credit_bonus += kCreditBruteBonus;
-        if (credit_bonus > 0) {
-            credits_earned_ += credit_bonus;
-            last_credits_bonus_ = credit_bonus;
-            credits_flash_ms_ = kCreditsFlashMs;
-        }
-        if (mode_ == Mode::Timed) {
-            const int bonus_ms = kill_time_bonus_ms(kind);
-            if (bonus_ms > 0) {
-                remaining_ms_ += std::uint64_t(bonus_ms);
-                last_time_bonus_ms_ = bonus_ms;
-                time_bonus_flash_ms_ = kTimeBonusFlashMs;
-            }
-        }
-        if (is_brute) return 0.12f;
-        if (combo_ >= 4) return 0.06f;
-        if (combo_ >= 2) return 0.03f;
-        return 0.0f;
+        award_credits(brute_credits(kind, age_ms));
+        if (mode_ == Mode::Timed) award_time(kill_time_bonus_ms(kind));
     }
 
-    float record_kill(bool is_brute = false) {
-        return record_kill(is_brute ? EnemyKind::Brute : EnemyKind::Slasher);
-    }
-
-    void record_limb_dismemberment(int count = 1) {
-        if (dead_ || finished_ || count <= 0) return;
-        limb_dismemberments_ += count;
-        const int bonus = count * kLimbDismemberBonusScore;
-        limb_bonus_score_ += bonus;
-        score_ += bonus;
+    void record_limb_dismemberment() {
+        if (!dead_ && !finished_) ++limb_dismemberments_;
     }
 
     void mark_dead() { dead_ = true; }
@@ -1634,13 +1672,16 @@ public:
     int last_time_bonus_ms() const { return time_bonus_flash_ms_ > 0 ? last_time_bonus_ms_ : 0; }
     int kills() const { return kills_; }
     const KillBreakdown& kill_breakdown() const { return kill_breakdown_; }
-    int score() const { return score_; }
+    // What the iPad results screen adds up, kept current during the run.
+    int score() const {
+        const int time_score = mode_ == Mode::Endless ? int(elapsed_ms_ / kEndlessMsPerPoint) : 0;
+        return kill_score_ + best_combo_ * kScorePerBestComboHit + limb_dismemberments_ * kScorePerLimb + time_score;
+    }
     int limb_dismemberments() const { return limb_dismemberments_; }
-    int limb_bonus_score() const { return limb_bonus_score_; }
-    int streak_kills() const { return streak_kills_; }
     int best_combo() const { return best_combo_; }
     int combo() const { return combo_; }
-    int credits_earned() const { return credits_earned_; }
+    // Combo and Brute Credits plus a tenth of the score.
+    int credits_earned() const { return bonus_credits_ + score() / kScorePerCredit; }
     int last_credits_bonus() const { return credits_flash_ms_ > 0 ? last_credits_bonus_ : 0; }
     int current_wave() const { return current_wave_; }
     int total_waves() const { return int(plan_.waves.size()); }
@@ -1651,6 +1692,19 @@ public:
     const std::string& banner_text() const { return banner_text_; }
 
 private:
+    void award_credits(int amount) {
+        if (amount <= 0) return;
+        bonus_credits_ += amount;
+        last_credits_bonus_ = amount;
+        credits_flash_ms_ = kCreditsFlashMs;
+    }
+    void award_time(int bonus_ms) {
+        if (bonus_ms <= 0) return;
+        remaining_ms_ += std::uint64_t(bonus_ms);
+        last_time_bonus_ms_ = bonus_ms;
+        time_bonus_flash_ms_ = kTimeBonusFlashMs;
+    }
+
     struct WaveState {
         bool unlocked = false;
         bool spawned_once = false;
@@ -1684,14 +1738,13 @@ private:
     int stagger_ms_ = 0;
     int kills_ = 0;
     KillBreakdown kill_breakdown_{};
-    int score_ = 0;
+    int kill_score_ = 0;
     int limb_dismemberments_ = 0;
-    int limb_bonus_score_ = 0;
-    int streak_kills_ = 0;
     int best_combo_ = 0;
     int combo_ = 0;
     int combo_timer_ms_ = 0;
-    int credits_earned_ = 0;
+    int last_combo_hit_id_ = kNoHitId;
+    int bonus_credits_ = 0;
     int last_credits_bonus_ = 0;
     int credits_flash_ms_ = 0;
     int current_wave_ = 0;
