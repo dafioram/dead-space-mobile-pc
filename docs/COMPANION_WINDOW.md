@@ -111,7 +111,8 @@ While paused, there is no live player to read, so the last picture stays.
 | Oxygen | player `+0x354` (seconds), `getO2Max`; state `+0x34c` is 2 while draining | Live |
 | Credits, Power Nodes | inventory `+0x18`, `+0x14` | Live |
 | Weapons | slots from player `+0x2d4`, current `+0x2e8`; `Weapon::getAmmoInClip`, `getAmmoPerClip` | Live |
-| Reserve ammo | `Inventory::getItemCount(getAmmoType())` | Live |
+| Extra ammo | `Inventory::getItemCount(getAmmoType())` | Live |
+| Its limit | `GameObjectPlayable::getAmmoMaxItemCount` stacks of `Item::getInventoryQuantity`, as in `Inventory::canAddItem` | Live |
 | Stasis | the Stasis weapon's clip; `WeaponStasis::getStasisLevel` for the charge that is coming back | Live |
 | Objective | `GameWorld +0xf4`; text key at `Objective +8`, `+0x3c`; target from `getObjectiveTarget` | Live in Story, none in Survival |
 | Survival timer, score, combo | `survival_core::Scheduler` | Already ours |

@@ -40,6 +40,8 @@ float call_float(u32 fn, u32 self) { return fn ? as_float(cpu::call(fn, {self}))
 
 void read_weapons(u32 player, u32 inventory, State& out) {
     static const u32 fn_item_count = elf::find("_ZNK9Inventory12getItemCountEN4Item4TypeE");
+    static const u32 fn_stacks = elf::find("_ZNK18GameObjectPlayable19getAmmoMaxItemCountEN4Item4TypeE");
+    static const u32 fn_stack_size = elf::find("_ZN4Item20getInventoryQuantityENS_4TypeE");
     const auto clip_value = [](u32 weapon, u32 slot) { return std::clamp(int(guest::vcall(weapon, slot)), 0, kMaxAmmo); };
     for (u32 i = 0; i <= kStasisWeapon; ++i) {
         const u32 weapon = mem::r32(player + kPlayerWeapons + 4 * i);
@@ -54,9 +56,13 @@ void read_weapons(u32 player, u32 inventory, State& out) {
             continue;
         }
         WeaponState& w = out.weapons[i];
-        w = {true, clip, std::max(clip, size), 0};
-        if (fn_item_count && inventory) {
-            w.reserve = std::clamp(int(cpu::call(fn_item_count, {inventory, guest::vcall(weapon, kSlotAmmoType)})), 0, kMaxAmmo);
+        w = {true, clip, std::max(clip, size)};
+        const u32 ammo = guest::vcall(weapon, kSlotAmmoType);
+        if (fn_item_count && inventory) w.reserve = std::clamp(int(cpu::call(fn_item_count, {inventory, ammo})), 0, kMaxAmmo);
+        // One stack, and another for each capacity upgrade.
+        if (fn_stacks && fn_stack_size) {
+            const int stacks = std::clamp(int(cpu::call(fn_stacks, {player, ammo})), 0, kMaxAmmo);
+            w.reserve_max = std::min(stacks * std::clamp(int(cpu::call(fn_stack_size, {ammo})), 0, kMaxAmmo), kMaxAmmo);
         }
     }
     const u32 current = mem::r32(player + kPlayerCurrentWeapon);

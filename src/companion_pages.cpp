@@ -142,6 +142,15 @@ void combo_bar(Canvas& c, float x, float y, float w, float h, const SurvivalStat
     if (s.combo > 0 && filled < w) c.rect(x + filled - h * 0.1f, y - h * 0.4f, h * 0.2f, h * 1.8f, kBright);
 }
 
+// How much of the extra ammo that can be carried is there. It fills upwards.
+void extra_bar(Canvas& c, float x, float y, float w, float h, const WeaponState& weapon) {
+    if (weapon.reserve_max <= 0) return;
+    const float filled = h * std::min(1.0f, float(weapon.reserve) / float(weapon.reserve_max));
+    c.rect(x, y, w, h, kEmpty);
+    c.rect(x, y + h - filled, w, filled, weapon.reserve_full() ? kBright : kDim);
+}
+Color extra_color(const WeaponState& weapon) { return weapon.reserve_full() ? kBright : kDim; }
+
 void value(Canvas& c, float x, float y, const std::string& label, const std::string& text, Color color = kBright,
            Align align = Align::left) {
     c.text(x, y, 22, label, kDim, align);
@@ -196,7 +205,8 @@ void story_wide(Canvas& c, const State& s) {
         c.text(634, y + 61, 30, kWeaponNames[i], current ? kBright : kText);
         c.text(1086, y + 69, 54, std::to_string(w.clip), clip_colors(w).number, Align::right);
         clip_bar(c, 1116, y + 36, 268, 26, w);
-        c.text(1504, y + 61, 30, extra_text(w.reserve), kDim, Align::right);
+        c.text(1486, y + 61, 30, extra_text(w.reserve), extra_color(w), Align::right);
+        extra_bar(c, 1502, y + 20, 12, 60, w);
         y += 98;
     }
     value(c, 634, 842, "Credits", with_thousands(s.credits));
@@ -233,8 +243,10 @@ void survival_wide(Canvas& c, const State& s) {
     if (s.current_weapon >= 0) {
         const WeaponState& w = s.weapons[std::size_t(s.current_weapon)];
         const std::string reserve = "  " + extra_text(w.reserve);
-        value(c, 1538, 842, weapon_name(s), reserve, kDim, Align::right);
-        c.text(1538 - c.text_width(42, reserve), 894, 42, std::to_string(w.clip), clip_colors(w).number, Align::right);
+        c.text(1538, 842, 22, weapon_name(s), kDim, Align::right);
+        extra_bar(c, 1526, 860, 12, 40, w);
+        c.text(1514, 894, 42, reserve, extra_color(w), Align::right);
+        c.text(1514 - c.text_width(42, reserve), 894, 42, std::to_string(w.clip), clip_colors(w).number, Align::right);
     }
 }
 
@@ -244,7 +256,11 @@ void small_weapon(Canvas& c, const State& s, float x, float y) {
     if (s.current_weapon < 0) return;
     const WeaponState& w = s.weapons[std::size_t(s.current_weapon)];
     c.text(x, y, 44, std::to_string(w.clip), clip_colors(w).number, Align::center);
-    c.text(x, y + 25, 19, "of " + std::to_string(w.clip_size) + "  " + extra_text(w.reserve), kDim, Align::center);
+    const std::string size = "of " + std::to_string(w.clip_size) + "  ", extra = extra_text(w.reserve);
+    const float left = x - (c.text_width(19, size) + c.text_width(19, extra)) * 0.5f;
+    c.text(left, y + 25, 19, size, kDim);
+    c.text(left + c.text_width(19, size), y + 25, 19, extra, extra_color(w));
+    extra_bar(c, x + 56, y - 32, 8, 58, w);
 }
 
 void story_small(Canvas& c, const State& s) {

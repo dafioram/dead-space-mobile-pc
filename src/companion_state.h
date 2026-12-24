@@ -13,7 +13,9 @@ namespace companion {
 
 struct WeaponState {
     bool owned = false;
-    int clip = 0, clip_size = 0, reserve = 0;
+    int clip = 0, clip_size = 0;
+    int reserve = 0, reserve_max = 0;  // ammo that is not in the gun; a limit of 0 is unknown
+    bool reserve_full() const { return reserve_max > 0 && reserve >= reserve_max; }
 };
 inline constexpr std::array<const char*, 4> kWeaponNames = {"Plasma Cutter", "Ripper", "Line Gun", "Core Extractor"};
 
