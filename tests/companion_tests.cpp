@@ -72,6 +72,16 @@ void test_events_and_focus() {
     require(!can_give_focus_back({100, 100, 800, 500}, game), "overlapping: raising the game would hide the companion");
 }
 
+void test_in_view() {
+    const Rect game{0, 0, 1920, 1080};
+    require(in_view({1920, 0, 1920, 1080}, game, false, false), "on another display");
+    require(in_view({1500, 100, 800, 500}, game, false, false), "partly behind the game");
+    require(!in_view({100, 100, 800, 500}, game, false, false), "completely behind the game");
+    require(!in_view(game, game, false, false), "exactly behind the game");
+    require(in_view({100, 100, 800, 500}, game, false, true), "on top of the game while it has focus");
+    require(!in_view({1920, 0, 1920, 1080}, game, true, false), "minimized");
+}
+
 void test_state_text_and_levels() {
     require(std::fabs(recharged_part(0.25f, 0, 1) - 0.25f) < 0.001f, "one charge: the level itself");
     require(std::fabs(recharged_part(0.5f, 1, 3) - 0.5f) < 0.001f, "one of three, and half of the next");
@@ -353,6 +363,7 @@ int main() {
         test_window_rect();
         test_rect_text();
         test_events_and_focus();
+        test_in_view();
         test_state_text_and_levels();
         test_font();
         test_damaged_fonts();

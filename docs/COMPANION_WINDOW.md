@@ -52,6 +52,14 @@ What a second window changes, and how it is handled:
 - During gameplay the mouse stays in the game window. Mouse players can click the companion only while paused or
   holding Left Alt. Touch is untested.
 
+## RIG button
+
+During play and in the pause menu, the button bound to the RIG switches between the Map and Stats pages. The last page
+is saved as `companion_page`. The RIG itself is unchanged: the button still opens it when the companion is closed,
+minimized or completely covered by the game, and closes it if it is already open.
+
+While paused, there is no live player to read, so the last picture stays.
+
 ## Map
 
 - **Floor:** the real shape, from the level's collision. Floors are the `GameObjectLevel` objects whose collision group

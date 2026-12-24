@@ -122,4 +122,9 @@ inline bool can_give_focus_back(const Rect& companion, const Rect& game) {
     return intersection(companion, game) == Rect{};
 }
 
+// Whether the player can see the companion. The game's window is on top of it unless the companion has focus.
+inline bool in_view(const Rect& companion, const Rect& game, bool minimized, bool companion_focused) {
+    return !minimized && (companion_focused || intersection(companion, game) != companion);
+}
+
 }  // namespace companion

@@ -3,9 +3,11 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <utility>
 
 #include "companion_pages.h"
 #include "companion_state.h"
+#include "input.h"
 #include "log.h"
 #include "settings.h"
 
@@ -45,6 +47,8 @@ struct {
 void restore_gl_context() {
     if (SDL_GL_GetCurrentContext() != g_gl || SDL_GL_GetCurrentWindow() != g_game) SDL_GL_MakeCurrent(g_game, g_gl);
 }
+
+bool hidden(SDL_Window* w) { return (SDL_GetWindowFlags(w) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) != 0; }
 
 bool focused(SDL_Window* w) { return w && (SDL_GetWindowFlags(w) & SDL_WINDOW_INPUT_FOCUS) != 0; }
 
@@ -184,6 +188,12 @@ bool small_layout() {
     return use_small_layout(r.w, r.h, display_scale());
 }
 
+// While paused, there is no live player to read: what was shown stays.
+void update_state() {
+    State now = read_state();
+    if (now.playing || !input::paused()) g_state = std::move(now);
+}
+
 void draw_content() { g_buttons = draw_page(g_canvas, g_state, g_page, g_map, small_layout()); }
 
 // ---------------------------------------------------------------- events
@@ -212,10 +222,16 @@ void zoom(int step) {
     settings::set_int("companion_zoom_survival", g_map.survival_zoom);
 }
 
+void show_page(Page page) {
+    if (page == g_page) return;
+    g_page = page;
+    settings::set_string("companion_page", page == Page::map ? "map" : "stats");
+}
+
 void perform(Action action) {
     switch (action) {
-    case Action::show_map: g_page = Page::map; break;
-    case Action::show_stats: g_page = Page::stats; break;
+    case Action::show_map: show_page(Page::map); break;
+    case Action::show_stats: show_page(Page::stats); break;
     case Action::zoom_in: zoom(1); break;
     case Action::zoom_out: zoom(-1); break;
     case Action::turn_map:
@@ -279,6 +295,7 @@ void init(SDL_Window* game, void* gl_context, const std::string& assets_dir, std
     g_assets_dir = assets_dir;
     g_run_only = run_only.has_value();
     g_choice = run_only ? *run_only : parse_choice(settings::get_string("companion", "off")).value_or(Choice{});
+    g_page = settings::get_string("companion_page", "stats") == "map" ? Page::map : Page::stats;
     g_map.turning = settings::get_int("companion_rotate", 0) != 0;
     g_map.story_enemies = settings::get_int("companion_enemies", 0) != 0;
     const auto zoom_setting = [](const char* key, int normal) {
@@ -319,11 +336,11 @@ void frame() {
     }
     if (g_next_draw && !SDL_TICKS_PASSED(now, g_next_draw)) return;
     g_next_draw = now + kDrawIntervalMs;
-    if (SDL_GetWindowFlags(g_win) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) return;
+    if (hidden(g_win)) return;
     const Uint64 began = SDL_GetPerformanceCounter();
     if (!g_next_read || SDL_TICKS_PASSED(now, g_next_read)) {
         g_next_read = now + kReadIntervalMs;
-        g_state = read_state();
+        update_state();
     }
     draw_content();
     SDL_RenderPresent(g_renderer);
@@ -346,9 +363,15 @@ void set_choice(const Choice& choice) {
 
 bool has_focus() { return focused(g_win); }
 
+bool switch_page() {
+    if (!g_win || !in_view(rect_of(g_win), rect_of(g_game), hidden(g_win), focused(g_win))) return false;
+    perform(g_page == Page::map ? Action::show_stats : Action::show_map);
+    return true;
+}
+
 bool read_pixels(std::vector<unsigned char>& rgb, int& w, int& h) {
     if (!g_win) return false;
-    g_state = read_state();
+    update_state();
     draw_content();
     SDL_GetRendererOutputSize(g_renderer, &w, &h);
     rgb.resize(std::size_t(w) * std::size_t(h) * 3);
