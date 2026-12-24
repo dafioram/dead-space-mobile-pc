@@ -1,4 +1,5 @@
 #include "companion_font.h"
+#include "companion_map.h"
 #include "companion_policy.h"
 #include "companion_state.h"
 
@@ -166,6 +167,146 @@ void test_damaged_fonts() {
     }
 }
 
+// ---- the map
+
+void add_floor(std::vector<Triangle>& out, float x0, float z0, float x1, float z1, float y0, float y1) {  // y0 at x0, y1 at x1
+    const Point3 a{x0, y0, z0}, b{x1, y1, z0}, c{x1, y1, z1}, d{x0, y0, z1};
+    out.push_back({a, b, c});
+    out.push_back({a, c, d});
+}
+
+bool seen_at(const FloorPlan& plan, Point3 p) { return plan.seen_near(p); }
+
+// Two rooms joined by a corridor, and a third room next to the first one behind a wall.
+std::vector<Triangle> rooms() {
+    std::vector<Triangle> out;
+    add_floor(out, 0, 0, 10, 10, 0, 0);
+    add_floor(out, 10, 4, 20, 6, 0, 0);
+    add_floor(out, 20, 0, 30, 10, 0, 0);
+    add_floor(out, 0, 11.5f, 10, 20, 0, 0);
+    return out;
+}
+
+void test_floor_outline() {
+    std::vector<Triangle> square;
+    add_floor(square, 0, 0, 10, 10, 0, 0);
+    square.push_back({Point3{0, 0, 0}, {10, 0, 0}, {10, 3, 0}});  // a wall: nothing to see from above
+    const FloorPlan plan(square);
+    float length = 0, area = 0;
+    for (const auto& e : plan.edges()) length += std::hypot(e.b.x - e.a.x, e.b.z - e.a.z);
+    for (const auto& piece : plan.pieces()) {
+        const auto& t = piece.corners;
+        area += std::fabs((t[1].x - t[0].x) * (t[2].z - t[0].z) - (t[2].x - t[0].x) * (t[1].z - t[0].z)) / 2;
+    }
+    require(std::fabs(length - 40) < 0.01f, "the outline is the four sides, without the diagonal");
+    require(std::fabs(area - 100) < 0.01f, "splitting keeps the area");
+    require(plan.low().x == 0 && plan.high().z == 10, "the level's size");
+    const FloorPlan nothing(std::vector<Triangle>{});
+    require(nothing.pieces().empty() && nothing.high().x == 0, "a level without a floor");
+}
+
+void test_walking_straight() {
+    const FloorPlan plan(rooms());
+    require(plan.clear({1, 0, 5}, {29, 0, 5}, {}), "through the corridor");
+    require(!plan.clear({1, 0, 1}, {29, 0, 1}, {}), "not beside it");
+    require(!plan.clear({5, 0, 5}, {5, 0, 15}, {}), "not through a wall");
+    const Barrier door{{15, 0, 3}, {15, 0, 7}};
+    require(!plan.clear({1, 0, 5}, {29, 0, 5}, {door}), "a closed door is in the way");
+    require(plan.clear({1, 0, 5}, {12, 0, 5}, {door}), "but not before it");
+    const Barrier above{{15, 6, 3}, {15, 6, 7}};
+    require(plan.clear({1, 0, 5}, {29, 0, 5}, {above}), "a door on another floor is not");
+
+    std::vector<Triangle> stairs;
+    add_floor(stairs, 0, 0, 5, 3, 0, 0);
+    add_floor(stairs, 5, 0, 11, 3, 0, 3);
+    add_floor(stairs, 11, 0, 20, 3, 3, 3);
+    add_floor(stairs, 11, 0, 20, 3, 0, 0);  // a room below the upper floor
+    const FloorPlan ramp(stairs);
+    require(ramp.clear({1, 0, 1.5f}, {19, 3, 1.5f}, {}), "up a ramp");
+    require(!ramp.clear({1, 0, 1.5f}, {19, 0, 1.5f}, {}), "which does not lead to the room below");
+    float height = 0;
+    require(ramp.floor_below({15, 4, 1.5f}, 2, height) && height == 3, "the upper floor");
+    require(ramp.floor_below({15, 1, 1.5f}, 2, height) && height == 0, "the lower floor");
+    require(!ramp.floor_below({-5, 1, 1.5f}, 2, height), "nothing outside the level");
+}
+
+void test_seen_areas() {
+    FloorPlan plan(rooms());
+    require(!seen_at(plan, {5, 0, 5}), "nothing at first");
+    const Barrier door{{10, 0, 3}, {10, 0, 7}};
+    plan.look_around({5, kPlayerHeight, 5}, {door});
+    require(seen_at(plan, {2, 0, 2}) && seen_at(plan, {8, 0, 8}), "the whole room");
+    require(!seen_at(plan, {14, 0, 5}), "not behind the closed door");
+    require(!seen_at(plan, {5, 0, 16}), "not the next room");
+    plan.look_around({5, kPlayerHeight, 5}, {});
+    require(seen_at(plan, {14, 0, 5}), "through the open door");
+    require(!seen_at(plan, {27, 0, 2}), "not around the corner");
+
+    FloorPlan again(rooms());
+    again.keep_seen(plan);
+    require(seen_at(again, {5, 0, 5}), "kept when the same level is loaded again");
+    std::vector<Triangle> other = rooms();
+    add_floor(other, 30, 0, 40, 10, 0, 0);
+    FloorPlan different(other);
+    different.keep_seen(plan);
+    require(!seen_at(different, {5, 0, 5}), "but not for another level");
+}
+
+void test_route() {
+    const FloorPlan plan(rooms());
+    PathGraph graph;
+    graph.nodes = {{2, 0, 2}, {8, 0, 5}, {22, 0, 5}, {28, 0, 2}};
+    graph.links = {{0, 1}, {1, 2}, {2, 3}};
+    const Point3 player{8, kPlayerHeight, 9}, target{28, 1.5f, 1};
+    const auto route = find_route(graph, plan, player, target, {});
+    require(route.size() >= 4, "through the corridor");
+    require(route.front().x == 8 && route.front().y == 0 && route.back().x == 28, "from the player to the target");
+    for (const Point3& p : route) require(p.x > 3, "without going back to a node behind the player");
+    require(std::fabs(length_of({{0, 0, 0}, {3, 0, 4}, {3, 2, 4}}) - 7) < 0.001f, "its length");
+    require(find_route(graph, plan, {1, 1, 1}, {9, 1, 9}, {}).size() == 2, "straight across a room");
+    const Barrier door{{15, 0, 3}, {15, 0, 7}};
+    require(!find_route(graph, plan, player, target, {door}).empty(), "also through a closed door");
+    require(find_route({}, plan, player, target, {}).empty(), "no network, no way");
+
+    PathGraph parts = graph;
+    parts.links = {{0, 1}, {2, 3}};
+    require(find_route(parts, plan, player, target, {}).empty(), "no way between separate parts");
+    join_parts(parts, plan);
+    require(!find_route(parts, plan, player, target, {}).empty(), "joined where the floor leads across");
+
+    std::vector<Triangle> floors;
+    add_floor(floors, 0, 0, 10, 3, 0, 0);
+    add_floor(floors, 0, 0, 10, 3, 9, 9);
+    const FloorPlan tower(floors);
+    PathGraph lift;
+    lift.nodes = {{2, 0, 1.5f}, {2, 9, 1.5f}};
+    require(find_route(lift, tower, {1, 1, 1}, {9, 10, 1}, {}).empty(), "no way up");
+    add_lifts(lift, {{5, 0, 1.5f}, {5, 9, 1.5f}});
+    require(!find_route(lift, tower, {1, 1, 1}, {9, 10, 1}, {}).empty(), "by lift");
+}
+
+void test_map_view() {
+    MapView view;
+    view.middle_x = 100, view.middle_y = 200, view.scale = 10;
+    view.center = {5, 0, 5};
+    const auto near = [](std::pair<float, float> p, float x, float y) { return std::fabs(p.first - x) < 0.01f && std::fabs(p.second - y) < 0.01f; };
+    require(near(view.place({5, 3, 5}), 100, 200), "the centre");
+    require(near(view.place({6, 0, 7}), 110, 220), "x to the right, z down");
+    for (const auto& [x, z] : {std::pair{0.0f, 1.0f}, {1.0f, 0.0f}, {-3.0f, 0.0f}, {2.0f, -5.0f}}) {
+        view.face_up(x, z);
+        const float length = std::hypot(x, z);
+        require(near(view.direction(x / length, z / length), 0, -1), "the way the player faces is up");
+    }
+    view.face_up(0, 1);
+    require(near(view.place({6, 0, 5}), 90, 200), "facing z, x is on the left, as in the game");
+
+    require(next_zoom(0, 1, 8) == 3, "zooming in from the whole level always enlarges it");
+    require(next_zoom(3, -1, 8) == 0, "and out leads back to it");
+    require(next_zoom(3, -1, 2) == 2 && next_zoom(5, 1, 2) == 5 && next_zoom(0, -1, 2) == 0, "one step, up to the ends");
+    const FloorPlan plan(rooms());
+    require(std::fabs(fit_scale(plan, 300, 400) - 10) < 0.01f, "the whole level fits");
+}
+
 }  // namespace
 
 int main() {
@@ -178,6 +319,11 @@ int main() {
         test_state_text_and_levels();
         test_font();
         test_damaged_fonts();
+        test_floor_outline();
+        test_walking_straight();
+        test_seen_areas();
+        test_route();
+        test_map_view();
         std::cout << "companion tests passed\n";
         return 0;
     } catch (const std::exception& e) {

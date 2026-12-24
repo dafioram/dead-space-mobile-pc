@@ -41,6 +41,8 @@ public:
     Vec to_window(Vec p) const { return {origin_.x + p.x * scale_, origin_.y + p.y * scale_}; }
 
     void polygon(const std::vector<Vec>& convex, Color color);
+    void fill(const std::vector<Vec>& corners, Color color);  // many triangles at once, three points each
+    void fan(Vec tip, const std::vector<Vec>& rim, Color at_tip, Color at_rim);
     void rect(float x, float y, float w, float h, Color color);
     void line(Vec a, Vec b, float width, Color color);
     void outline(const std::vector<Vec>& points, float width, Color color, bool closed = true);

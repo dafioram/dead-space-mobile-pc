@@ -31,7 +31,8 @@ Uint32 g_next_draw = 0, g_next_check = 0, g_save_at = 0;
 bool g_apply_now = false;
 bool g_return_focus = false;  // after a click, once the button is up
 Page g_page = Page::stats;
-std::array<Box, kPages.size()> g_tabs;
+std::vector<Button> g_buttons;
+MapOptions g_map;
 Canvas g_canvas;
 State g_state;
 Uint32 g_next_read = 0;
@@ -178,10 +179,12 @@ float display_scale() {
 #endif
 }
 
-void draw_content() {
+bool small_layout() {
     const Rect r = rect_of(g_win);
-    g_tabs = draw_page(g_canvas, g_state, g_page, use_small_layout(r.w, r.h, display_scale()));
+    return use_small_layout(r.w, r.h, display_scale());
 }
+
+void draw_content() { g_buttons = draw_page(g_canvas, g_state, g_page, g_map, small_layout()); }
 
 // ---------------------------------------------------------------- events
 
@@ -203,6 +206,31 @@ Uint32 window_of(const SDL_Event& e) {
     }
 }
 
+void zoom(int step) {
+    if (!zoom_map(g_map, g_state, step, small_layout())) return;
+    settings::set_int("companion_zoom", g_map.story_zoom);
+    settings::set_int("companion_zoom_survival", g_map.survival_zoom);
+}
+
+void perform(Action action) {
+    switch (action) {
+    case Action::show_map: g_page = Page::map; break;
+    case Action::show_stats: g_page = Page::stats; break;
+    case Action::zoom_in: zoom(1); break;
+    case Action::zoom_out: zoom(-1); break;
+    case Action::turn_map:
+        if ((g_state.survival.active ? g_map.survival_zoom : g_map.story_zoom) == 0) return;  // the whole level never turns
+        g_map.turning = !g_map.turning;
+        settings::set_int("companion_rotate", g_map.turning);
+        break;
+    case Action::show_enemies:
+        g_map.story_enemies = !g_map.story_enemies;
+        settings::set_int("companion_enemies", g_map.story_enemies);
+        break;
+    }
+    g_next_draw = 0;
+}
+
 // A click or tap at a window position (not pixels: they differ on high-density displays).
 void press(int x, int y) {
     g_return_focus = true;
@@ -211,10 +239,8 @@ void press(int x, int y) {
     SDL_GetRendererOutputSize(g_renderer, &pw, &ph);
     if (ww <= 0 || wh <= 0) return;
     const float px = float(x) * float(pw) / float(ww), py = float(y) * float(ph) / float(wh);
-    for (std::size_t i = 0; i < kPages.size(); ++i) {
-        if (!g_tabs[i].contains(px, py) || g_page == kPages[i]) continue;
-        g_page = kPages[i];
-        g_next_draw = 0;
+    for (const Button& button : g_buttons) {
+        if (button.box.contains(px, py)) return perform(button.action);
     }
 }
 
@@ -253,6 +279,14 @@ void init(SDL_Window* game, void* gl_context, const std::string& assets_dir, std
     g_assets_dir = assets_dir;
     g_run_only = run_only.has_value();
     g_choice = run_only ? *run_only : parse_choice(settings::get_string("companion", "off")).value_or(Choice{});
+    g_map.turning = settings::get_int("companion_rotate", 1) != 0;
+    g_map.story_enemies = settings::get_int("companion_enemies", 0) != 0;
+    const auto zoom_setting = [](const char* key, int normal) {
+        const int level = settings::get_int(key, normal);
+        return level >= 0 && level < int(kZoomScales.size()) ? level : normal;
+    };
+    g_map.story_zoom = zoom_setting("companion_zoom", kDefaultStoryZoom);
+    g_map.survival_zoom = zoom_setting("companion_zoom_survival", kDefaultSurvivalZoom);
     g_apply_now = true;
 }
 
@@ -269,6 +303,7 @@ bool event(const SDL_Event& e) {
     if (!g_win || id != SDL_GetWindowID(g_win)) return true;  // left over from a closed companion
     if (e.type == SDL_WINDOWEVENT) window_event(e.window);
     else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) press(e.button.x, e.button.y);
+    else if (e.type == SDL_MOUSEWHEEL && g_page == Page::map && e.wheel.y) perform(e.wheel.y > 0 ? Action::zoom_in : Action::zoom_out);
     return true;
 }
 

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "companion_map_reader.h"
 #include "cpu.h"
 #include "elf_loader.h"
 #include "game_patches.h"
@@ -164,6 +165,7 @@ State read_state() {
         out.objective = objective_text(world);
         read_chapter(out);
     }
+    out.map = read_map(player, world, out.survival.active ? out.survival.arena : patches::current_level());
     return out;
 }
 

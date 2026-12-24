@@ -3,14 +3,13 @@
 #include <algorithm>
 #include <cmath>
 
+#include "companion_map_page.h"
 #include "survival_mode_core.h"
 
 namespace companion {
 namespace {
 
-constexpr Color kBackground{4, 11, 16}, kPanel{11, 30, 41}, kEmpty{20, 50, 64}, kLine{44, 102, 127}, kDim{104, 158, 180},
-    kText{169, 228, 251}, kBright{238, 250, 255}, kBlue{53, 200, 245}, kAmber{255, 184, 77}, kRed{255, 91, 71},
-    kInk{4, 20, 28};
+using namespace colors;
 
 Color level_color(Level level) { return level == Level::good ? kBlue : level == Level::low ? kAmber : kRed; }
 
@@ -278,6 +277,136 @@ void survival_small(Canvas& c, const State& s) {
     c.text(474, 335, 20, "Kills", kDim, Align::center);
 }
 
+// ---------------------------------------------------------------- the map with what surrounds it
+
+// Collects what can be clicked, in window pixels.
+struct Buttons {
+    Canvas& c;
+    std::vector<Button> all;
+    void add(float x, float y, float w, float h, Action action) {
+        const Vec a = c.to_window({x, y}), b = c.to_window({x + w, y + h});
+        all.push_back({{a.x, a.y, b.x - a.x, b.y - a.y}, action});
+    }
+};
+
+void map_button(Buttons& buttons, float x, float y, float w, float h, const std::string& label, bool on, Action action) {
+    Canvas& c = buttons.c;
+    c.rect(x, y, w, h, kPanel);
+    c.outline({{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}}, 2, on ? kText : kLine);
+    const Color color = on ? kBright : kDim;
+    const Vec middle{x + w * 0.5f, y + h * 0.5f};
+    if (action == Action::zoom_in || action == Action::zoom_out) {
+        const float arm = h * 0.2f, width = h * 0.09f;
+        c.line({middle.x - arm, middle.y}, {middle.x + arm, middle.y}, width, color);
+        if (action == Action::zoom_in) c.line({middle.x, middle.y - arm}, {middle.x, middle.y + arm}, width, color);
+    } else {
+        const float size = h * 0.4f;
+        c.text(middle.x, middle.y + size * 0.36f, size, label, color, Align::center);
+    }
+    buttons.add(x, y, w, h, action);
+}
+
+void map_buttons(Buttons& buttons, const State& s, const MapOptions& o, float x, float y, float w, float h, float gap, bool stacked) {
+    const int zoom = s.survival.active ? o.survival_zoom : o.story_zoom;
+    const bool can_out = zoom > 0, can_in = zoom + 1 < int(kZoomScales.size());
+    const float half = (w - gap) * 0.5f;
+    map_button(buttons, x, y, half, h, "", can_out, Action::zoom_out);
+    map_button(buttons, x + half + gap, y, half, h, "", can_in, Action::zoom_in);
+    y += h + gap;
+    const auto state = [&](const char* name, bool on) { return stacked ? std::string(name) : name + std::string(on ? " on" : " off"); };
+    const bool turning = o.turning && zoom > 0;  // the whole level never turns
+    map_button(buttons, x, y, w, h, state("Rotate", turning), turning, Action::turn_map);
+    if (s.survival.active) return;
+    map_button(buttons, x, y + h + gap, w, h, state("Enemies", o.story_enemies), o.story_enemies, Action::show_enemies);
+}
+
+std::string distance_text(const MapState& map) { return std::to_string(int(std::lround(map.target_m))) + " m"; }
+
+void map_wide(Buttons& buttons, const State& s, const MapOptions& o) {
+    Canvas& c = buttons.c;
+    draw_map(c, s, o, kWideMap, 1.0f);
+    const Color shade = kBackground.faded(0.82f);  // the level goes on below the text around the map
+    c.rect(-2000, -2000, 5600, 2126, shade);
+    c.rect(1396, 126, 2000, 727, shade);
+    c.rect(-2000, 853, 5600, 1200, kBackground);
+    c.rect(56, 853, 1488, 1.6f, kLine);
+    map_buttons(buttons, s, o, 56, 140, 170, 58, 10, false);
+    spine(c, 1478, 160, 0.5f, s.health, s.health_max);
+    c.text(1478, 512, 38, number(s.health), number_color(s.health, s.health_max), Align::center);
+    if (s.stasis_max > 0) {
+        stasis_gauge(c, {1478, 606}, 40, 10, 38, s);
+        c.text(1478, 674, 21, "Stasis", kDim, Align::center);
+    }
+    if (s.oxygen_in_use) {
+        const Color color = number_color(s.oxygen, s.oxygen_max);
+        c.text(1478, 752, 38, clock_text(std::uint64_t(s.oxygen * 1000)), color, Align::center, true);
+        c.text(1478, 784, 21, "Oxygen", kDim, Align::center);
+    }
+    if (s.survival.active) return draw_legend(c, 84, 916, 1432, 24);
+    float right = 1516;
+    if (s.map.has_target) {
+        const std::string text = distance_text(s.map);
+        c.text(right, 918, 32, text, kAmber, Align::right);
+        right -= c.text_width(32, text) + 40;
+    }
+    const auto lines = c.wrap(30, s.objective, right - 84, 2);
+    for (std::size_t i = 0; i < lines.size(); ++i) c.text(84, (lines.size() > 1 ? 902 : 918) + float(i) * 36, 30, lines[i], kBright);
+}
+
+void map_small(Buttons& buttons, const State& s, const MapOptions& o) {
+    Canvas& c = buttons.c;
+    draw_map(c, s, o, kSmallMap, 0.62f);
+    c.rect(-1000, 54, 1080, 300, kBackground.faded(0.82f));
+    c.rect(-1000, 318, 2600, 900, kBackground);
+    c.rect(0, 318, 540, 1.2f, kLine);
+    map_buttons(buttons, s, o, 448, 66, 84, 40, 6, true);
+    c.text(14, 94, 34, number(s.health), number_color(s.health, s.health_max));
+    c.text(14, 116, 17, "Health", kDim);
+    c.text(14, 154, 30, std::to_string(s.stasis), s.stasis ? kBright : kAmber);
+    c.text(14, 175, 17, "Stasis", kDim);
+    if (s.oxygen_in_use) {
+        c.text(14, 213, 30, clock_text(std::uint64_t(s.oxygen * 1000)), number_color(s.oxygen, s.oxygen_max), Align::left, true);
+        c.text(14, 234, 17, "Oxygen", kDim);
+    }
+    if (s.survival.active) {
+        const SurvivalState& v = s.survival;
+        c.text(14, 348, 27, clock_text(v.clock_ms), v.timed && v.clock_ms <= 30000 ? kAmber : kBright, Align::left, true);
+        c.text(270, 347, 21, "Combo " + std::to_string(v.combo), v.combo ? kText : kDim, Align::center);
+        c.text(526, 347, 21, with_thousands(v.score), kText, Align::right);
+        return;
+    }
+    float right = 526;
+    if (s.map.has_target) {
+        const std::string text = distance_text(s.map);
+        c.text(right, 347, 21, text, kAmber, Align::right);
+        right -= c.text_width(21, text) + 16;
+    }
+    for (const std::string& line : c.wrap(20, s.objective, right - 34, 1)) c.text(14, 347, 20, line, kBright);
+}
+
+// The top right corner: what is being played, or how the Survival run is going while its page is not open.
+void header(Canvas& c, const State& s, Page page) {
+    const auto& v = s.survival;
+    if (v.active && page == Page::map) {
+        float x = 1544;
+        const auto pair = [&](const char* label, const std::string& text) {
+            c.text(x, 85, 25, text, kBright, Align::right, true);
+            x -= c.text_width(25, text, true) + 10;
+            c.text(x, 85, 25, label, kDim, Align::right);
+            x -= c.text_width(25, label) + 34;
+        };
+        pair("Score", with_thousands(v.score));
+        pair("Combo", std::to_string(v.combo));
+        pair("Wave", std::to_string(v.wave));
+        c.text(x, 88, 46, clock_text(v.clock_ms), v.timed && v.clock_ms <= 30000 ? kAmber : kBright, Align::right, true);
+        return;
+    }
+    const std::string bright = v.active ? v.arena : s.title;
+    const std::string dim = v.active ? "Wave " + std::to_string(v.wave) + "    " + (v.timed ? "5 Minutes to Kill" : "Endless") : s.chapter;
+    c.text(1544, 85, 25, bright, kBright, Align::right);
+    c.text(1544 - c.text_width(25, bright) - 34, 85, 25, dim, kDim, Align::right);
+}
+
 // ---------------------------------------------------------------- the window around the page
 
 void window_frame(Canvas& c, float w, float h, float u) {
@@ -291,28 +420,29 @@ void window_frame(Canvas& c, float w, float h, float u) {
 
 }  // namespace
 
-std::array<Box, kPages.size()> draw_page(Canvas& c, const State& s, Page page, bool small) {
+bool zoom_map(MapOptions& options, const State& s, int step, bool small) {
+    if (!s.map.floor) return false;
+    const MapArea& area = small ? kSmallMap : kWideMap;
+    int& level = s.survival.active ? options.survival_zoom : options.story_zoom;
+    const int wanted = next_zoom(level, step, fit_scale(*s.map.floor, area.w, area.h));
+    if (wanted == level) return false;
+    level = wanted;
+    return true;
+}
+
+std::vector<Button> draw_page(Canvas& c, const State& s, Page page, const MapOptions& options, bool small) {
     c.begin(kBackground);
     const Vec size = small ? Vec{540, 360} : Vec{1600, 1000};
     const float u = std::min(c.width() / size.x, c.height() / size.y);
-    if (!small) window_frame(c, c.width(), c.height(), u);
-    c.set_view({(c.width() - size.x * u) * 0.5f, (c.height() - size.y * u) * 0.5f}, u);
-
-    std::array<Box, kPages.size()> tabs;
-    const char* const names[] = {"Map", "Stats"};
-    for (std::size_t i = 0; i < kPages.size(); ++i) {
-        const float w = small ? 270.0f : 170.0f, h = small ? 54.0f : 64.0f;
-        const float x = small ? float(i) * w : 56 + float(i) * (w + 14), y = small ? 0.0f : 44.0f, cut = small ? 0.0f : 18.0f;
-        const bool on = kPages[i] == page;
-        c.polygon({{x, y}, {x + w - cut, y}, {x + w, y + cut}, {x + w, y + h}, {x + cut, y + h}, {x, y + h - cut}}, on ? kText : kPanel);
-        c.text(x + w * 0.5f, y + h * 0.5f + 9.5f, small ? 25 : 27, names[i], on ? kInk : kDim, Align::center);
-        const Vec at = c.to_window({x, y});
-        tabs[i] = {at.x, at.y, w * u, h * u};
-    }
+    const Vec origin{(c.width() - size.x * u) * 0.5f, (c.height() - size.y * u) * 0.5f};
+    c.set_view(origin, u);
+    Buttons buttons{c, {}};
 
     const auto note = [&](const char* text) { c.text(size.x * 0.5f, size.y * 0.54f, small ? 23 : 32, text, kDim, Align::center); };
     if (page == Page::map) {
-        note("The map is not ready yet");
+        if (!s.playing) note("Load a game to see the map");
+        else if (!s.map.floor || s.map.floor->pieces().empty()) note("There is no map of this area");
+        else (small ? map_small : map_wide)(buttons, s, options);
     } else if (!s.playing) {
         note("Load a game to see your stats");
     } else if (s.survival.active) {
@@ -320,16 +450,29 @@ std::array<Box, kPages.size()> draw_page(Canvas& c, const State& s, Page page, b
     } else {
         (small ? story_small : story_wide)(c, s);
     }
-    if (!small && s.playing) {
-        const auto& v = s.survival;
-        const std::string bright = v.active ? v.arena : s.title;
-        const std::string dim = v.active ? "Wave " + std::to_string(v.wave) + "    " + (v.timed ? "5 Minutes to Kill" : "Endless") : s.chapter;
-        const float w = c.text_width(25, bright);
-        c.text(1544, 85, 25, bright, kBright, Align::right);
-        c.text(1544 - w - 34, 85, 25, dim, kDim, Align::right);
+    if (!small) {
+        if (s.playing) header(c, s, page);
+        c.set_view({}, 1.0f);
+        window_frame(c, c.width(), c.height(), u);
+        c.set_view(origin, u);
+    }
+
+    struct Tab {
+        const char* name;
+        Page page;
+        Action action;
+    };
+    float x = small ? 0.0f : 56.0f;
+    for (const Tab& tab : {Tab{"Map", Page::map, Action::show_map}, Tab{"Stats", Page::stats, Action::show_stats}}) {
+        const float w = small ? 270.0f : 170.0f, h = small ? 54.0f : 64.0f, y = small ? 0.0f : 44.0f, cut = small ? 0.0f : 18.0f;
+        const bool on = tab.page == page;
+        c.polygon({{x, y}, {x + w - cut, y}, {x + w, y + cut}, {x + w, y + h}, {x + cut, y + h}, {x, y + h - cut}}, on ? kText : kPanel);
+        c.text(x + w * 0.5f, y + h * 0.5f + 9.5f, small ? 25 : 27, tab.name, on ? kInk : kDim, Align::center);
+        buttons.add(x, y, w, h, tab.action);
+        x += w + (small ? 0.0f : 14.0f);
     }
     c.end();
-    return tabs;
+    return std::move(buttons.all);
 }
 
 }  // namespace companion

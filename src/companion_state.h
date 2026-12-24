@@ -3,7 +3,11 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <vector>
+
+#include "companion_map.h"
 
 namespace companion {
 
@@ -23,6 +27,35 @@ struct SurvivalState {
     int score = 0, best_score = 0, kills = 0, credits = 0;
 };
 
+enum class MarkKind { battery, bench, items, lift, node_lock, oxygen, spawn_point, store };
+struct Mark {
+    MarkKind kind;
+    Point3 at;
+};
+struct DoorMark {
+    Barrier line;
+    bool open = false, locked = false;
+};
+enum class EnemyKind { slasher, lurker, exploder, pregnant, swarm, brute, boss };
+struct EnemyMark {
+    EnemyKind kind;
+    Point3 at;
+    float facing_x = 0, facing_z = 0;
+};
+
+struct MapState {
+    std::shared_ptr<const FloorPlan> floor;  // null until the level's floor has been read
+    Point3 player;
+    float facing_x = 0, facing_z = -1;
+    std::vector<DoorMark> doors;
+    std::vector<Mark> marks;  // items only where the player has been
+    std::vector<EnemyMark> enemies;
+    bool has_target = false;
+    Point3 target;
+    std::vector<Point3> route;  // empty if there is no known way
+    float target_m = 0;         // along the route, or straight if there is none
+};
+
 struct State {
     bool playing = false;  // a player exists; everything below is only meaningful then
     float health = 0, health_max = 0;
@@ -36,6 +69,7 @@ struct State {
     std::string objective;       // UTF-8, in the game's language; may be empty
     std::string chapter, title;  // "Chapter 5", "Leaving Traces"
     SurvivalState survival;
+    MapState map;
 };
 
 // Main thread, between game frames.

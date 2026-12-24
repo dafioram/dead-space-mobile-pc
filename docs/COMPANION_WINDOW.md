@@ -3,17 +3,21 @@
 Notes for [issue 112](https://github.com/dafioram/dead-space-mobile-pc/issues/112). Measured with a throwaway second
 window beside the game on Windows 11 (AMD GPU, one 1080p monitor, both windows windowed).
 
-**Status:** the window and its Stats page exist; the Map page is still empty.
+**Status:** the window, its Stats page and its Map page work.
 
 | File (`src/`) | Part |
 |---|---|
 | `companion.*`, `companion_policy.h` | The window: opening, placement, events, focus |
 | `companion_state.*` | A read-only copy of what is shown, taken 10 times a second |
 | `companion_pages.*` | The layouts: 1600x1000 for Story and Survival, and 540x360 for small or dense screens |
+| `companion_map.*` | The floor plan, what has been seen of it, the route and the zoom levels. No game access, so tests cover it |
+| `companion_map_reader.*` | Copies the floor, doors, objects and enemies out of the game |
+| `companion_map_page.*` | Draws the map and its symbols |
 | `companion_canvas.*`, `companion_font.*` | Smooth shapes and text. Drawn at twice the size and scaled down, in the game's own font from the player's files |
 
 With the Stats page filling a second 1080p monitor, an update took 0.6 ms on average. Only the first one was slower
-(11 ms). The log has these figures each time the window closes.
+(11 ms). The Map page took 0.5-0.7 ms at 1280x800, and 1.5 ms with the largest level (`03_water_02`) shown whole in a
+window of nearly 1080p. The log has these figures each time the window closes.
 
 ## Drawing
 
@@ -47,6 +51,25 @@ What a second window changes, and how it is handled:
 - During gameplay the mouse stays in the game window. Mouse players can click the companion only while paused or
   holding Left Alt. Touch is untested.
 
+## Map
+
+- **Floor:** the real shape, from the level's collision. Floors are the `GameObjectLevel` objects whose collision group
+  (`+0x118`) is 1; walls are 2, ceilings 4 and 8. The triangles come from the body's (`+0x58`) shape (`+0xc0`), a
+  `btTriangleIndexVertexArray` at `+0x30`. Reading a level takes 1-7 ms, once per load.
+- **Outline:** the triangle sides that no other triangle shares.
+- **Explored areas** are brighter: whatever floor the player had a clear line to within 14 m, not through closed doors.
+  Kept when the same level loads again, but not after changing level or closing the game. In Survival everything
+  counts as explored.
+- **Other floors** are dimmer, by height difference to the player.
+- **Route:** the game's path nodes, linked across lifts, and wherever the network is in separate parts and the floor
+  leads straight from one to the other. It ignores locks. Without a way, only the direction and the straight distance
+  are shown.
+- **Items** appear once the area has been explored. Doors, benches, stores, lifts, Power Node locks and oxygen stations
+  always do.
+- **Enemies** are always shown in Survival, and in Story only with "Enemies on".
+- **Controls:** the buttons, or the mouse wheel to zoom. The furthest zoom level shows the whole level and never turns.
+  Saved as `companion_rotate`, `companion_enemies`, `companion_zoom` and `companion_zoom_survival`.
+
 ## Data
 
 "Live" values were read from a running game; the others were found in code or level files.
@@ -61,13 +84,11 @@ What a second window changes, and how it is handled:
 | Stasis | the Stasis weapon's clip | Live |
 | Objective | `GameWorld +0xf4`; text key at `Objective +8`, `+0x3c`; target from `getObjectiveTarget` | Live in Story, none in Survival |
 | Survival timer, score, combo | `survival_core::Scheduler` | Already ours |
-| Corridors | `PathFinder` nodes and connections | Live |
-| Doors | `door::open_outcome` for locks, `GameObjectDoor::isOpen` | Found |
-| Items, enemies, oxygen stations | `objs::world_objects` by class | Live |
-| Route to the objective | Search the path nodes ourselves | To write |
-| Stores | Model name (`intobj_store`) in the level file | Found |
-| Benches | | Not found yet |
-| Visited areas | The game does not track them. Ours would reset on every load unless we save them. | To write |
+| Path nodes | `PathFinder` at world `+0x360` | Live |
+| Doors | open: state `+0x1e4` is 4 to 6; locked: `+0x1ec`, `+0x170` or `+0x3c0` set. The state is 0 for doors far away | Live |
+| Items, enemies, stations, benches, stores | `objs::world_objects` by class (`Bench` and `Store` have their own) | Live |
+| Opened lockers, used locks | `+0x174` (use enabled) is 0 | Live |
+| Broken supply boxes | `+0x219` is set | Found |
 | Area names | Not found for single rooms | Drop, or name whole levels only |
 
 Health colours should follow `update_light_bar`: blue above half, yellow down to a quarter, red below.

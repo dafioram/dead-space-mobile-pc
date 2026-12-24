@@ -114,6 +114,22 @@ void Canvas::polygon(const std::vector<Vec>& convex, Color color) {
     triangles(t, {color});
 }
 
+void Canvas::fill(const std::vector<Vec>& corners, Color color) {
+    std::vector<Vec> t(corners.size());
+    std::transform(corners.begin(), corners.end(), t.begin(), [this](Vec p) { return to_target(p); });
+    triangles(t, {color});
+}
+
+void Canvas::fan(Vec tip, const std::vector<Vec>& rim, Color at_tip, Color at_rim) {
+    std::vector<Vec> t;
+    std::vector<Color> c;
+    for (std::size_t i = 1; i < rim.size(); ++i) {
+        for (const Vec& p : {tip, rim[i - 1], rim[i]}) t.push_back(to_target(p));
+        for (const Color& k : {at_tip, at_rim, at_rim}) c.push_back(k);
+    }
+    triangles(t, c);
+}
+
 void Canvas::rect(float x, float y, float w, float h, Color color) {
     polygon({{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}}, color);
 }
