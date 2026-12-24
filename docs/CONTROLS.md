@@ -48,7 +48,9 @@ right shows scroll position):
   **Vignette** — see [RENDERING.md](RENDERING.md)), **Texture Packs (Restart)** (No/Yes, enables
   external PNG/HD KTX1 texture overrides on next start — see [TEXTURE_PACKS.md](TEXTURE_PACKS.md)), **V-Sync** (No/Yes, on by default; caps to monitor refresh rate),
   **Frame Rate Limit** (30 / 60 / 72 / 90 / 120 / 144 / 240 / Unlimited, default 60; rates above 60 are untested
-  beyond walking speed) and **Show FPS** (No/Yes, off by default).
+  beyond walking speed), **Show FPS** (No/Yes, off by default) and **Companion Window** (Off by default; **Auto**
+  fills another display, or opens a window if there is none; **Window**; **Display 1**, **2**... with several
+  displays). Closing the companion turns it off.
 - **Controls**: **Mouse Sensitivity** (10–300%), **Mouse Smoothing**, **Free Look (Standing)**,
   **Combine Kinesis/Interact** (No/Yes, default No), remappable keyboard/mouse rows (`Esc` cancels;
   picking a key already in use swaps bindings) and **Reset Controls**.
@@ -78,7 +80,7 @@ Technical details:
   Recognised keys: `combine_kinesis`, `msaa`, `mouse_sensitivity`, `mouse_smoothing`, `free_look`,
   `renderer`, `anisotropy`, `reversed_depth`, `bloom`, `sharpen`, `ambient_occlusion`,
   `dynamic_lights`, `specular`, `shadows`, `light_shadows`, `light_contrast`, `vignette`,
-  `texture_packs`, `vsync`, `show_fps`, `fps_limit`, `pad_sensitivity`, `unlock_ng_plus_difficulty` (see
+  `texture_packs`, `vsync`, `show_fps`, `companion`, `companion_window`, `fps_limit`, `pad_sensitivity`, `unlock_ng_plus_difficulty` (see
   [DIFFICULTY_AND_HEALTH.md](DIFFICULTY_AND_HEALTH.md#choosing-a-difficulty-for-new-game)), `bind_<control>` (SDL key
   names, e.g. `Left Shift`, `CapsLock`) and `padbind_<action>` (canonical button names such as `A`,
   `RB`, `Touchpad`, displayed using the active controller family's labels).

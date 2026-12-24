@@ -35,6 +35,7 @@
 #include "ng_plus_difficulty.h"
 #include "survival_mode.h"
 #include "unlock_hard.h"
+#include "companion.h"
 #include "console.h"
 #include "devmode.h"
 #include "frame_pacer.h"
@@ -242,6 +243,7 @@ int main(int argc, char** argv) {
     int msaa_arg = -1;  // --msaa N overrides the Anti-Aliasing setting
     bool ng_plus_arg = false;  // --unlock-ng-plus-difficulty: on for this run, whatever the setting says
     int survival_arg = 0;
+    std::optional<companion::Choice> companion_arg;  // --companion, --companion-display: for this run
     bool crash_test = false;
     bool dump_png = false;
     bool explicit_fullscreen = false;
@@ -307,6 +309,14 @@ int main(int argc, char** argv) {
                 return 2;
             }
             survival_arg = val;
+        }
+        else if (a == "--companion") companion_arg = companion::Choice{companion::Choice::Mode::automatic};
+        else if (a == "--companion-display") {
+            companion_arg = companion::parse_choice("display" + next());
+            if (!companion_arg) {
+                std::fputs("--companion-display requires a display number from 1 to 9\n", stderr);
+                return 2;
+            }
         }
         else if (a == "--teleport") {  // debug: ClassName[:x;y;z]
             std::string v = next();
@@ -678,6 +688,7 @@ int main(int argc, char** argv) {
            {jni::JValue::I(g_config.screen_w), jni::JValue::I(g_config.screen_h)});
 
     LOGI("entering main loop");
+    companion::init(win, gl, companion_arg);
     bool mouse_down = false;
     u64 frames = 0;
     menu_nav::set_tap([&](float x, float y) { g_taps.push_back({frames + 1, x, y, 4, 0, 0}); });
@@ -713,6 +724,9 @@ int main(int argc, char** argv) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             float gx, gy;
+            if (companion::event(e)) continue;
+            // With a second window open, SDL sends no SDL_QUIT when this one is closed.
+            if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE) g_quit = true;
             if (console::event(e)) continue;
             if (survival::event(e)) continue;
             // loading screen "press any key to continue": any key or mouse button taps where the game waits for
@@ -931,6 +945,7 @@ int main(int argc, char** argv) {
             SDL_GL_SwapWindow(win);
             render::frame_sync();
         }
+        companion::frame();
         if (frames % 600 == 0) LOGD("frame %llu", (unsigned long long)frames);
         if (exit_frame && frames >= exit_frame) g_quit = true;
 
@@ -982,6 +997,7 @@ int main(int argc, char** argv) {
     SDL_GL_DeleteContext(gl);
     SDL_DestroyWindow(win);
     SDL_Quit();
+    companion::shutdown();
     // _Exit below intentionally skips destructors because guest threads remain.
     // Remove only our disposable tree; a locked file may leave it for later
     // manual removal, but can never redirect writes back to the original.

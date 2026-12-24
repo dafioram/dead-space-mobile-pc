@@ -82,6 +82,7 @@ add_executable(deadspace
     src/texpack.cpp
     src/debugview.cpp
     src/door_lock.cpp
+    src/companion.cpp
     src/console.cpp
     src/console_debug.cpp
     src/menu_nav.cpp

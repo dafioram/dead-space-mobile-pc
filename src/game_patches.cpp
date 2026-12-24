@@ -12,6 +12,7 @@
 
 #include <SDL.h>
 
+#include "companion.h"
 #include "config.h"
 #include "control_prompts.h"
 #include "cpu.h"
@@ -113,6 +114,7 @@ const std::vector<PortRow>& port_rows() {
                                   {"VSYNC", "V-Sync", false, -1, kPageGraphics, 0},
                                   {"FPS_LIMIT", "Frame Rate Limit", false, -1, kPageGraphics, 0},
                                   {"SHOW_FPS", "Show FPS", false, -1, kPageGraphics, 0},
+                                  {"COMPANION", "Companion Window", false, -1, kPageGraphics, 0},
                                   {"MOUSE_SENS", "Mouse Sensitivity", true, -1, kPageControls, 0},
                                   {"SMOOTHING", "Mouse Smoothing", false, -1, kPageControls, 0},
                                   {"FREE_LOOK", "Free Look (Standing)", false, -1, kPageControls, 0},
@@ -134,6 +136,17 @@ const std::vector<PortRow>& port_rows() {
     return rows;
 }
 int page_count() { return kPageController; }
+// What the Companion Window row offers: Off, Auto, Window and, with several displays, each of them.
+constexpr int kCompanionDisplayTexts = 4;
+std::vector<std::pair<std::string, companion::Choice>> companion_choices() {
+    using Mode = companion::Choice::Mode;
+    std::vector<std::pair<std::string, companion::Choice>> out = {
+        {"AA_OFF", {}}, {"PORT_AUTO", {Mode::automatic}}, {"PORT_WINDOW", {Mode::window}}};
+    const int displays = std::min(SDL_GetNumVideoDisplays(), kCompanionDisplayTexts);
+    for (int i = 1; displays > 1 && i <= displays; i++)
+        out.push_back({"PORT_DISPLAY_" + std::to_string(i), {Mode::display, i}});
+    return out;
+}
 int rows_on_page(int page) {
     int n = 0;
     for (auto& r : port_rows()) n += r.page == page;
@@ -558,6 +571,10 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
         add("PORT_16X", "16x");
         add("PORT_LOW", "Low");
         for (const auto& f : kFpsChoices) add(f.id, f.label);
+        add("PORT_AUTO", "Auto");
+        add("PORT_WINDOW", "Window");
+        for (int i = 1; i <= kCompanionDisplayTexts; i++)
+            add("PORT_DISPLAY_" + std::to_string(i), "Display " + std::to_string(i));
         add("PORT_MEDIUM", "Medium");
         add("PORT_HIGH", "High");
         add("PORT_NATIVE", "Native");
@@ -669,6 +686,7 @@ struct PortWidget {
     u32 w = 0;
     int shown = -1;  // last seen selector index / slider percent
     int code = -1;   // last shown binding code (detects hotplug capability changes)
+    std::vector<std::pair<std::string, companion::Choice>> companion;  // the Companion Window row's choices
 };
 std::vector<PortWidget> g_port;
 bool g_was_capturing = false;
@@ -832,6 +850,16 @@ void on_panel_init(cpu::Ctx& c) {
             set_options(pw.w, {"NO", "YES"});
             pw.shown = settings::get_int("show_fps", 0) ? 1 : 0;
             select(pw.w, pw.shown);
+        } else if (r.key == "COMPANION") {
+            pw.companion = companion_choices();
+            std::vector<std::string> ids;
+            pw.shown = 1;  // (a display that is not connected now behaves like Auto or Window)
+            for (int j = 0; j < int(pw.companion.size()); j++) {
+                ids.push_back(pw.companion[size_t(j)].first);
+                if (pw.companion[size_t(j)].second == companion::choice()) pw.shown = j;
+            }
+            set_options(pw.w, ids);
+            select(pw.w, pw.shown);
         } else if (r.key == "TEXFILTER") {
             // anisotropy levels up to what the GPU offers (native renderer only)
             std::vector<std::string> ids = {"AA_OFF"};
@@ -947,6 +975,8 @@ void poll_port_rows() {
             settings::set_int("fps_limit", kFpsChoices[std::clamp(idx, 0, int(std::size(kFpsChoices)) - 1)].limit);
         } else if (r.key == "SHOW_FPS") {
             settings::set_int("show_fps", idx ? 1 : 0);
+        } else if (r.key == "COMPANION") {
+            if (idx >= 0 && idx < int(pw.companion.size())) companion::set_choice(pw.companion[size_t(idx)].second);
         } else if (r.key == "TEXFILTER") {
             render::set_anisotropy(1 << idx);
             settings::set_int("anisotropy", render::anisotropy());

@@ -230,6 +230,11 @@ target_include_directories(survival_mode_tests PRIVATE ../src)
 add_test(NAME survival_mode COMMAND survival_mode_tests)
 set_tests_properties(survival_mode PROPERTIES TIMEOUT 60)
 
+add_executable(companion_tests companion_tests.cpp)
+target_include_directories(companion_tests PRIVATE ../src)
+add_test(NAME companion COMMAND companion_tests)
+set_tests_properties(companion PROPERTIES TIMEOUT 60)
+
 add_executable(high_fps_physics_tests high_fps_physics_tests.cpp)
 target_include_directories(high_fps_physics_tests PRIVATE ../src)
 add_test(NAME high_fps_physics COMMAND high_fps_physics_tests)

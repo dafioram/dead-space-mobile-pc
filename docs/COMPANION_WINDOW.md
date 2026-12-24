@@ -1,7 +1,10 @@
-# Companion window: findings before implementation
+# Companion window
 
 Notes for [issue 112](https://github.com/dafioram/dead-space-mobile-pc/issues/112). Measured with a throwaway second
-window beside the game on Windows 11 (AMD GPU, one 1080p monitor, both windows windowed). No feature code exists yet.
+window beside the game on Windows 11 (AMD GPU, one 1080p monitor, both windows windowed).
+
+**Status:** the window itself exists (`src/companion.*`, placement rules in `src/companion_policy.h`), with empty Map and
+Stats tabs. With it filling a second 60 Hz monitor, the game kept its 59.8 FPS with V-Sync on.
 
 ## Drawing
 
@@ -17,21 +20,21 @@ window beside the game on Windows 11 (AMD GPU, one 1080p monitor, both windows w
 - Create the renderer without `SDL_RENDERER_PRESENTVSYNC`, so it never waits for the second display.
 - After creating the window and after every update, restore the game's GL context if it changed.
 - Opening the window took 150-290 ms. Open it at startup, or accept one hitch when it is turned on in Options.
-- Not tested: Linux, macOS, a second monitor, and different refresh rates. SDL usually picks OpenGL on Linux.
+- Not tested: Linux (uses OpenGL), macOS (uses Metal), displays with different refresh rates, and unplugging a display
+  that is in use.
 
 ## Window events
 
-The main loop and `input::event` do not look at `windowID`. With a second window:
+What a second window changes, and how it is handled:
 
-- **Closing the game does not quit.** SDL sends `SDL_QUIT` only when the last window closes. Handle
-  `SDL_WINDOWEVENT_CLOSE` on the game window as a quit.
-- **Keys pressed while the companion has focus reach the game** (Esc paused it). Filter the companion's events before
-  `console::event`, `survival::event` and `input::event`.
-- **Focusing the companion stops gameplay input, for controllers too:** `input::frame` captures input only while the
-  game window has focus. Mouse capture itself releases and returns correctly.
-- The first click on an unfocused window only focuses it (`SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH` is off by default).
-- `WS_EX_NOACTIVATE`, set after creation, did not stop a click from taking focus. Plan: treat focus on either window as
-  the game being focused, and hand focus back to the game after a tap.
+- SDL sends `SDL_QUIT` only when the last window closes. The main loop also quits when the game's window is closed.
+- `companion::event` runs first and takes every event of another window, so keys pressed there never reach the game.
+- `input::frame` accepts gameplay input only while the game has focus, controllers included. After a click or tap the
+  companion hands focus back, unless it overlaps the game: raising the game would hide it. Meanwhile, a controller
+  keeps playing and what is held on it stays held.
+- SDL drops the click that focuses a window. The companion looks for a pressed button when it gets focus instead of
+  setting `SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH`, which would make such clicks fire in the game too.
+- `WS_EX_NOACTIVATE`, set after creation, did not stop a click from taking focus.
 - During gameplay the mouse stays in the game window. Mouse players can click the companion only while paused or
   holding Left Alt. Touch is untested.
 

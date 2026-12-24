@@ -63,6 +63,8 @@ Usage: deadspace [options]
 | `--height H` | Render/window height in pixels (positive integer; invalid values exit with code `2`). Default: desktop height. |
 | `--windowed` | Start in a resizable window instead of borderless fullscreen. |
 | `--fullscreen` | Start in borderless fullscreen. This is now the default; kept for compatibility (logs an informational note). |
+| `--companion` | Open the companion window for this run: on another display if there is one, otherwise as an ordinary window. The saved setting is **Options > Graphics > Companion Window**. |
+| `--companion-display N` | The same on display `N` (`1`-`9`; anything else exits with code `2`). If the game is on that display, or it is not connected, the companion is an ordinary window. |
 | `--fps N` | Override the frame rate cap for this run (`0` = unlimited). Does not change the saved Frame Rate Limit setting. |
 | `--msaa N` | Override the anti-aliasing sample count for this run (`0`, `2`, `4`, or `8`). Does not change the saved Anti-Aliasing setting; **Options > Graphics** shows the level in use, and changing it there saves it. |
 | `--native-prep MODE` | Select Native renderer CPU vertex/normal preparation mode: `optimized` (default) or `reference`. Startup-only; does not select the Native renderer or affect Legacy. Invalid modes exit with code `2`. Details: [NATIVE_PREPARATION.md](NATIVE_PREPARATION.md). |

@@ -39,6 +39,7 @@
 #include <sstream>
 #include <vector>
 
+#include "companion.h"
 #include "console.h"
 #include "cpu.h"
 #include "elf_loader.h"
@@ -233,6 +234,19 @@ void run(const std::string& line) {
     } else if (c == "burst") {  // burst NAME [N] [STEP] [DIV]: N frames, STEP frames apart, as one filmstrip PNG (left to right, top to bottom)
         g_burst = {arg(1, "burst"), std::clamp(std::stoi(arg(2, "8")), 1, 32), std::max(1, std::stoi(arg(3, "4"))), 0,
                    std::clamp(std::stoi(arg(4, "8")), 1, 16), 0, 0, {}};
+    } else if (c == "companion") {  // companion off|auto|window|displayN: as in Options / companion shot NAME: its picture
+        if (arg(1) == "shot") {
+            std::vector<unsigned char> rgb;
+            int w = 0, h = 0;
+            if (!companion::read_pixels(rgb, w, h)) return out("error: the companion window is not open");
+            g_host.write_png(g_dir + "/" + arg(2, "companion") + ".png", w, h, rgb);
+            out("companion shot " + arg(2, "companion"));
+        } else if (const auto choice = companion::parse_choice(arg(1))) {
+            companion::set_choice(*choice);
+            out("companion " + companion::format_choice(*choice));
+        } else {
+            out("error: companion off|auto|window|display1..9|shot NAME");
+        }
     } else if (c == "report") {  // report: the state of the game and the renderer as text
         std::string menu;
         auto v = menu_nav::usable_buttons();

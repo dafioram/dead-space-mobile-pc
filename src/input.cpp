@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "companion.h"
 #include "config.h"
 #include "camera_geometry.h"
 #include "control_dispatch.h"
@@ -1813,7 +1814,8 @@ bool event(const SDL_Event& e, SDL_Window* win) {
     if (g_mouse_captured && !gameplay_active()) set_gameplay_capture(false);
     if (e.type == SDL_WINDOWEVENT) {
         if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST || e.window.event == SDL_WINDOWEVENT_MINIMIZED) {
-            release_all();
+            // Touching the companion window must not let go of what is held on a controller.
+            if (!(g_pad_active && companion::has_focus())) release_all();
         } else if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
             g_keys[SDL_SCANCODE_LALT] = (SDL_GetModState() & KMOD_LALT) != 0;
         }
@@ -1978,7 +1980,8 @@ bool frame(SDL_Window* win) {
     }
     const bool* ks = g_keys;
     // holding Left Alt frees the cursor so it can be used as a touch pointer
-    const bool focused = (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    const bool focused = (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0 ||
+                         (g_pad_active && companion::has_focus());
     bool want = should_capture_gameplay(gameplay_active(), ks[SDL_SCANCODE_LALT], focused, g_test);
     set_gameplay_capture(want);
     // Cursor visibility: hidden during gameplay, controller use, and cutscenes;
