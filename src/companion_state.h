@@ -1,0 +1,71 @@
+// What the companion window shows, copied out of the running game. Reading never changes the game.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <string>
+
+namespace companion {
+
+struct WeaponState {
+    bool owned = false;
+    int clip = 0, clip_size = 0, reserve = 0;
+};
+inline constexpr std::array<const char*, 4> kWeaponNames = {"Plasma Cutter", "Ripper", "Line Gun", "Core Extractor"};
+
+struct SurvivalState {
+    bool active = false;
+    bool timed = false;  // 5 Minutes to Kill; otherwise Endless
+    std::string arena;
+    std::uint64_t clock_ms = 0;  // left in 5 Minutes to Kill, survived in Endless
+    int wave = 0;
+    int combo = 0, combo_ms = 0, combo_window_ms = 1;
+    int score = 0, best_score = 0, kills = 0, credits = 0;
+};
+
+struct State {
+    bool playing = false;  // a player exists; everything below is only meaningful then
+    float health = 0, health_max = 0;
+    float oxygen = 0, oxygen_max = 0;  // seconds
+    bool oxygen_in_use = false;        // no air here, or still refilling
+    float oxygen_station_m = -1;       // straight line to the nearest one while in use; -1 = none
+    int stasis = 0, stasis_max = 0;    // charges
+    std::array<WeaponState, kWeaponNames.size()> weapons;
+    int current_weapon = -1;  // index into weapons; -1 if none of them
+    int credits = 0, nodes = 0;
+    std::string objective;       // UTF-8, in the game's language; may be empty
+    std::string chapter, title;  // "Chapter 5", "Leaving Traces"
+    SurvivalState survival;
+};
+
+// Main thread, between game frames.
+State read_state();
+
+// ---- rules used by the pages
+
+enum class Level { good, low, critical };
+// The controller light bar and the RIG in the game change colour at the same points.
+inline Level level_of(float value, float max) {
+    const float f = max > 0 ? value / max : 0.0f;
+    return f <= 0.25f ? Level::critical : f <= 0.5f ? Level::low : Level::good;
+}
+
+// Small windows and small high-density screens get fewer, larger values. `scale` is the display's text scale.
+inline bool use_small_layout(int window_w, int window_h, float scale) {
+    const float s = scale > 0 ? scale : 1.0f;
+    return float(window_w) / s < 1000.0f || float(window_h) / s < 600.0f;
+}
+
+inline std::string with_thousands(int value) {
+    std::string digits = std::to_string(value < 0 ? -std::int64_t(value) : std::int64_t(value));
+    for (int at = int(digits.size()) - 3; at > 0; at -= 3) digits.insert(std::size_t(at), ",");
+    return value < 0 ? "-" + digits : digits;
+}
+
+inline std::string clock_text(std::uint64_t ms) {
+    const std::uint64_t s = ms / 1000;
+    const std::string seconds = std::to_string(s % 60);
+    return std::to_string(s / 60) + (seconds.size() < 2 ? ":0" : ":") + seconds;
+}
+
+}  // namespace companion

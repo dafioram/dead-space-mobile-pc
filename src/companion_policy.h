@@ -96,7 +96,7 @@ inline Rect window_rect(const std::optional<Rect>& saved, const std::vector<Rect
     }
     Rect display{0, 0, 1280, 720};
     if (game_display >= 0 && game_display < int(displays.size())) display = displays[std::size_t(game_display)];
-    const int w = std::max(kMinWindowW, std::min(960, display.w * 6 / 10));
+    const int w = std::max(kMinWindowW, std::min(1120, display.w * 6 / 10));
     return {display.x + display.w / 20, display.y + display.h / 20 + kTitleH, w, std::max(kMinWindowH, w * 10 / 16)};
 }
 

@@ -12,7 +12,7 @@ struct SDL_Window;
 namespace companion {
 
 // `run_only` comes from the command line: used instead of the saved setting, and not saved.
-void init(SDL_Window* game, void* gl_context, std::optional<Choice> run_only);
+void init(SDL_Window* game, void* gl_context, const std::string& assets_dir, std::optional<Choice> run_only);
 void shutdown();
 
 // Call first for every event. True: it was not meant for the game.

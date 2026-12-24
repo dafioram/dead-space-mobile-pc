@@ -2,27 +2,24 @@
 
 #include <SDL.h>
 
-#include <cmath>
+#include <algorithm>
 
-#include "hle/gles.h"
+#include "companion_pages.h"
+#include "companion_state.h"
 #include "log.h"
 #include "settings.h"
 
 namespace companion {
 namespace {
 
-constexpr Uint32 kDrawIntervalMs = 50;
+constexpr Uint32 kDrawIntervalMs = 50, kReadIntervalMs = 100;
 constexpr Uint32 kPlacementCheckMs = 500;  // displays unplugged, game moved to another one
 constexpr Uint32 kSaveDelayMs = 700;       // after the last move or resize
 
-struct Color {
-    Uint8 r, g, b;
-};
-constexpr Color kBackground{4, 11, 16}, kLine{44, 102, 127}, kBright{169, 228, 251}, kDim{95, 147, 168},
-    kTabIdle{11, 28, 38}, kTabText{4, 20, 28};
-
 SDL_Window* g_game = nullptr;
 SDL_GLContext g_gl = nullptr;
+std::string g_assets_dir;
+bool g_font_loaded = false;
 SDL_Window* g_win = nullptr;
 SDL_Renderer* g_renderer = nullptr;
 Choice g_choice;
@@ -33,8 +30,16 @@ Placement g_wanted;       // seen at the last check; applied when two checks agr
 Uint32 g_next_draw = 0, g_next_check = 0, g_save_at = 0;
 bool g_apply_now = false;
 bool g_return_focus = false;  // after a click, once the button is up
-int g_page = 0;               // 0 = Map, 1 = Stats
-SDL_FRect g_tabs[2];          // in render pixels
+Page g_page = Page::stats;
+std::array<Box, kPages.size()> g_tabs;
+Canvas g_canvas;
+State g_state;
+Uint32 g_next_read = 0;
+// How long the game had to wait for the companion, for the log.
+struct {
+    int count = 0, worst_at = 0;
+    double total_ms = 0, worst_ms = 0;
+} g_cost;
 
 void restore_gl_context() {
     if (SDL_GL_GetCurrentContext() != g_gl || SDL_GL_GetCurrentWindow() != g_game) SDL_GL_MakeCurrent(g_game, g_gl);
@@ -82,6 +87,12 @@ SDL_Renderer* create_renderer(SDL_Window* w) {
 }
 
 void close_window() {
+    if (g_cost.count) {
+        LOGI("companion: closed after %d updates, average %.2f ms, worst %.2f ms (update %d)", g_cost.count,
+             g_cost.total_ms / g_cost.count, g_cost.worst_ms, g_cost.worst_at);
+    }
+    g_cost = {};
+    g_canvas.detach();
     if (g_renderer) SDL_DestroyRenderer(g_renderer);
     if (g_win) SDL_DestroyWindow(g_win);
     g_renderer = nullptr;
@@ -124,7 +135,10 @@ void open_window(const Placement& placement) {
         g_failed = true;
         return;
     }
+    g_canvas.attach(g_renderer);
     SDL_SetWindowMinimumSize(g_win, kMinWindowW, kMinWindowH);
+    if (!g_font_loaded) g_canvas.load_font(g_assets_dir);
+    g_font_loaded = true;
     g_shown = placement;
     g_next_draw = 0;
     restore_gl_context();
@@ -153,68 +167,20 @@ void check_placement(Uint32 now) {
 
 // ---------------------------------------------------------------- drawing
 
-void set_color(const Color& c) { SDL_SetRenderDrawColor(g_renderer, c.r, c.g, c.b, 255); }
-
-void line(float x0, float y0, float x1, float y1, float width, const Color& c) {
-    set_color(c);
-    const int n = std::max(1, int(width));
-    const bool flat = std::fabs(x1 - x0) >= std::fabs(y1 - y0);
-    for (int i = 0; i < n; ++i) {
-        const float o = float(i) - float(n - 1) * 0.5f;
-        SDL_RenderDrawLineF(g_renderer, x0 + (flat ? 0 : o), y0 + (flat ? o : 0), x1 + (flat ? 0 : o), y1 + (flat ? o : 0));
-    }
-}
-
-float text_width(const std::string& s, float px) { return s.empty() ? 0.0f : (float(s.size()) * 6 - 1) * px; }
-
-void text(float x, float y, float px, const std::string& s, const Color& c) {
-    set_color(c);
-    std::vector<SDL_FRect> dots;
-    for (char ch : s) {
-        for (int col = 0; col < 5; ++col) {
-            const unsigned bits = hle::overlay_font_column(ch, col);
-            for (int row = 0; row < 8; ++row) {
-                if (bits & (1u << row)) dots.push_back({x + float(col) * px, y + float(row) * px, px, px});
-            }
-        }
-        x += 6 * px;
-    }
-    if (!dots.empty()) SDL_RenderFillRectsF(g_renderer, dots.data(), int(dots.size()));
-}
-
-void frame_lines(float w, float h, float u) {
-    const float m = 14 * u, c = 20 * u;
-    const float xs[] = {m + c, w - m - c, w - m, w - m, w - m - c, m + c, m, m, m + c};
-    const float ys[] = {m, m, m + c, h - m - c, h - m, h - m, h - m - c, m + c, m};
-    for (int i = 0; i < 8; ++i) line(xs[i], ys[i], xs[i + 1], ys[i + 1], std::max(1.0f, 1.2f * u), kLine);
-    const float t = std::max(2.0f, 2.4f * u), len = 34 * u;
-    line(m, m + c + len, m, m + c, t, kBright);
-    line(m, m + c, m + c, m, t, kBright);
-    line(m + c, m, m + c + len, m, t, kBright);
-    line(w - m, h - m - c - len, w - m, h - m - c, t, kBright);
-    line(w - m, h - m - c, w - m - c, h - m, t, kBright);
-    line(w - m - c, h - m, w - m - c - len, h - m, t, kBright);
+// How much larger the system draws text on this display. On macOS, window sizes already take it into account.
+float display_scale() {
+#ifdef __APPLE__
+    return 1.0f;
+#else
+    float dpi = 0;
+    if (SDL_GetDisplayDPI(SDL_GetWindowDisplayIndex(g_win), nullptr, &dpi, nullptr) != 0) return 1.0f;
+    return std::clamp(dpi / 96.0f, 1.0f, 4.0f);
+#endif
 }
 
 void draw_content() {
-    int iw = 0, ih = 0;
-    SDL_GetRendererOutputSize(g_renderer, &iw, &ih);
-    const float w = float(iw), h = float(ih), u = std::min(w / 960.0f, h / 600.0f);
-    set_color(kBackground);
-    SDL_RenderClear(g_renderer);
-    frame_lines(w, h, u);
-    const char* const names[] = {"MAP", "STATS"};
-    const float px = std::max(1.0f, std::floor(2.4f * u));
-    for (int i = 0; i < 2; ++i) {
-        SDL_FRect& tab = g_tabs[i];
-        tab = {36 * u + float(i) * 116 * u, 28 * u, 106 * u, 42 * u};
-        set_color(i == g_page ? kBright : kTabIdle);
-        SDL_RenderFillRectF(g_renderer, &tab);
-        text(tab.x + (tab.w - text_width(names[i], px)) * 0.5f, tab.y + (tab.h - 7 * px) * 0.5f, px, names[i],
-             i == g_page ? kTabText : kDim);
-    }
-    const std::string note = "NOTHING TO SHOW YET";
-    text((w - text_width(note, px)) * 0.5f, h * 0.5f, px, note, kDim);
+    const Rect r = rect_of(g_win);
+    g_tabs = draw_page(g_canvas, g_state, g_page, use_small_layout(r.w, r.h, display_scale()));
 }
 
 // ---------------------------------------------------------------- events
@@ -245,12 +211,10 @@ void press(int x, int y) {
     SDL_GetRendererOutputSize(g_renderer, &pw, &ph);
     if (ww <= 0 || wh <= 0) return;
     const float px = float(x) * float(pw) / float(ww), py = float(y) * float(ph) / float(wh);
-    for (int i = 0; i < 2; ++i) {
-        const SDL_FRect& tab = g_tabs[i];
-        if (px >= tab.x && px < tab.x + tab.w && py >= tab.y && py < tab.y + tab.h && g_page != i) {
-            g_page = i;
-            g_next_draw = 0;
-        }
+    for (std::size_t i = 0; i < kPages.size(); ++i) {
+        if (!g_tabs[i].contains(px, py) || g_page == kPages[i]) continue;
+        g_page = kPages[i];
+        g_next_draw = 0;
     }
 }
 
@@ -283,9 +247,10 @@ void window_event(const SDL_WindowEvent& e) {
 
 }  // namespace
 
-void init(SDL_Window* game, void* gl_context, std::optional<Choice> run_only) {
+void init(SDL_Window* game, void* gl_context, const std::string& assets_dir, std::optional<Choice> run_only) {
     g_game = game;
     g_gl = gl_context;
+    g_assets_dir = assets_dir;
     g_run_only = run_only.has_value();
     g_choice = run_only ? *run_only : parse_choice(settings::get_string("companion", "off")).value_or(Choice{});
     g_apply_now = true;
@@ -298,6 +263,7 @@ void shutdown() {
 }
 
 bool event(const SDL_Event& e) {
+    if (e.type == SDL_RENDER_DEVICE_RESET) g_canvas.drop_textures();
     const Uint32 id = window_of(e);
     if (!g_game || event_is_for_game(id, SDL_GetWindowID(g_game))) return false;
     if (!g_win || id != SDL_GetWindowID(g_win)) return true;  // left over from a closed companion
@@ -319,9 +285,18 @@ void frame() {
     if (g_next_draw && !SDL_TICKS_PASSED(now, g_next_draw)) return;
     g_next_draw = now + kDrawIntervalMs;
     if (SDL_GetWindowFlags(g_win) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) return;
+    const Uint64 began = SDL_GetPerformanceCounter();
+    if (!g_next_read || SDL_TICKS_PASSED(now, g_next_read)) {
+        g_next_read = now + kReadIntervalMs;
+        g_state = read_state();
+    }
     draw_content();
     SDL_RenderPresent(g_renderer);
     restore_gl_context();
+    const double ms = double(SDL_GetPerformanceCounter() - began) * 1000.0 / double(SDL_GetPerformanceFrequency());
+    ++g_cost.count;
+    g_cost.total_ms += ms;
+    if (ms > g_cost.worst_ms) g_cost.worst_ms = ms, g_cost.worst_at = g_cost.count;
 }
 
 Choice choice() { return g_choice; }
@@ -338,6 +313,7 @@ bool has_focus() { return focused(g_win); }
 
 bool read_pixels(std::vector<unsigned char>& rgb, int& w, int& h) {
     if (!g_win) return false;
+    g_state = read_state();
     draw_content();
     SDL_GetRendererOutputSize(g_renderer, &w, &h);
     rgb.resize(std::size_t(w) * std::size_t(h) * 3);

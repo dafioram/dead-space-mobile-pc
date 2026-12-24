@@ -3,8 +3,17 @@
 Notes for [issue 112](https://github.com/dafioram/dead-space-mobile-pc/issues/112). Measured with a throwaway second
 window beside the game on Windows 11 (AMD GPU, one 1080p monitor, both windows windowed).
 
-**Status:** the window itself exists (`src/companion.*`, placement rules in `src/companion_policy.h`), with empty Map and
-Stats tabs. With it filling a second 60 Hz monitor, the game kept its 59.8 FPS with V-Sync on.
+**Status:** the window and its Stats page exist; the Map page is still empty.
+
+| File (`src/`) | Part |
+|---|---|
+| `companion.*`, `companion_policy.h` | The window: opening, placement, events, focus |
+| `companion_state.*` | A read-only copy of what is shown, taken 10 times a second |
+| `companion_pages.*` | The layouts: 1600x1000 for Story and Survival, and 540x360 for small or dense screens |
+| `companion_canvas.*`, `companion_font.*` | Smooth shapes and text. Drawn at twice the size and scaled down, in the game's own font from the player's files |
+
+With the Stats page filling a second 1080p monitor, an update took 0.6 ms on average. Only the first one was slower
+(11 ms). The log has these figures each time the window closes.
 
 ## Drawing
 
@@ -48,7 +57,7 @@ What a second window changes, and how it is handled:
 | Oxygen | player `+0x354` (seconds), `getO2Max`; state `+0x34c` is 2 while draining | Live |
 | Credits, Power Nodes | inventory `+0x18`, `+0x14` | Live |
 | Weapons | slots from player `+0x2d4`, current `+0x2e8`; `Weapon::getAmmoInClip`, `getAmmoPerClip` | Live |
-| Reserve ammo | `Inventory::getItemCount(getAmmoType())` | Found |
+| Reserve ammo | `Inventory::getItemCount(getAmmoType())` | Live |
 | Stasis | the Stasis weapon's clip | Live |
 | Objective | `GameWorld +0xf4`; text key at `Objective +8`, `+0x3c`; target from `getObjectiveTarget` | Live in Story, none in Survival |
 | Survival timer, score, combo | `survival_core::Scheduler` | Already ours |

@@ -83,6 +83,10 @@ add_executable(deadspace
     src/debugview.cpp
     src/door_lock.cpp
     src/companion.cpp
+    src/companion_canvas.cpp
+    src/companion_font.cpp
+    src/companion_pages.cpp
+    src/companion_state.cpp
     src/console.cpp
     src/console_debug.cpp
     src/menu_nav.cpp

@@ -688,7 +688,7 @@ int main(int argc, char** argv) {
            {jni::JValue::I(g_config.screen_w), jni::JValue::I(g_config.screen_h)});
 
     LOGI("entering main loop");
-    companion::init(win, gl, companion_arg);
+    companion::init(win, gl, assets, companion_arg);
     bool mouse_down = false;
     u64 frames = 0;
     menu_nav::set_tap([&](float x, float y) { g_taps.push_back({frames + 1, x, y, 4, 0, 0}); });
@@ -994,10 +994,10 @@ int main(int argc, char** argv) {
     native(kActivity, "NativeOnStop", "()V", act);
     native_audio::shutdown();
     jni::audio_shutdown();
+    companion::shutdown();  // needs SDL and the game's GL context
     SDL_GL_DeleteContext(gl);
     SDL_DestroyWindow(win);
     SDL_Quit();
-    companion::shutdown();
     // _Exit below intentionally skips destructors because guest threads remain.
     // Remove only our disposable tree; a locked file may leave it for later
     // manual removal, but can never redirect writes back to the original.

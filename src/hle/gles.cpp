@@ -664,11 +664,6 @@ void overlay_rect(float x, float y, float w, float h, unsigned rgba) {
     g_overlay_rects.push_back({x, y, w, h, rgba});
 }
 
-unsigned overlay_font_column(char c, int col) {
-    const unsigned u = static_cast<unsigned char>(c);
-    return u >= 32 && u < 127 && col >= 0 && col < 5 ? kFont5x7[(u - 32) * 5 + unsigned(col)] : 0u;
-}
-
 float overlay_text(float x, float y, float px, const char* text, unsigned rgba) {
     float x0 = x;
     std::lock_guard lk(g_overlay_mutex);

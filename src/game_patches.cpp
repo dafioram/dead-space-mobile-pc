@@ -1303,6 +1303,7 @@ void install_paging() {
 // also the world a new game continues in)
 std::string g_level_override;
 bool g_titan_station_level = false;  // 06_titan_01 is loaded
+std::string g_current_level;
 void on_load_level(cpu::Ctx& c) {
     std::string id;
     for (u32 p = mem::r32(c.reg(1)), e = mem::r32(c.reg(1) + 4); p && p < e && id.size() < 64; p += 2) id += char(mem::r16(p));
@@ -1315,6 +1316,7 @@ void on_load_level(cpu::Ctx& c) {
         c.set_reg(1, guest::wstring(g_level_override));
         g_level_override.clear();
     }
+    g_current_level = effective_id;
     g_titan_station_level = effective_id == frustum_culling::titan_station::kLevelId;
     survival::on_level_load(effective_id);
 }
@@ -1471,6 +1473,7 @@ void play_page_sound() {
     static u32 swipe = guest::wstring("deadspace/ui/swipe");
     if (fn_play_sound) cpu::call(fn_play_sound, {swipe});
 }
+std::string current_level() { return g_current_level; }
 bool options_page(int dir) { return window_open() && turn_page(g_window, dir); }
 bool options_open() { return window_open(); }
 // `button` is the left arrow of an options row that waits for a key or resets (it has no value to change).
