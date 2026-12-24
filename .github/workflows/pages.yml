@@ -15,18 +15,17 @@ concurrency:
   group: player-guide-pages
   cancel-in-progress: false
 
+# Two jobs: right after an upload, GitHub sometimes does not list the artifact yet, and the deployment fails. The
+# second job starts a few seconds later, and "Re-run failed jobs" repeats only the deployment. Running the upload
+# again in the same run would leave two artifacts, which fails as well.
 jobs:
-  deploy:
+  upload:
     if: github.repository == 'dafioram/dead-space-mobile-pc' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
       pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -39,6 +38,18 @@ jobs:
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: docs/player-guide
+
+  deploy:
+    needs: upload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
