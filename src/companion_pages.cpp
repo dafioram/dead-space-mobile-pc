@@ -196,7 +196,7 @@ void story_wide(Canvas& c, const State& s) {
         c.text(634, y + 61, 30, kWeaponNames[i], current ? kBright : kText);
         c.text(1086, y + 69, 54, std::to_string(w.clip), clip_colors(w).number, Align::right);
         clip_bar(c, 1116, y + 36, 268, 26, w);
-        c.text(1504, y + 61, 30, with_thousands(w.reserve), kDim, Align::right);
+        c.text(1504, y + 61, 30, extra_text(w.reserve), kDim, Align::right);
         y += 98;
     }
     value(c, 634, 842, "Credits", with_thousands(s.credits));
@@ -232,7 +232,7 @@ void survival_wide(Canvas& c, const State& s) {
     value(c, 1080, 842, "Credits earned", with_thousands(v.credits));
     if (s.current_weapon >= 0) {
         const WeaponState& w = s.weapons[std::size_t(s.current_weapon)];
-        const std::string reserve = " / " + with_thousands(w.reserve);
+        const std::string reserve = "  " + extra_text(w.reserve);
         value(c, 1538, 842, weapon_name(s), reserve, kDim, Align::right);
         c.text(1538 - c.text_width(42, reserve), 894, 42, std::to_string(w.clip), clip_colors(w).number, Align::right);
     }
@@ -244,7 +244,7 @@ void small_weapon(Canvas& c, const State& s, float x, float y) {
     if (s.current_weapon < 0) return;
     const WeaponState& w = s.weapons[std::size_t(s.current_weapon)];
     c.text(x, y, 44, std::to_string(w.clip), clip_colors(w).number, Align::center);
-    c.text(x, y + 25, 19, "of " + std::to_string(w.clip_size) + "  +" + with_thousands(w.reserve), kDim, Align::center);
+    c.text(x, y + 25, 19, "of " + std::to_string(w.clip_size) + "  " + extra_text(w.reserve), kDim, Align::center);
 }
 
 void story_small(Canvas& c, const State& s) {

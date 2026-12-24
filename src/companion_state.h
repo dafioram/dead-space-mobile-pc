@@ -106,6 +106,9 @@ inline std::string with_thousands(int value) {
     return value < 0 ? "-" + digits : digits;
 }
 
+// Ammo that is not in the gun.
+inline std::string extra_text(int rounds) { return (rounds > 0 ? "+" : "") + with_thousands(rounds); }
+
 inline std::string clock_text(std::uint64_t ms) {
     const std::uint64_t s = ms / 1000;
     const std::string seconds = std::to_string(s % 60);

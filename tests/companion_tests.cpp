@@ -107,6 +107,7 @@ void test_rate() {
 }
 
 void test_state_text_and_levels() {
+    require(extra_text(53) == "+53" && extra_text(1234) == "+1,234" && extra_text(0) == "0", "extra ammo");
     require(std::fabs(recharged_part(0.25f, 0, 1) - 0.25f) < 0.001f, "one charge: the level itself");
     require(std::fabs(recharged_part(0.5f, 1, 3) - 0.5f) < 0.001f, "one of three, and half of the next");
     require(recharged_part(1.0f, 3, 3) == 0 && recharged_part(0, 0, 0) == 0, "nothing to recharge");
