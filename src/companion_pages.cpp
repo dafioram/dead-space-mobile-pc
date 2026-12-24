@@ -355,10 +355,19 @@ void map_wide(Buttons& buttons, const State& s, const MapOptions& o) {
 
 void map_small(Buttons& buttons, const State& s, const MapOptions& o) {
     Canvas& c = buttons.c;
-    draw_map(c, s, o, kSmallMap, 0.62f);
+    float right = 526;
+    const std::string distance = !s.survival.active && s.map.has_target ? distance_text(s.map) : "";
+    // At least three digits wide, so that the line breaks stay the same on the way there.
+    if (!distance.empty()) right -= std::max(c.text_width(21, distance), c.text_width(21, "888 m")) + 16;
+    const auto lines = s.survival.active ? std::vector<std::string>{} : c.wrap(20, s.objective, right - 14, 2);
+    // A long objective takes a second line from the map.
+    const float extra = lines.size() > 1 ? 24.0f : 0.0f, bar = 318 - extra;
+    MapArea area = kSmallMap;
+    area.h -= extra;
+    draw_map(c, s, o, area, 0.62f);
     c.rect(-1000, 54, 1080, 300, kBackground.faded(0.82f));
-    c.rect(-1000, 318, 2600, 900, kBackground);
-    c.rect(0, 318, 540, 1.2f, kLine);
+    c.rect(-1000, bar, 2600, 900, kBackground);
+    c.rect(0, bar, 540, 1.2f, kLine);
     map_buttons(buttons, s, o, 448, 66, 84, 40, 6, true);
     c.text(14, 94, 34, number(s.health), number_color(s.health, s.health_max));
     c.text(14, 116, 17, "Health", kDim);
@@ -375,13 +384,8 @@ void map_small(Buttons& buttons, const State& s, const MapOptions& o) {
         c.text(526, 347, 21, with_thousands(v.score), kText, Align::right);
         return;
     }
-    float right = 526;
-    if (s.map.has_target) {
-        const std::string text = distance_text(s.map);
-        c.text(right, 347, 21, text, kAmber, Align::right);
-        right -= c.text_width(21, text) + 16;
-    }
-    for (const std::string& line : c.wrap(20, s.objective, right - 34, 1)) c.text(14, 347, 20, line, kBright);
+    c.text(526, 347 - extra * 0.5f, 21, distance, kAmber, Align::right);
+    for (std::size_t i = 0; i < lines.size(); ++i) c.text(14, 347 - extra + float(i) * 24, 20, lines[i], kBright);
 }
 
 // The top right corner: what is being played, or how the Survival run is going while its page is not open.
