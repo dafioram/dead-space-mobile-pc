@@ -1,0 +1,163 @@
+// Which userdata folder a start uses, with and without RecompLauncher. All save files are synthetic.
+#include "profile_folder.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "save_fixture.h"
+#include "save_io.h"
+
+namespace fs = std::filesystem;
+using profile_folder::Reason;
+using Flags = std::vector<std::pair<std::string, int>>;
+
+namespace {
+
+#define CHECK(x)                                                         \
+    do {                                                                 \
+        if (!(x)) {                                                      \
+            std::fprintf(stderr, "FAILED %s:%d: %s\n", __FILE__, __LINE__, #x); \
+            std::exit(1);                                                \
+        }                                                                \
+    } while (0)
+
+// A settings.sb as the game writes it: one dictionary with a number, then the flags as booleans.
+save_fixture::Bytes settings(const Flags& flags) {
+    using namespace save_fixture;
+    Bytes strings, headers, data, symbols, out{'S', 'B', 'I', 'N'};
+    u32(strings, uint32_t(flags.size() + 1));
+    const auto text = [&](const std::string& s) { u32(strings, uint32_t(s.size())); strings.insert(strings.end(), s.begin(), s.end()); };
+    text("brightness");
+    for (const auto& f : flags) text(f.first);
+    u16(data, uint16_t(flags.size() + 1)), u16(data, uint16_t(4 + 12 + 10 * flags.size() - 1));  // (without the last padding byte)
+    u16(data, 1), u16(data, 10), u16(data, 12), u16(data, 0), u32(data, 0x3f000000);
+    for (size_t i = 0; i < flags.size(); i++) {
+        u16(data, uint16_t(i + 2)), u16(data, 9), u16(data, uint16_t(data.size() + 4)), u16(data, 0);
+        data.push_back(uint8_t(flags[i].second)), data.push_back(0);
+    }
+    u32(headers, 1), u32(symbols, 0), u32(out, 2);
+    chunk(out, "STRU", {}), chunk(out, "FIEL", {}), chunk(out, "ENUM", {}), chunk(out, "OHDR", headers);
+    chunk(out, "DATA", data), chunk(out, "STRS", strings), chunk(out, "SYMB", symbols);
+    return out;
+}
+
+const Flags kMenuOnly{{"launched_with_active_profile", 0}, {"profile02_active", 0}, {"profile01_active", 0}};
+const Flags kSlot1{{"profile_active", 1}, {"profile00_active", 1}, {"profile02_active", 0}, {"profile01_active", 0}};
+const Flags kSlot3{{"profile_active", 1}, {"profile00_active", 0}, {"profile02_active", 1}, {"profile01_active", 0}};
+const Flags kDeleted{{"profile_active", 1}, {"profile00_active", 0}, {"profile02_active", 0}, {"profile01_active", 0}};
+
+struct Install {
+    fs::path root, game, launcher;
+    explicit Install(const char* name) {
+        root = fs::temp_directory_path() / (std::string("deadspace-profile-folder-") + name + "-" + std::to_string(std::rand()));
+        fs::remove_all(root);
+        game = root / fs::path(u8"Dead Sp\u00e4ce"), launcher = game / "recompdata";
+        fs::create_directories(launcher);
+    }
+    ~Install() { std::error_code ec; fs::remove_all(root, ec); }
+    static void write(const fs::path& userdata, const save_fixture::Bytes& bytes, const char* file = "settings.sb") {
+        const fs::path dir = userdata / "data/data/com.ea.deadspace/files/var";
+        fs::create_directories(dir);
+        std::ofstream(dir / file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    }
+    fs::path old_saves() const { return game / "userdata"; }
+    fs::path launcher_saves() const { return launcher / "userdata"; }
+    std::string base() const { return save_io::path_utf8(game) + "/"; }
+    // As the launcher starts it: with Easy Setup (--data) or without.
+    Reason start(bool easy_setup) const {
+        const std::string data = easy_setup ? save_io::path_utf8(launcher) + "/userdata" : "";
+        const auto c = profile_folder::choose(base(), data, save_io::path_utf8(launcher));
+        CHECK(c.reason == Reason::launcher || c.reason == Reason::kept_old);
+        const fs::path want = c.reason == Reason::launcher ? launcher_saves() : old_saves();
+        CHECK(save_io::utf8_path(c.path).lexically_normal() == want.lexically_normal());
+        return c.reason;
+    }
+    // Both ways of starting must lead to the same saves.
+    bool uses(Reason want) const { return start(true) == want && start(false) == want; }
+};
+
+void test_without_a_launcher() {
+    Install g("plain");
+    auto c = profile_folder::choose(g.base(), "", "");
+    CHECK(c.reason == Reason::beside_game && c.path == g.base() + "userdata");
+    c = profile_folder::choose(g.base(), "D:/somewhere", "");
+    CHECK(c.reason == Reason::given && c.path == "D:/somewhere");
+}
+
+void test_the_players_own_folder_wins() {
+    Install g("own");
+    Install::write(g.old_saves(), settings(kSlot1));
+    const std::string own = save_io::path_utf8(g.root / "my saves");
+    const auto c = profile_folder::choose(g.base(), own, save_io::path_utf8(g.launcher));
+    CHECK(c.reason == Reason::given && c.path == own);
+}
+
+void test_launcher_folder_is_the_default() {
+    Install g("new");
+    CHECK(g.uses(Reason::launcher));  // nothing anywhere
+    Install::write(g.old_saves(), settings(kMenuOnly));
+    CHECK(g.uses(Reason::launcher));  // nothing worth keeping
+    Install::write(g.old_saves(), settings(kDeleted));
+    CHECK(g.uses(Reason::launcher));
+}
+
+void test_old_saves_are_kept() {
+    for (const Flags& old : {kSlot1, kSlot3}) {
+        Install g("old");
+        Install::write(g.old_saves(), settings(old));
+        CHECK(g.uses(Reason::kept_old));
+        Install::write(g.launcher_saves(), settings(kMenuOnly));  // the empty game after switching to Easy Setup
+        Install::write(g.launcher_saves(), {}, "00_CheckpointSave.sb");
+        CHECK(g.uses(Reason::kept_old));
+    }
+}
+
+void test_launcher_saves_come_first() {
+    for (const Flags& flags : {kSlot1, kSlot3, kDeleted}) {  // (deleting a slot must not bring old saves back)
+        Install g("both");
+        Install::write(g.old_saves(), settings(kSlot1));
+        Install::write(g.launcher_saves(), settings(flags));
+        CHECK(g.uses(Reason::launcher));
+    }
+}
+
+void test_damaged_files() {
+    auto cut = settings(kSlot1);
+    cut.resize(cut.size() / 2);
+    Install g("damaged");
+    Install::write(g.old_saves(), cut);
+    CHECK(g.uses(Reason::launcher));  // unreadable old saves are no reason to leave the launcher's folder
+    Install::write(g.old_saves(), settings(kSlot1));
+    Install::write(g.launcher_saves(), cut);
+    CHECK(g.uses(Reason::launcher));  // something was there: the game reports it, nothing is hidden
+
+    Install h("no-settings");
+    Install::write(h.old_saves(), settings(kSlot1));
+    Install::write(h.launcher_saves(), settings(kSlot1), "00_CheckpointSave.sb");
+    CHECK(h.uses(Reason::launcher));
+}
+
+void test_nothing_is_written() {
+    Install g("readonly");
+    Install::write(g.old_saves(), settings(kSlot1));
+    CHECK(g.uses(Reason::kept_old));
+    CHECK(!fs::exists(g.launcher_saves()));
+}
+
+}  // namespace
+
+int main() {
+    test_without_a_launcher();
+    test_the_players_own_folder_wins();
+    test_launcher_folder_is_the_default();
+    test_old_saves_are_kept();
+    test_launcher_saves_come_first();
+    test_damaged_files();
+    test_nothing_is_written();
+    std::puts("profile_folder_tests passed");
+}

@@ -144,11 +144,26 @@ Or pass the files on the command line (nothing next to the executable is picked 
 .\deadspace.exe                            # afterwards
 ```
 
+## Saves with RecompLauncher
+
+RecompLauncher keeps the game's saves in `recompdata/userdata/` inside the game's folder, with or without Easy Setup.
+
+Up to v1.4, starting with Easy Setup skipped saved to `userdata/` beside the executable instead. Turning Easy Setup on
+later then showed an empty game, although the old saves were still there. Now the game uses the old folder for as long
+as no game was started in the launcher's. RecompLauncher does not back up the old folder, so it is best to move it:
+
+1. Close the game. Copy both folders somewhere safe.
+2. Replace `recompdata/userdata/` with `userdata/`, then rename the old `userdata/`.
+
+If you already started a new game in the launcher's folder, that one is used. Do the same steps to go back to the old
+saves; the two cannot be merged. A `--data` folder of your own always wins.
+
 ## Saves and backups
 
 By default, saves and port settings live in `userdata/` beside the executable. `--data DIR` selects
 another **whole userdata root**, including `port_settings.ini`; it does not select game assets. A fresh
-portable folder does not migrate an existing profile.
+portable folder does not migrate an existing profile. Under RecompLauncher they live in
+[its own folder](#saves-with-recomplauncher).
 
 - Close the game before backing up or copying the **entire** userdata folder. Keep a separate copy
   before updating, changing APKs or trying developer commands; do not mix individual checkpoint,

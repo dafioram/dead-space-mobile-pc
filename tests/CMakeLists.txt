@@ -179,6 +179,11 @@ target_link_libraries(profile_tests PRIVATE profile_io)
 add_test(NAME temporary_profile COMMAND profile_tests)
 set_tests_properties(temporary_profile PROPERTIES TIMEOUT 60)
 
+add_executable(profile_folder_tests profile_folder_tests.cpp ../src/profile_folder.cpp ../src/log.cpp)
+target_include_directories(profile_folder_tests PRIVATE ../src)
+target_link_libraries(profile_folder_tests PRIVATE profile_io)
+add_test(NAME profile_folder COMMAND profile_folder_tests)
+
 add_executable(rig_credits_tests rig_credits_tests.cpp ../src/rig_credits_layout.cpp ../src/sbin.cpp)
 target_include_directories(rig_credits_tests PRIVATE ../src)
 add_test(NAME rig_credits COMMAND rig_credits_tests)
