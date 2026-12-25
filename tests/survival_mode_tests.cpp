@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "level_index.h"
 #include "sbin.h"
 #include "survival_mode_core.h"
 
@@ -173,6 +174,31 @@ void test_patch_level_index() {
     int count2 = 0;
     require(!survival_core::patch_level_index_for_survival(patched, patched_again, &count2) && count2 == 0,
             "second patch reports zero changes");
+}
+
+void test_level_ids() {
+    sbin::Database db = build_empty_db({
+        {"Level", {{"LevelId", 13, 0}, {"Map", 13, 2}}},
+        {"Chapter", {{"LevelId", 13, 0}}},
+    });
+    const int level = db.find_struct("Level"), chapter = db.find_struct("Chapter");
+    const auto rows = [&](int type, const std::vector<std::string>& ids) {
+        Bytes out;
+        for (const std::string& id : ids) {
+            Bytes row(size_t(db.struct_size(type)), 0);
+            put(row, 0, id.empty() ? uint16_t(0) : db.add_string(id));
+            out.insert(out.end(), row.begin(), row.end());
+        }
+        return out;
+    };
+    db.add_array(16, uint16_t(level), 3, rows(level, {"01_gov_01", "", "my_corridor"}));
+    db.add_array(16, uint16_t(chapter), 1, rows(chapter, {"only_in_a_chapter"}));
+    require(level_index::level_ids(db.serialize()) == std::vector<std::string>{"01_gov_01", "my_corridor"},
+            "the ids of the level records, and nothing else");
+    require(level_index::level_ids({}).empty(), "a missing list has no levels");
+    require(level_index::level_ids(Bytes(64, 0x5a)).empty(), "nor has an unreadable one");
+    require(level_index::level_ids(build_empty_db({{"Other", {{"LevelId", 13, 0}}}}).serialize()).empty(),
+            "nor has a file without level records");
 }
 
 void test_parse_survival_scene() {
@@ -1135,6 +1161,7 @@ void test_android_select_art_fallback() {
 int main() {
     test_arena_metadata_and_helpers();
     test_patch_level_index();
+    test_level_ids();
     test_parse_survival_scene();
     test_scheduler_waves_caps_and_scoring();
     test_busy_single_zone_wave10_does_not_starve_earlier_waves();

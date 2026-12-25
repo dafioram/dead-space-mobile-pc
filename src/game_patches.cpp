@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <utility>
 
 #include <SDL.h>
 
@@ -25,6 +26,7 @@
 #include "hle/gles.h"
 #include "hle/hle.h"
 #include "input.h"
+#include "level_index.h"
 #include "log.h"
 #include "menu_geometry.h"
 #include "options_paging.h"
@@ -1431,6 +1433,21 @@ void on_panel_delete(cpu::Ctx& c) {
 }  // namespace
 
 void set_level_override(const std::string& id) { g_level_override = id; }
+
+bool level_exists(const std::string& id) {
+    // With iPad assets the game gets the iPad's list, so a level added to the Android one is not there.
+    static const std::vector<std::string> ids = [] {
+        const std::string path = "published/data/level_index.sb";
+        const auto ipad = survival::asset(path);
+        return level_index::level_ids(ipad ? *ipad : read_file(hle::g_assets_dir + "/" + path));
+    }();
+    return ids.empty() || std::find(ids.begin(), ids.end(), id) != ids.end();  // (no list: let the game decide)
+}
+
+std::string drop_unknown_level_override() {
+    if (g_level_override.empty() || level_exists(g_level_override)) return {};
+    return std::exchange(g_level_override, {});
+}
 
 void set_pause_options_arrow(int side, u32 button) {
     if (side < 0 || side > 1 || !button) return;

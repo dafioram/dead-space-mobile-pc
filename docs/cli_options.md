@@ -91,7 +91,7 @@ These flags are intended for testing, diagnosis, and automation rather than ordi
 | Flag | Description |
 | --- | --- |
 | `--dev DIR` | Enable the file-based developer command interface (`DIR/cmd.txt` input, `DIR/out.txt` output). Full command reference and `tools/dev.py` workflow: [debug_menu.md](debug_menu.md#file-based-developer-interface-advanced). |
-| `--level MAP` | Override the next loaded map ID (e.g. `01_gov_02`; not a save editor). Playable map IDs are listed in [debug_menu.md](debug_menu.md#playable-level-ids). |
+| `--level MAP` | Override the next loaded map ID (e.g. `01_gov_02`; not a save editor). Playable map IDs are listed in [debug_menu.md](debug_menu.md#playable-level-ids). An ID that is not in the game's level list is ignored with a warning. |
 | `--survival N` | Debug quick launch: go straight from the title screen into Endless Survival arena `N` (`1` Miner Threat, `2` Boom Room, `3` Waterworks, `4` No Pressure; needs imported iPad assets), with the starter loadout and no save slot. For normal play use **Play → Survival**; `/survival_N` in the console switches arenas. Campaign saves are protected. Invalid values exit with code `2`. |
 | `--teleport CLASS[:x;y;z]` | Relocate near the first matching guest object class with an optional `;`-separated offset (default `0;0;1.5`). Quote the argument in shells, e.g. `--teleport "Store:0;0;1.5"`. |
 | `--give-weapons` | Grant weapons on the first gameplay frame. |

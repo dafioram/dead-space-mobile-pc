@@ -486,6 +486,13 @@ int main(int argc, char** argv) {
                  survival_arg);
         }
     }
+    if (const std::string level = patches::drop_unknown_level_override(); !level.empty()) {
+        LOGW("--level %s: the game data has no such level; starting without it", level.c_str());
+        if (dev_dir.empty()) {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Dead Space",
+                                     ("There is no level \"" + level + "\", so --level is ignored.").c_str(), nullptr);
+        }
+    }
     LOGI("assets: %s", logging::display_path(assets).c_str());
     if (!game_dir.empty())
         LOGI("[apk-import] explicit game-dir=%s (no fallback to another installation); --data controls profile independently", logging::display_path(game_dir).c_str());

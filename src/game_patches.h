@@ -34,5 +34,8 @@ bool main_menu_quit_added();  // bottom-bar artwork was installed in the loaded 
 
 // Debug: load this level (map id, e.g. 01_gov_02) when gameplay starts.
 void set_level_override(const std::string& id);
+// Forgets that level if the game does not have it, and returns its id ("" if all is well).
+std::string drop_unknown_level_override();
+bool level_exists(const std::string& id);
 
 }  // namespace patches
