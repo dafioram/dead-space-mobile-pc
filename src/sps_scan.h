@@ -1,5 +1,4 @@
-// Finds sound files the native player cannot decode. The game's own EAAudioCore knows more formats than sps_decode.h
-// does, and edited games (fan dubs) use them.
+// Finds sound files that the game's own EAAudioCore can decode and sps_decode.h cannot. Edited games may have them.
 #pragma once
 
 #include <algorithm>
@@ -16,17 +15,17 @@
 
 namespace sps_scan {
 
-// EA::Audio::Core::SndPlayerDecoderIndexToGuid; the index is the low half of the codec byte.
-inline const char* codec_name(std::uint8_t codec) {
-    switch (codec & 0x0F) {
-    case 2: return "16-bit PCM";
-    case 3: return "EA-XMA";
-    case 4: return "EA-XAS1";
-    case 5: return "EALayer3 v1";
-    case 6: return "EALayer3 v2 PCM";
-    case 7: return "EALayer3 v2 spike";
-    case 9: return "EA Speex";
-    default: return "unknown";
+// EA::Audio::Core::SndPlayerDecoderIndexToGuid; the index is the low half of the codec byte. nullptr if the game has no
+// decoder for it either (EA-XMA, 3, is in that table without one), so that changing players would not help.
+inline const char* original_player_codec(std::uint8_t codec) {
+    switch (codec) {
+    case 0x12: return "16-bit PCM";
+    case 0x14: return "EA-XAS1";
+    case 0x15: return "EALayer3 v1";
+    case 0x16: return "EALayer3 v2 PCM";
+    case 0x17: return "EALayer3 v2 spike";
+    case 0x19: return "EA Speex";
+    default: return nullptr;
     }
 }
 
@@ -62,7 +61,7 @@ struct Unsupported {
     std::uint8_t codec = 0;
 };
 
-// The first .sps under `dir` with a valid header and another codec. Damaged files do not count: no player reads them.
+// The first .sps under `dir` that needs the original player. Damaged files do not count: neither player reads them.
 inline std::optional<Unsupported> find_unsupported(const std::filesystem::path& dir) {
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -74,7 +73,7 @@ inline std::optional<Unsupported> find_unsupported(const std::filesystem::path& 
         f.read(head.data(), std::streamsize(head.size()));
         sps_decode::Header hdr;
         if (sps_decode::parse_header(reinterpret_cast<const std::uint8_t*>(head.data()), std::size_t(f.gcount()), hdr) &&
-            hdr.codec != sps_decode::kCodecXas1) {
+            !sps_decode::can_decode(hdr.codec) && original_player_codec(hdr.codec)) {
             return Unsupported{it->path(), hdr.codec};
         }
     }

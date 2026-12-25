@@ -135,6 +135,27 @@ void test_mono_and_stereo_sps() {
     assert(!sps_decode::decode_pcm16(sps_st.data(), sps_st.size() - 10, hdr, pcm, &err));
 }
 
+void test_pcm16_sps() {
+    const auto require = [](bool ok, const char* what) {
+        if (!ok) throw std::runtime_error(what);
+    };
+    const std::vector<std::uint8_t> frames = {0x40, 0x00, 0xC0, 0x00, 0x7F, 0xFF, 0x80, 0x00, 0x00, 0x01, 0xFF, 0xFF};
+    auto sps = wrap_sps(2, 44100, 3, frames, 3);
+    sps[4] = sps_decode::kCodecPcm16;
+    sps_decode::Header hdr;
+    std::vector<std::int16_t> pcm;
+    std::string err;
+    require(sps_decode::decode_pcm16(sps.data(), sps.size(), hdr, pcm, &err), "stereo PCM decodes");
+    require(hdr.sample_rate == 44100 && hdr.channels == 2, "with its own rate and channels");
+    require(pcm == std::vector<std::int16_t>{16384, -16384, 32767, -32768, 1, -1}, "big-endian samples are exact");
+    auto padded = wrap_sps(2, 44100, 2, frames, 2);  // a third frame beyond the count is padding
+    padded[4] = sps_decode::kCodecPcm16;
+    require(sps_decode::decode_pcm16(padded.data(), padded.size(), hdr, pcm, &err) && pcm.size() == 4, "padding is left out");
+    auto small = wrap_sps(2, 44100, 4, frames, 4);
+    small[4] = sps_decode::kCodecPcm16;
+    require(!sps_decode::decode_pcm16(small.data(), small.size(), hdr, pcm, &err), "missing samples are refused");
+}
+
 // A sound format only the game's own player knows has to be noticed before the game starts.
 void test_scan_for_other_codecs() {
     namespace fs = std::filesystem;
@@ -150,28 +171,32 @@ void test_scan_for_other_codecs() {
             .write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
     };
     const auto normal = wrap_sps(1, 22050, 128, make_xas1_block(0, 0, 0, 0, 0), 128);
-    auto pcm = normal, damaged = normal;
+    auto pcm = normal, damaged = normal, layer3 = normal, xma = normal;
     pcm[4] = 0x12;
+    layer3[4] = 0x15;
+    xma[4] = 0x13;
     damaged[0] = 0;
-    damaged[4] = 0x12;
+    damaged[4] = 0x15;
     write("sfx/step.sps", normal);
     write("sfx/loop.sps", wrap_sps(1, 22050, 128, make_xas1_block(0, 0, 0, 0, 0), 128, true, 16));
     write("sfx/damaged.sps", damaged);
     write("sfx/empty.sps", {});
-    write("sfx/vo/other.txt", pcm);
-    require(!sps_scan::find_unsupported(dir), "the usual codec, damaged files and other files are fine");
+    write("sfx/pcm.sps", pcm);
+    write("sfx/xma.sps", xma);
+    write("sfx/vo/other.txt", layer3);
+    require(!sps_scan::find_unsupported(dir), "codecs the native player has or the original one lacks, damaged files and other files are fine");
     const auto before = sps_scan::names_and_sizes(dir);
     write("sfx/vo/other.txt", {});
     require(sps_scan::names_and_sizes(dir) == before, "only sound files count");
-    write("sfx/vo/Line_01.SPS", pcm);
+    write("sfx/vo/Line_01.SPS", layer3);
     const auto added = sps_scan::names_and_sizes(dir);
     require(added != before, "a new file changes the fingerprint");
-    pcm.push_back(0);
-    write("sfx/vo/Line_01.SPS", pcm);
+    layer3.push_back(0);
+    write("sfx/vo/Line_01.SPS", layer3);
     require(sps_scan::names_and_sizes(dir) != added, "and so does a new size");
     const auto found = sps_scan::find_unsupported(dir);
-    require(found && found->codec == 0x12 && found->file.filename() == "Line_01.SPS", "one voice in another codec is found");
-    require(std::string(sps_scan::codec_name(found->codec)) == "16-bit PCM", "and named");
+    require(found && found->codec == 0x15 && found->file.filename() == "Line_01.SPS", "one voice in another codec is found");
+    require(std::string(sps_scan::original_player_codec(found->codec)) == "EALayer3 v1", "and named");
     fs::remove_all(dir);
 }
 
@@ -180,6 +205,7 @@ void test_scan_for_other_codecs() {
 int main() {
     test_xas1_block_math();
     test_mono_and_stereo_sps();
+    test_pcm16_sps();
     test_scan_for_other_codecs();
     std::puts("sps_decode_tests: PASS");
     return 0;

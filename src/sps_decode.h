@@ -1,5 +1,6 @@
-// Pure C++20 decoder for EA SNS/SPS audio containers using EA-XAS1 ADPCM (codec 0x14).
-// All 686 .sps audio clips in Dead Space Mobile (Android) use codec 0x14 at 22,050 Hz (1 or 2 ch).
+// Pure C++20 decoder for EA SNS/SPS audio containers using EA-XAS1 ADPCM (codec 0x14) or 16-bit PCM (0x12).
+// All 686 .sps audio clips in Dead Space Mobile (Android) use codec 0x14 at 22,050 Hz (1 or 2 ch); edited games may
+// have others (docs/AUDIO_SUBTITLES.md).
 #pragma once
 
 #include <algorithm>
@@ -14,7 +15,9 @@ namespace sps_decode {
 constexpr std::uint8_t kChunkHeader = 0x48;
 constexpr std::uint8_t kChunkData = 0x44;
 constexpr std::uint8_t kChunkEnd = 0x45;
+constexpr std::uint8_t kCodecPcm16 = 0x12;  // big-endian
 constexpr std::uint8_t kCodecXas1 = 0x14;
+constexpr bool can_decode(std::uint8_t codec) { return codec == kCodecPcm16 || codec == kCodecXas1; }
 constexpr std::size_t kXas1BlockBytes = 76;
 constexpr std::size_t kXas1BlockSamples = 128;
 
@@ -136,7 +139,7 @@ inline void decode_xas1_block(const std::uint8_t blk[kXas1BlockBytes], float out
     }
 }
 
-// Decodes an entire EA-XAS1 .sps stream into interleaved float samples [-1, 1].
+// Decodes an entire .sps stream into interleaved float samples [-1, 1].
 inline bool decode_float(const std::uint8_t* data, std::size_t size, Header& hdr_out, std::vector<float>& pcm_out,
                          std::string* err = nullptr) {
     auto fail = [&](const char* msg) {
@@ -145,7 +148,7 @@ inline bool decode_float(const std::uint8_t* data, std::size_t size, Header& hdr
     };
     pcm_out.clear();
     if (!parse_header(data, size, hdr_out, err)) return false;
-    if (hdr_out.codec != kCodecXas1) return fail("unsupported SPS codec (expected 0x14 EA-XAS1)");
+    if (!can_decode(hdr_out.codec)) return fail("unsupported SPS codec (expected 0x14 EA-XAS1 or 0x12 PCM)");
 
     const std::size_t ch = hdr_out.channels;
     pcm_out.reserve(std::size_t(hdr_out.sample_count) * ch);
@@ -163,6 +166,15 @@ inline bool decode_float(const std::uint8_t* data, std::size_t size, Header& hdr
             if (chunk_sz < 8) return fail("truncated SPS 0x44 data chunk");
             const std::uint32_t chunk_samples = detail::rd32_be(data + pos + 4);
             const std::size_t payload_bytes = chunk_sz - 8;
+            if (hdr_out.codec == kCodecPcm16) {
+                if (payload_bytes / (2 * ch) < chunk_samples) return fail("truncated SPS PCM data chunk");
+                const std::uint8_t* s = data + pos + 8;
+                for (std::size_t i = 0; i < std::size_t(chunk_samples) * ch; ++i, s += 2) {
+                    pcm_out.push_back(float(static_cast<std::int16_t>(detail::rd16_be(s))) / 32768.0f);
+                }
+                pos += chunk_sz;
+                continue;
+            }
             const std::size_t group_bytes = kXas1BlockBytes * ch;
             const std::size_t num_groups = payload_bytes / group_bytes;
             if (payload_bytes % group_bytes != 0) return fail("SPS 0x44 payload not aligned to XAS1 channel blocks");
@@ -194,7 +206,7 @@ inline bool decode_float(const std::uint8_t* data, std::size_t size, Header& hdr
     return true;
 }
 
-// Decodes an entire EA-XAS1 .sps stream into interleaved signed 16-bit PCM.
+// Decodes an entire .sps stream into interleaved signed 16-bit PCM.
 inline bool decode_pcm16(const std::uint8_t* data, std::size_t size, Header& hdr_out,
                          std::vector<std::int16_t>& pcm_out, std::string* err = nullptr) {
     std::vector<float> fpcm;

@@ -566,7 +566,7 @@ bool install() {
                                                                                 : sps_scan::find_unsupported(sounds);
     if (odd) {
         LOGW("native audio: %s uses codec 0x%02x (%s), which only the original player can play",
-             host_file::utf8(odd->file.filename()).c_str(), unsigned(odd->codec), sps_scan::codec_name(odd->codec));
+             host_file::utf8(odd->file.filename()).c_str(), unsigned(odd->codec), sps_scan::original_player_codec(odd->codec));
         return false;
     }
     fn_tweaks_get = elf::find("_ZN6Tweaks3getEv");
