@@ -13,19 +13,14 @@ import tempfile
 import unittest
 import zipfile
 
+from test_apk_import import arm_header
+
 
 IMPORTER = None
 
 
 def minimal_arm32_elf():
-    buf = bytearray(64)
-    buf[0:4] = b"\x7fELF"
-    buf[4] = 1  # ELFCLASS32
-    buf[5] = 1  # ELFDATA2LSB
-    buf[6] = 1  # EV_CURRENT
-    struct.pack_into("<HHI", buf, 16, 3, 40, 1)  # ET_DYN, EM_ARM, EV_CURRENT
-    struct.pack_into("<H", buf, 40, 52)          # e_ehsize
-    return bytes(buf)
+    return arm_header()
 
 
 def build_zip(path: Path, members, *, corrupt_crc_for=None):

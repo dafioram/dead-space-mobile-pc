@@ -407,7 +407,8 @@ int main(int argc, char** argv) {
     case drop_in::Result::ok: break;
     case drop_in::Result::apk_failed:
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
-                                 "Could not import the APK. Existing game data was not overwritten.\nUse a fresh --game-dir for another APK.\nSee deadspace.log.", nullptr);
+                                 ("Could not import the APK: " + apk::last_error() +
+                                  ".\n\nExisting game data was not overwritten.\nUse a fresh --game-dir for another APK.\nSee deadspace.log.").c_str(), nullptr);
         return 1;
     case drop_in::Result::ipa_failed:
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
