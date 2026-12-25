@@ -17,6 +17,7 @@
 #include "cpu.h"
 #include "elf_loader.h"
 #include "fsb_library.h"
+#include "game_codecs.h"
 #include "hle/hle.h"
 #include "host_file.h"
 #include "log.h"
@@ -208,7 +209,8 @@ std::shared_ptr<const audio_mixer::Clip> load_sps_clip(const std::string& sb_rel
     sps_decode::Header hdr;
     std::vector<float> fpcm;
     std::string err;
-    if (!sps_decode::decode_float(raw.data(), raw.size(), hdr, fpcm, &err)) {
+    const bool ours = !sps_decode::parse_header(raw.data(), raw.size(), hdr) || sps_decode::can_decode(hdr.codec);
+    if (!(ours ? sps_decode::decode_float : game_codecs::decode_float)(raw.data(), raw.size(), hdr, fpcm, &err)) {
         ++g_failed_decodes;
         LOGW("native audio: failed to decode %s: %s", full.c_str(), err.c_str());
         if (cache) g_clip_cache[sb_rel] = nullptr;
@@ -560,14 +562,17 @@ void set_dump_path(const char* path) {
 
 bool install() {
     g_active = false;
-    // Those sounds would be silent. The players cannot be swapped once the game runs, so look before it starts.
+    // Edited games may have sounds in other codecs. If the game's own decoder for one is missing, they would be silent,
+    // and the players cannot be swapped once the game runs: look before it starts.
     const auto sounds = host_file::path(hle::g_assets_dir) / "published" / "sounds";
     const auto odd = sps_scan::names_and_sizes(sounds) == sps_scan::kStockFiles ? std::nullopt
                                                                                 : sps_scan::find_unsupported(sounds);
     if (odd) {
-        LOGW("native audio: %s uses codec 0x%02x (%s), which only the original player can play",
-             host_file::utf8(odd->file.filename()).c_str(), unsigned(odd->codec), sps_scan::original_player_codec(odd->codec));
-        return false;
+        const bool playable = game_codecs::available(odd->codec);
+        LOGI("native audio: %s uses codec 0x%02x (%s); %s", host_file::utf8(odd->file.filename()).c_str(), unsigned(odd->codec),
+             sps_scan::original_player_codec(odd->codec),
+             playable ? "using the game's own decoder for it" : "only the original player can play it");
+        if (!playable) return false;
     }
     fn_tweaks_get = elf::find("_ZN6Tweaks3getEv");
     fn_app_inst = elf::find("_ZN11Application11getInstanceEv");

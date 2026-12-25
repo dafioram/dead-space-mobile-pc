@@ -20,31 +20,51 @@ lines, and how the game stores and plays dialogue and subtitles.
 | Sound effects at once | 48 | 6 (4 in the unpatched game, see `src/audio_voices.cpp`) |
 | Dialogue and music | One slot each | One slot each |
 | Sample rate | The device's own | 44,100 Hz |
-| Code | `src/native_audio.cpp`, `src/audio_mixer.h`, `src/sps_decode.h`, `src/fsb_library.h` | `src/jni/java_classes.cpp` (output only) |
+| Code | `src/native_audio.cpp`, `src/audio_mixer.h`, `src/sps_decode.h`, `src/game_codecs.cpp`, `src/fsb_library.h` | `src/jni/java_classes.cpp` (output only) |
 
 The player is chosen before the game starts and cannot change while it runs. The original one is used if:
 
 - the game is started with `--legacy-audio`;
-- the game has sounds only the original player can read ([edited games](#edited-games)); or
+- the game has sounds whose decoder the native player cannot find ([edited games](#edited-games)); or
 - a function the native player replaces is missing from the game code.
 
 ## Sound formats
 
-Every `.sps` file names its codec in byte 4. All 686 files in the known Android editions use EA-XAS1. The native player
-only needs the others for edited games.
+Every `.sps` file names its codec in byte 4. All 686 files in the known Android editions use EA-XAS1. The others only turn
+up in edited games. Both players can play the same ones:
 
-| Codec byte | Format | Native player | Original player |
-|---|---|---|---|
-| `0x12` | 16-bit PCM, big-endian | Yes | Yes |
-| `0x13` | EA-XMA | No | No: listed in its codec table, but it has no decoder |
-| `0x14` | EA-XAS1 (the game's own) | Yes | Yes |
-| `0x15`, `0x16`, `0x17` | EALayer3 v1, v2 PCM, v2 spike (based on MP3) | No | Has decoders; not tried |
-| `0x19` | EA Speex | No | Has a decoder; not tried |
-
-16-bit PCM was tried in the game with both players, using converted voices. There are no EALayer3 or Speex files of this
-game to test with.
+| Codec byte | Format | Native player uses |
+|---|---|---|
+| `0x12` | 16-bit PCM, big-endian | Its own decoder (`src/sps_decode.h`) |
+| `0x14` | EA-XAS1 (the game's own) | Its own decoder (`src/sps_decode.h`) |
+| `0x15`, `0x16`, `0x17` | EALayer3 v1, v2 PCM, v2 spike (based on MP3) | The game's decoder (`src/game_codecs.cpp`) |
+| `0x19` | EA Speex | The game's decoder (`src/game_codecs.cpp`) |
+| `0x13` | EA-XMA | Nothing: it is in the game's codec table, but neither player has a decoder |
 
 The native player also reads uncompressed 16-bit PCM from FSB4 banks (`src/fsb_library.h`), as in the iPad version.
+
+### The game's decoders
+
+`EAAudioCore` has the decoders in the game code even when the native player is in use. `src/game_codecs.cpp` runs one over a
+whole file and keeps the result, as for any other clip, in the way the original player does:
+
+1. `DecoderRegistry::DecoderFactory` makes a decoder from the codec's `sDecoderDesc`. The only part of `Audio::Core::System` it
+   needs is the allocator, so it is lent a blank one with ours.
+2. Each `0x44` chunk is queued as `SndPlayer1::SubmitChunk` does, and `DecoderBaseModule::DecodeImpl` is called for 256
+   samples at a time.
+
+It takes about 2 to 3 ms for each second of EALayer3 sound. A damaged file could make a decoder read bad memory, so it runs under
+`cpu::try_call`, which gives up on that file instead of ending the game. The original player has no such protection.
+
+How it was checked:
+
+- The game's EA-XAS1 decoder, run the same way, gives the same samples as ours for 664 stock sound effects and voices.
+- There are no EALayer3 or Speex files of this game to test with. Stock voices were encoded to MP3 and Speex with ffmpeg and
+  repacked. All three EALayer3 variants, mono and stereo, match ffmpeg's decoding to 31 dB or better. Speex has the right
+  loudness and timing but differs more from ffmpeg's.
+- A conversation in all of these formats plays with both players.
+
+The developer command `codecs DIR` repeats the comparison for the `.sps` files in a folder (see [debug_menu.md](debug_menu.md)).
 
 ### Edited games
 
@@ -53,11 +73,8 @@ read EA-XAS1, and nothing but the log said so. Now, before the game starts (`src
 
 1. The names and sizes of the `.sps` files are compared with those of the known editions. If they match, which takes
    about 25 ms, nothing else is done.
-2. Otherwise each file's header is read. At the first codec that only the original player can read, that player is used for
-   the whole session, and the log names the file and codec.
-
-Damaged files, and codecs neither player reads, do not cause a switch. To add a format, decode it in `src/sps_decode.h` and add it to
-`can_decode`; games that use it then stay on the native player. Keep the check for the formats that are left.
+2. Otherwise each file's header is read, up to the first codec that needs a decoder of the game's. The log names the file and codec.
+3. If the game code has no such decoder, the original player is used for the whole session. No known edition needs this.
 
 ## Settings and options
 
@@ -91,14 +108,14 @@ Subtitles run on their own timers, so they still appear when a voice is missing.
 |---|---|
 | `native audio: replaced 20 im::SoundManager entry points` | The native player is in use |
 | `native audio: SDL2 host mixer started (48000 Hz, 2 ch, ...)` | Output is open. `SDL_OpenAudioDevice failed` instead means no sound at all. |
-| `native audio: NAME.sps uses codec 0x15 (...), which only the original player can play` | An edited game; the original player is used |
-| `native audio: failed to decode ...` | That clip is silent. Logged only the first time for each file. |
+| `native audio: NAME.sps uses codec 0x15 (...); using the game's own decoder for it` | An edited game. If it says `only the original player can play it`, that player is used. |
+| `native audio: failed to decode ...` | That clip is silent. Logged only the first time for each file. `guest ... fault ...; call abandoned` before it means the file is damaged. |
 | `native audio: missing clip ...` | The file is not in the imported game data |
 | `native audio: summary ...` | Written on exit: how many effects, dialogue clips and tracks were played, and `missing` and `errors` counts |
 | `audio: N underruns so far ...` | The original player is in use; a growing number means crackling |
 
-If only dialogue is missing, start once with `--legacy-audio`. If that brings it back, the native player cannot read those
-files, and the log says why.
+If only dialogue is missing, start once with `--legacy-audio`. If that brings it back, the fault is in the native player;
+look for `failed to decode` in the log.
 
 ## Files
 

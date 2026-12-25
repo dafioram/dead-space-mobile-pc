@@ -220,6 +220,7 @@ uses fractions of the screen.
 | `tp X Y Z`, `turn DEG`, `face X Z`, `goto CLASS [N] [DIST] [ANGLE]` | Relocate/turn the player (`~` keeps a coordinate; `~N` adds N) |
 | `aimat`, `spawn TYPE [DIST]`, `god [1|0]` | Face a living enemy, spawn an enemy, toggle invulnerability |
 | `rich [CREDITS] [NODES]`, `health N` | Change inventory or player health |
+| `codecs DIR` | Decode every `.sps` under `DIR` (no spaces in the path) with our decoder and the game's own, and compare; see [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#the-games-decoders) |
 | `call OBJ SYMBOL`, `audit [DIST]` | Raw native method call / teleport-based interaction audit; expert-only |
 | `kill` | Disabled: the existing enemy-kill implementation is known broken |
 | `kill_broken` | Exposes that broken hit-event path; can crash. Do not use |

@@ -23,6 +23,7 @@
 //   scripts                encounter scripts, their state and spawn zones
 //   look                   report what E would use (every nearby candidate)
 //   call OBJ SYMBOL        call a game method on object OBJ (hex address)
+//   codecs DIR             decode every .sps under DIR with our decoder and the game's own, and compare
 //   audit [DIST]           stand DIST m in front of every usable object; report where E picks wrong
 #include "devmode.h"
 #include "host_file.h"
@@ -43,6 +44,7 @@
 #include "cpu.h"
 #include "elf_loader.h"
 #include "guest_util.h"
+#include "game_codecs.h"
 #include "game_patches.h"
 #include "input.h"
 #include "lights.h"
@@ -138,6 +140,49 @@ std::string fmt(const char* f, ...) {
     std::vsnprintf(buf, sizeof buf, f, ap);
     va_end(ap);
     return buf;
+}
+
+// Both decoders where ours has the codec too; otherwise the game's output goes to <dir>/NAME.raw (16-bit) to listen to.
+void compare_decoders(const std::string& dir) {
+    int same = 0, different = 0, failed = 0, only_game = 0;
+    double game_ms = 0, seconds = 0;
+    std::error_code ec;
+    for (const auto& file : std::filesystem::recursive_directory_iterator(host_file::path(dir), ec)) {
+        if (file.path().extension() != ".sps") continue;
+        const std::string name = host_file::utf8(file.path().filename());
+        std::ifstream f(file.path(), std::ios::binary);
+        const std::vector<u8> data((std::istreambuf_iterator<char>(f)), {});
+        sps_decode::Header header;
+        std::vector<float> game, ours;
+        std::string error;
+        const Uint64 start = SDL_GetPerformanceCounter();
+        const bool ok = game_codecs::decode_float(data.data(), data.size(), header, game, &error);
+        game_ms += 1000.0 * double(SDL_GetPerformanceCounter() - start) / double(SDL_GetPerformanceFrequency());
+        if (!ok) {
+            ++failed;
+            out(name + ": " + error);
+            continue;
+        }
+        seconds += double(game.size()) / header.channels / header.sample_rate;
+        if (!sps_decode::can_decode(header.codec)) {
+            ++only_game;
+            std::ofstream raw(host_file::path(g_dir + "/" + name + ".raw"), std::ios::binary);
+            for (const float v : game) {
+                const std::int16_t s = sps_decode::detail::float_to_s16(v);
+                raw.write(reinterpret_cast<const char*>(&s), 2);
+            }
+            continue;
+        }
+        float most = 0;
+        const bool decoded = sps_decode::decode_float(data.data(), data.size(), header, ours) && ours.size() == game.size();
+        if (decoded)
+            for (std::size_t i = 0; i < ours.size(); ++i) most = std::max(most, std::fabs(ours[i] - game[i]));
+        if (decoded && most < 1e-4f) ++same;
+        else if (++different <= 10)
+            out(fmt("%s: sizes %d and %d, largest difference %g", name.c_str(), int(ours.size()), int(game.size()), double(most)));
+    }
+    out(fmt("codecs: %d the same, %d different, %d only the game's, %d failed; the game's took %.0f ms for %.1f s of sound",
+            same, different, only_game, failed, game_ms, seconds));
 }
 
 void face_point(u32 player, objs::Vec3 t) {
@@ -454,6 +499,9 @@ void run(const std::string& line) {
             if (!fn) return out("error: no symbol " + sym);
             out(fmt("%s -> %08x", sym.c_str(), cpu::call(fn, {obj})));
         });
+    } else if (c == "codecs") {  // codecs DIR: decode every .sps under DIR with our decoder and the game's, and compare
+        const std::string dir = arg(1);
+        game_job([dir](u32) { compare_decoders(dir); });
     } else if (c == "audit") {  // audit [DIST]: stand in front of every usable object, check E's pick
         float dist = std::stof(arg(1, "1.2"));
         game_job([dist](u32 pl) {

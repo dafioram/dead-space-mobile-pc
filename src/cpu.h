@@ -56,6 +56,9 @@ bool init();
 u32 call(u32 fn, std::initializer_list<u32> args = {});
 u64 call64(u32 fn, std::initializer_list<u32> args = {});
 u32 call_v(u32 fn, const u32* args, int nargs, u32* r1_out = nullptr);
+// The same for guest code that is given untrusted data: on a memory fault it is abandoned and false is returned, where
+// call() would end the program. Whatever it was working on is left half done. Calls it makes back out are not covered.
+bool try_call(u32 fn, std::initializer_list<u32> args, u32& result);
 
 // Per host thread guest state. thread_attach() must run on each host thread before it
 // calls into the guest (the main thread is attached by init()).
