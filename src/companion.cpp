@@ -31,7 +31,6 @@ Placement g_wanted;       // seen at the last check; applied when two checks agr
 Uint32 g_next_draw = 0, g_next_check = 0, g_save_at = 0;
 bool g_apply_now = false;
 bool g_return_focus = false;  // to the game after a click, once the button is up
-Page g_page = Page::stats;
 int g_rate = kDefaultRate;
 MapOptions g_map;
 Canvas g_canvas;
@@ -194,7 +193,7 @@ void update_state() {
     if (now.playing || !(input::paused() || survival::results_freeze_active())) g_state = std::move(now);
 }
 
-void draw_content() { draw_page(g_canvas, g_state, g_page, g_map, small_layout()); }
+void draw_content() { draw_page(g_canvas, g_state, g_map, small_layout()); }
 
 // ---------------------------------------------------------------- events
 
@@ -211,7 +210,8 @@ void read_settings() {
     g_map.story_enemies = number("companion_enemies", 0, 0, 1) != 0;
     g_map.story_zoom = number("companion_zoom", kDefaultStoryZoom, 0, last_zoom);
     g_map.survival_zoom = number("companion_zoom_survival", kDefaultSurvivalZoom, 0, last_zoom);
-    g_page = settings::get_string("companion_page", "stats") == "map" ? Page::map : Page::stats;
+    if (g_map.story_zoom) g_map.story_close = g_map.story_zoom;
+    if (g_map.survival_zoom) g_map.survival_close = g_map.survival_zoom;
     if (first) settings::save();
 }
 
@@ -233,8 +233,7 @@ Uint32 window_of(const SDL_Event& e) {
     }
 }
 
-void zoom(int step) {
-    if (!zoom_map(g_map, g_state, step, small_layout())) return;
+void zoom_changed() {
     settings::set_int("companion_zoom", g_map.story_zoom);
     settings::set_int("companion_zoom_survival", g_map.survival_zoom);
     g_next_draw = 0;
@@ -290,7 +289,7 @@ bool event(const SDL_Event& e) {
     if (!g_win || id != SDL_GetWindowID(g_win)) return true;  // left over from a closed companion
     if (e.type == SDL_WINDOWEVENT) window_event(e.window);
     else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) g_return_focus = true;
-    else if (e.type == SDL_MOUSEWHEEL && g_page == Page::map && e.wheel.y) zoom(e.wheel.y > 0 ? 1 : -1);
+    else if (e.type == SDL_MOUSEWHEEL && e.wheel.y && zoom_map(g_map, g_state, e.wheel.y > 0 ? 1 : -1, small_layout())) zoom_changed();
     return true;
 }
 
@@ -328,11 +327,10 @@ void set_choice(const Choice& choice) {
 
 bool has_focus() { return focused(g_win); }
 
-bool switch_page() {
+bool switch_zoom() {
     if (!g_win || !in_view(rect_of(g_win), rect_of(g_game), hidden(g_win), focused(g_win))) return false;
-    g_page = g_page == Page::map ? Page::stats : Page::map;
-    settings::set_string("companion_page", g_page == Page::map ? "map" : "stats");
-    g_next_draw = 0;
+    if (!toggle_whole_level(g_map, g_state, small_layout())) return false;
+    zoom_changed();
     return true;
 }
 

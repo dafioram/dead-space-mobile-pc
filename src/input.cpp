@@ -1506,7 +1506,7 @@ void emit_dispatch(DispatchResult r) {
 // The RIG button while the RIG or the pause menu is open: like tapping the RIG icon, it closes the RIG, and goes to it
 // from the pause menu. There the companion window takes the RIG's place, as during play.
 void rig_button_in_menu(bool in_pause) {
-    if (!in_pause || !companion::switch_page()) hud_button(g_hud, "BTN_RIG");
+    if (!in_pause || !companion::switch_zoom()) hud_button(g_hud, "BTN_RIG");
 }
 
 // Press / release of a bound input during gameplay.
@@ -1549,7 +1549,7 @@ void press_action(int b) {
     case B_ALT_FIRE: emit_dispatch(resolve_mode_switch(st)); break;  // switch fire mode (raised only)
     case B_JUMP: action(ActionEventId::zero_g_jump); break;          // zero-G jump
     case B_RIG:  // the companion window takes the RIG's place
-        if (!companion::switch_page()) push({EV_HUD, 0, 0, 0, 0, "BTN_RIG"});
+        if (!companion::switch_zoom()) push({EV_HUD, 0, 0, 0, 0, "BTN_RIG"});
         break;
     case B_LOCATOR: push({EV_LOCATOR}); break;
     default: break;  // movement and run are polled each frame

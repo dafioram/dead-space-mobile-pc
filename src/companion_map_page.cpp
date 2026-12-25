@@ -282,25 +282,21 @@ void draw_map(Canvas& c, const State& s, const MapOptions& options, const MapAre
     else c.polygon(regular(at, 12 * m, 20, 0), kBright);
 }
 
-void draw_legend(Canvas& c, float x, float y, float width, float size) {
+void draw_legend(Canvas& c, const MapState& map, float x, float y, float width, float size) {
     struct Entry {
         const char* name;
-        int enemy;  // -1: a mark
-        MarkKind mark;
+        EnemyKind kind;
     };
-    const Entry entries[] = {{"Slasher", int(EnemyKind::slasher), {}},   {"Exploder", int(EnemyKind::exploder), {}},
-                             {"Lurker", int(EnemyKind::lurker), {}},     {"Pregnant", int(EnemyKind::pregnant), {}},
-                             {"Swarm", int(EnemyKind::swarm), {}},       {"Brute", int(EnemyKind::brute), {}},
-                             {"Spawn point", -1, MarkKind::spawn_point}, {"Items", -1, MarkKind::items}};
+    const Entry entries[] = {{"Slasher", EnemyKind::slasher},   {"Exploder", EnemyKind::exploder}, {"Lurker", EnemyKind::lurker},
+                             {"Pregnant", EnemyKind::pregnant}, {"Swarm", EnemyKind::swarm},       {"Brute", EnemyKind::brute}};
     float used = 0;
-    for (const Entry& e : entries) used += c.text_width(size, e.name) + 40;
-    const float gap = std::max(12.0f, (width - used) / float(std::size(entries) - 1));
+    for (const Entry& e : entries) used += c.text_width(size, e.name) + 36;
+    const float gap = std::max(8.0f, (width - used) / float(std::size(entries) - 1));
     for (const Entry& e : entries) {
-        const Vec at{x + 14, y - size * 0.36f};
-        if (e.enemy >= 0) enemy(c, EnemyKind(e.enemy), at, {0, -1}, e.enemy == int(EnemyKind::brute) ? 0.62f : 0.8f, 1.0f, false);
-        else mark(c, e.mark, at, 0.9f, 1.0f);
-        c.text(x + 40, y, size, e.name, kText);
-        x += c.text_width(size, e.name) + 40 + gap;
+        const bool here = std::any_of(map.enemies.begin(), map.enemies.end(), [&](const EnemyMark& one) { return one.kind == e.kind; });
+        enemy(c, e.kind, {x + 14, y - size * 0.36f}, {0, -1}, e.kind == EnemyKind::brute ? 0.62f : 0.8f, here ? 1.0f : 0.35f, false);
+        c.text(x + 36, y, size, e.name, here ? kText : kDim.faded(0.7f));
+        x += c.text_width(size, e.name) + 36 + gap;
     }
 }
 

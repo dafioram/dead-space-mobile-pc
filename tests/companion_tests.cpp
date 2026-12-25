@@ -110,6 +110,8 @@ void test_state_text_and_levels() {
     require(extra_text(53) == "+53" && extra_text(1234) == "+1,234" && extra_text(0) == "0", "extra ammo");
     require(WeaponState{true, 10, 10, 14, 14}.reserve_full() && !WeaponState{true, 10, 10, 13, 14}.reserve_full(), "all that can be carried");
     require(!WeaponState{true, 10, 10, 0, 0}.reserve_full(), "an unknown limit is never reached");
+    require(ammo_level({true, 0, 6, 0, 12}) == Level::critical && ammo_level({true, 2, 6, 0, 12}) == Level::low, "none, and less than half a clip");
+    require(ammo_level({true, 0, 6, 3, 12}) == Level::good && ammo_level({true, 1, 1, 0, 6}) == Level::good, "half a clip, wherever it is");
     require(std::fabs(recharged_part(0.25f, 0, 1) - 0.25f) < 0.001f, "one charge: the level itself");
     require(std::fabs(recharged_part(0.5f, 1, 3) - 0.5f) < 0.001f, "one of three, and half of the next");
     require(recharged_part(1.0f, 3, 3) == 0 && recharged_part(0, 0, 0) == 0, "nothing to recharge");
@@ -377,6 +379,9 @@ void test_map_view() {
     require(next_zoom(0, 1, 8) == 3, "zooming in from the whole level always enlarges it");
     require(next_zoom(3, -1, 8) == 0, "and out leads back to it");
     require(next_zoom(3, -1, 2) == 2 && next_zoom(5, 1, 2) == 5 && next_zoom(0, -1, 2) == 0, "one step, up to the ends");
+    require(other_zoom(4, 4, 2) == 0 && other_zoom(0, 4, 2) == 4, "the RIG button goes to the whole level and back");
+    require(other_zoom(0, 2, 8) == 3, "back to a level that is really closer");
+    require(other_zoom(0, 1, 2) == 1 && other_zoom(0, 5, 27) == 0, "from the first level to the last, or nowhere");
     const FloorPlan plan(rooms());
     require(std::fabs(fit_scale(plan, 300, 400) - 10) < 0.01f, "the whole level fits");
 }

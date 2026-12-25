@@ -16,9 +16,8 @@ change them while the game is closed.
 | `companion_fps` | `10` to `60`, default `30` | Updates a second. Never more than the game's own frame rate |
 | `companion_rotate` | `0` or `1`, default `0` | `1` turns the map so that the way the player faces is up |
 | `companion_enemies` | `0` or `1`, default `0` | `1` shows enemies on the Story map. Survival always shows them |
-| `companion_zoom` | `0` (whole level) to `5`, default `3` | Story map. The mouse wheel over the map changes it too |
+| `companion_zoom` | `0` (whole level) to `5`, default `3` | Story map. The mouse wheel over the companion changes it too, and so does the [RIG button](#rig-button) |
 | `companion_zoom_survival` | `0` to `5`, default `0` | The same for Survival |
-| `companion_page` | `map` or `stats` | The last page |
 | `companion_window` | `x,y,width,height` | The last position as an ordinary window |
 
 ## Parts
@@ -28,16 +27,17 @@ change them while the game is closed.
 | `companion.*`, `companion_policy.h` | The window: opening, placement, events, focus |
 | `companion_state.*` | A read-only copy of what is shown, taken for every update |
 | `story_info.*` | The chapter and the objective, shared with the RIG (`rig_story.*`) |
-| `companion_pages.*` | The layouts: 1600x1000 for Story and Survival, and 540x360 for small or dense screens |
+| `companion_pages.*` | The [page](#page): 1600x1000 for Story and Survival, and 540x360 for small or dense screens |
 | `companion_map.*` | The floor plan, what has been seen of it, the route and the zoom levels. No game access, so tests cover it |
 | `companion_map_reader.*` | Copies the floor, doors, objects and enemies out of the game |
 | `companion_map_page.*` | Draws the map and its symbols |
 | `companion_canvas.*`, `companion_font.*` | Smooth shapes and text. Drawn at twice the size and scaled down, in the game's own font from the player's files |
 
-With the Stats page filling a second 1080p monitor, an update took 0.6 ms on average. Only the first one was slower
-(11 ms). The Map page took 0.5-0.7 ms at 1280x800, and 1.5 ms with the largest level (`03_water_02`) shown whole in a
-window of nearly 1080p. At 30 updates a second on a 1080p monitor, that comes to 2-4% of one processor core. Reading the
-game is only 0.03-0.14 ms of each update. The log has these figures each time the window closes.
+An update took 0.6-0.75 ms on average, in windows of 810x540 and 1280x800, in Story and Survival. The slowest (11-25
+ms) were the first one and the one after a level had loaded. The largest level (`03_water_02`) shown whole in a window
+of nearly 1080p took 1.5 ms, before the map and the stats became one page. At 30 updates a second, that comes to 2-5%
+of one processor core. Reading the game is only 0.02-0.14 ms of each update. The log has these figures each time the
+window closes.
 
 ## Drawing
 
@@ -71,11 +71,28 @@ What a second window changes, and how it is handled:
 - During gameplay the mouse stays in the game window, so there is nothing to click in the companion. The mouse wheel
   reaches it only while paused or holding Left Alt. Touch is untested.
 
+## Page
+
+There is one page: the map, with everything else around it.
+
+| Place | Story | Survival |
+|---|---|---|
+| Top | Chapter, Credits, Power Nodes | Mode, arena, wave |
+| Left | (the map) | Clock, combo and the next bonus, score, best total, kills, Credits earned |
+| Right | Health, Stasis, oxygen | The same |
+| Bottom left | Objective and distance | The enemies' symbols, dimmed for those that are not there |
+| Bottom right | The weapon in hand, and all the ammo of each other one | The same |
+
+- **Oxygen** is a grey infinity sign while there is air. While it is used up or refills, it is the time left, with the
+  distance to the nearest station.
+- **Other weapons** have one number, clip and extra ammo together: amber below half a clip, red at zero.
+- **The small layout** has only the weapon in hand, and neither Credits, Power Nodes, the best total nor the next bonus.
+
 ## RIG button
 
-During play and in the pause menu, the button bound to the RIG switches between the Map and Stats pages. The last page
-is saved as `companion_page`. The RIG itself is unchanged: the button still opens it when the companion is closed,
-minimized or completely covered by the game, and closes it if it is already open.
+During play and in the pause menu, the button bound to the RIG switches the map between close up (the last closer zoom
+level) and the whole level. The RIG itself is unchanged: the button still opens it when the companion is closed,
+minimized, completely covered by the game or has no map to show, and closes it if it is already open.
 
 While paused and on Survival's results screen, there is no live player to read, so the last picture stays.
 

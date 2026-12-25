@@ -1,4 +1,4 @@
-// The map part of the companion window's pages.
+// The map in the companion window.
 #pragma once
 
 #include "companion_pages.h"
@@ -16,10 +16,9 @@ inline constexpr Color kBackground{4, 11, 16}, kPanel{11, 30, 41}, kEmpty{20, 50
 struct MapArea {
     float x = 0, y = 0, w = 0, h = 0;
 };
-inline constexpr MapArea kWideMap{60, 130, 1320, 710}, kSmallMap{84, 62, 442, 250};
 void draw_map(Canvas& canvas, const State& state, const MapOptions& options, const MapArea& area, float marker);
 
-// What the symbols mean, in Survival.
-void draw_legend(Canvas& canvas, float x, float y, float width, float size);
+// What the enemies' symbols mean, in Survival. Those that are not there now are dimmed.
+void draw_legend(Canvas& canvas, const MapState& map, float x, float y, float width, float size);
 
 }  // namespace companion

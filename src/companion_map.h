@@ -120,5 +120,7 @@ inline constexpr int kDefaultStoryZoom = 3, kDefaultSurvivalZoom = 0;
 float fit_scale(const FloorPlan& plan, float width, float height);
 // The next zoom level inwards (+1) or outwards (-1), without those that show less than the whole level's size.
 int next_zoom(int level, int step, float whole_level_scale);
+// From a closer level to the whole one, and from there back to `close`, or the first one that is really closer.
+int other_zoom(int level, int close, float whole_level_scale);
 
 }  // namespace companion

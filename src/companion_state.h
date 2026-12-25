@@ -89,6 +89,12 @@ inline Level level_of(float value, float max) {
     return f <= 0.25f ? Level::critical : f <= 0.5f ? Level::low : Level::good;
 }
 
+// All the ammo for a weapon: low when it is less than half a clip.
+inline Level ammo_level(const WeaponState& w) {
+    const int rounds = w.clip + w.reserve;
+    return rounds == 0 ? Level::critical : rounds * 2 < w.clip_size ? Level::low : Level::good;
+}
+
 // `level` is the game's own: all charges and the part of the next one that is back, 0 to 1.
 inline float recharged_part(float level, int charges, int max) {
     if (charges >= max) return 0.0f;

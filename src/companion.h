@@ -22,8 +22,8 @@ void frame();
 
 void set_choice(const Choice& choice);  // applied at the next frame()
 bool has_focus();
-// The RIG button: from the map to the stats or back. False if the player cannot see the companion.
-bool switch_page();
+// The RIG button: the map close up or the whole level. False if the player cannot see the companion, or it has no map.
+bool switch_zoom();
 
 // The last drawn picture as RGB (dev command "companion shot"). False if the window is not open.
 bool read_pixels(std::vector<unsigned char>& rgb, int& w, int& h);

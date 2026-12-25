@@ -413,4 +413,10 @@ int next_zoom(int level, int step, float whole_level_scale) {
     return step < 0 ? 0 : level;
 }
 
+int other_zoom(int level, int close, float whole_level_scale) {
+    if (level > 0) return 0;
+    const int before = std::max(0, close - 1), closer = next_zoom(before, 1, whole_level_scale);
+    return closer == before ? 0 : closer;
+}
+
 }  // namespace companion

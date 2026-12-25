@@ -76,7 +76,7 @@ void stasis_gauge(Canvas& c, Vec center, float radius, float width, float number
            state.stasis ? kBright : kAmber, Align::center);
 }
 
-// The same for the small layouts, which only have a number: a line that fills.
+// The same for the small layout, which only has a number: a line that fills.
 void stasis_line(Canvas& c, float x, float y, float w, const State& state) {
     if (state.stasis >= state.stasis_max) return;
     c.rect(x, y, w, 4, kEmpty);
@@ -125,7 +125,7 @@ std::string bonus_text(const SurvivalState& s) {
 }
 
 // Hits so far against the five bonus levels.
-void combo_bar(Canvas& c, float x, float y, float w, float h, const SurvivalState& s, float label_size) {
+void combo_bar(Canvas& c, float x, float y, float w, float h, const SurvivalState& s) {
     const auto& levels = survival_core::Scheduler::kComboLevels;
     const float most = float(levels.back().hits), filled = w * std::min(1.0f, float(s.combo) / most);
     c.rect(x, y, w, h, {15, 42, 56});
@@ -134,10 +134,6 @@ void combo_bar(Canvas& c, float x, float y, float w, float h, const SurvivalStat
         const float at = x + w * float(level.hits) / most;
         const Color color = s.combo >= level.hits ? kBright : kDim;
         c.rect(at - h * 0.11f, y - h * 0.3f, h * 0.11f, h * 1.6f, color);
-        if (label_size > 0) {
-            const bool last = &level == &levels.back();
-            c.text(at, y + h + label_size * 1.55f, label_size, std::to_string(level.hits), color, last ? Align::right : Align::center);
-        }
     }
     if (s.combo > 0 && filled < w) c.rect(x + filled - h * 0.1f, y - h * 0.4f, h * 0.2f, h * 1.8f, kBright);
 }
@@ -151,259 +147,219 @@ void extra_bar(Canvas& c, float x, float y, float w, float h, const WeaponState&
 }
 Color extra_color(const WeaponState& weapon) { return weapon.reserve_full() ? kBright : kDim; }
 
-void value(Canvas& c, float x, float y, const std::string& label, const std::string& text, Color color = kBright,
-           Align align = Align::left) {
-    c.text(x, y, 22, label, kDim, align);
-    c.text(x, y + 52, 42, text, color, align);
-}
-
 std::string weapon_name(const State& state) {
     return state.current_weapon < 0 ? "" : kWeaponNames[std::size_t(state.current_weapon)];
 }
 
-void oxygen_gauge(Canvas& c, Vec center, float radius, const State& state) {
-    constexpr float kFrom = 130, kSweep = 280;
-    const float fraction = state.oxygen_max > 0 ? state.oxygen / state.oxygen_max : 0.0f;
-    const Level level = level_of(state.oxygen, state.oxygen_max);
-    const Color color = level_color(level);
-    c.arc(center, radius, 26, kFrom, kFrom + kSweep, kEmpty);
-    c.arc(center, radius, 46, kFrom, kFrom + kSweep * fraction, color.faded(0.18f));
-    c.arc(center, radius, 26, kFrom, kFrom + kSweep * fraction, color);
-    c.text(center.x, center.y + 32, 86, clock_text(std::uint64_t(state.oxygen * 1000)), level == Level::good ? kBright : color,
-           Align::center, true);
-    c.text(center.x, center.y + 192, 28, level == Level::good ? "Oxygen" : "Oxygen low", level == Level::good ? kText : color,
-           Align::center);
-    if (state.oxygen_station_m >= 0) {
-        c.text(center.x, center.y + 234, 23, "Nearest station " + std::to_string(int(std::lround(state.oxygen_station_m))) + " m",
-               kDim, Align::center);
-    }
-}
-
-// ---------------------------------------------------------------- 1600 x 1000 layouts
-
-void story_wide(Canvas& c, const State& s) {
-    spine(c, 196, 182, 1.1f, s.health, s.health_max);
-    c.text(326, 298, 116, number(s.health), number_color(s.health, s.health_max));
-    c.text(330, 346, 25, "of " + number(s.health_max) + " health", kDim);
-    if (s.stasis_max > 0) {
-        stasis_gauge(c, {418, 736}, 78, 20, 70, s);
-        c.text(418, 850, 25, s.stasis_max == 1 ? "Stasis charge" : "Stasis charges", kDim, Align::center);
-    }
-    if (!s.objective.empty()) {
-        c.text(600, 200, 22, "Objective", kDim);
-        float y = 252;
-        for (const std::string& line : c.wrap(38, s.objective, 930, 2)) c.text(600, y, 38, line, kBright), y += 50;
-    }
-    float y = 372;
-    for (std::size_t i = 0; i < s.weapons.size(); ++i) {
-        const WeaponState& w = s.weapons[i];
-        if (!w.owned) continue;
-        const bool current = int(i) == s.current_weapon;
-        if (current) c.rect(600, y, 938, 98, kBlue.faded(0.16f));
-        c.rect(600, y, 938, 1.6f, current ? kBlue : kLine.faded(0.7f));
-        c.text(634, y + 61, 30, kWeaponNames[i], current ? kBright : kText);
-        c.text(1086, y + 69, 54, std::to_string(w.clip), clip_colors(w).number, Align::right);
-        clip_bar(c, 1116, y + 36, 268, 26, w);
-        c.text(1486, y + 61, 30, extra_text(w.reserve), extra_color(w), Align::right);
-        extra_bar(c, 1502, y + 20, 12, 60, w);
-        y += 98;
-    }
-    value(c, 634, 842, "Credits", with_thousands(s.credits));
-    value(c, 934, 842, "Power Nodes", with_thousands(s.nodes));
-}
-
-void survival_wide(Canvas& c, const State& s) {
-    const SurvivalState& v = s.survival;
-    spine(c, 196, 182, 1.0f, s.health, s.health_max);
-    c.text(196, 868, 74, number(s.health), number_color(s.health, s.health_max), Align::center);
-    c.text(196, 908, 25, "of " + number(s.health_max) + " health", kDim, Align::center);
-    const bool hurry = v.timed && v.clock_ms <= 30000;
-    c.text(422, 336, 196, clock_text(v.clock_ms), hurry ? kAmber : kBright, Align::left, true);
-    const std::string combo = std::to_string(v.combo);
-    c.text(424, 538, 136, combo, v.combo ? kBright : kEmpty, Align::left, true);
-    const float after = 424 + c.text_width(136, combo, true) + 26;
-    c.text(after, 488, 34, "hit combo", v.combo ? kBright : kDim);
-    c.text(after, 534, 25, bonus_text(v), v.combo ? kText : kDim);
-    c.rect(430, 601, 650, 6, kEmpty);  // time left to land the next hit
-    c.rect(430, 601, 650 * std::clamp(float(v.combo_ms) / float(std::max(1, v.combo_window_ms)), 0.0f, 1.0f), 6, kBright);
-    combo_bar(c, 430, 640, 650, 26, v, 24);
-    if (s.oxygen_in_use) {  // Stasis makes room for it
-        oxygen_gauge(c, {1250, 420}, 140, s);
-        if (s.stasis_max > 0) {
-            stasis_gauge(c, {1492, 420}, 40, 10, 38, s);
-            c.text(1492, 488, 21, "Stasis", kDim, Align::center);
-        }
-    } else if (s.stasis_max > 0) {
-        stasis_gauge(c, {1336, 440}, 130, 28, 110, s);
-        c.text(1336, 590, 28, s.stasis_max == 1 ? "Stasis charge" : "Stasis charges", kDim, Align::center);
-    }
-    c.rect(430, 789, 1108, 1.6f, kLine);
-    c.text(430, 842, 22, "Score", kDim);
-    c.text(430, 894, 42, with_thousands(v.score), kBright, Align::left, true);  // counts up all the time in Endless
-    value(c, 690, 842, "Best total", with_thousands(v.best_score), kDim);
-    value(c, 930, 842, "Kills", with_thousands(v.kills));
-    value(c, 1080, 842, "Credits earned", with_thousands(v.credits));
-    if (s.current_weapon >= 0) {
-        const WeaponState& w = s.weapons[std::size_t(s.current_weapon)];
-        const std::string reserve = "  " + extra_text(w.reserve);
-        c.text(1538, 842, 22, weapon_name(s), kDim, Align::right);
-        extra_bar(c, 1526, 860, 12, 40, w);
-        c.text(1514, 894, 42, reserve, extra_color(w), Align::right);
-        c.text(1514 - c.text_width(42, reserve), 894, 42, std::to_string(w.clip), clip_colors(w).number, Align::right);
-    }
-}
-
-// ---------------------------------------------------------------- 540 x 360 layouts
-
-void small_weapon(Canvas& c, const State& s, float x, float y) {
-    if (s.current_weapon < 0) return;
-    const WeaponState& w = s.weapons[std::size_t(s.current_weapon)];
-    c.text(x, y, 44, std::to_string(w.clip), clip_colors(w).number, Align::center);
-    const std::string size = "of " + std::to_string(w.clip_size) + "  ", extra = extra_text(w.reserve);
-    const float left = x - (c.text_width(19, size) + c.text_width(19, extra)) * 0.5f;
-    c.text(left, y + 25, 19, size, kDim);
-    c.text(left + c.text_width(19, size), y + 25, 19, extra, extra_color(w));
-    extra_bar(c, x + 56, y - 32, 8, 58, w);
-}
-
-void story_small(Canvas& c, const State& s) {
-    spine(c, 62, 80, 0.42f, s.health, s.health_max);
-    c.text(136, 138, 76, number(s.health), number_color(s.health, s.health_max));
-    c.text(139, 166, 21, "of " + number(s.health_max) + " health", kDim);
-    c.rect(338, 78, 1.2f, 116, kLine);
-    small_weapon(c, s, 440, 122);
-    c.text(440, 182, 21, weapon_name(s), kText, Align::center);
-    c.rect(136, 212, 384, 1.2f, kLine);
-    float y = 244;
-    for (const std::string& line : c.wrap(23, s.objective, 384, 2)) c.text(136, y, 23, line, kBright), y += 29;
-    c.text(136, 334, 21, "Stasis " + std::to_string(s.stasis) + " of " + std::to_string(s.stasis_max), s.stasis ? kText : kAmber);
-    stasis_line(c, 136, 342, 120, s);
-    c.text(520, 334, 21, with_thousands(s.credits) + " Credits", kDim, Align::right);
-}
-
-void survival_small(Canvas& c, const State& s) {
-    const SurvivalState& v = s.survival;
-    spine(c, 62, 76, 0.36f, s.health, s.health_max);
-    c.text(62, 336, 34, number(s.health), number_color(s.health, s.health_max), Align::center);
-    c.text(138, 148, 96, clock_text(v.clock_ms), v.timed && v.clock_ms <= 30000 ? kAmber : kBright, Align::left, true);
-    const std::string combo = std::to_string(v.combo);
-    c.text(140, 226, 58, combo, v.combo ? kBright : kEmpty, Align::left, true);
-    c.text(140 + c.text_width(58, combo, true) + 12, 224, 23, "hit combo", v.combo ? kText : kDim);
-    c.rect(144, 244, 250 * std::clamp(float(v.combo_ms) / float(std::max(1, v.combo_window_ms)), 0.0f, 1.0f), 4, kBright);
-    combo_bar(c, 144, 262, 250, 14, v, 0);
-    c.text(144, 306, 20, next_level(v.combo) ? "Next bonus at " + std::to_string(next_level(v.combo)->hits) : bonus_text(v), kDim);
-    c.text(144, 336, 20, "Score " + with_thousands(v.score), kText);
-    c.rect(412, 74, 1.2f, 268, kLine);
+// Oxygen is always shown: the time left, or a grey infinity sign while there is air. The game's font has no such sign.
+constexpr Color kInactive{74, 114, 131};
+Color oxygen_label(const State& s) { return s.oxygen_in_use ? kDim : kInactive; }
+void oxygen(Canvas& c, const State& s, float x, float y, float size, Align align) {
     if (s.oxygen_in_use) {
-        const Color color = number_color(s.oxygen, s.oxygen_max);
-        c.text(474, 104, 36, clock_text(std::uint64_t(s.oxygen * 1000)), color, Align::center, true);
-        c.text(474, 125, 18, "Oxygen", level_of(s.oxygen, s.oxygen_max) == Level::good ? kDim : color, Align::center);
-        c.text(474, 152, 20, "Stasis " + std::to_string(s.stasis), s.stasis ? kText : kAmber, Align::center);
-        stasis_line(c, 444, 159, 60, s);
-    } else {
-        c.text(474, 112, 42, std::to_string(s.stasis), s.stasis ? kBright : kAmber, Align::center);
-        c.text(474, 137, 20, "Stasis", kDim, Align::center);
-        stasis_line(c, 444, 144, 60, s);
+        c.text(x, y, size, clock_text(std::uint64_t(s.oxygen * 1000)), number_color(s.oxygen, s.oxygen_max), align, true);
+        return;
     }
-    small_weapon(c, s, 474, 211);
-    c.text(474, 309, 42, std::to_string(v.kills), kBright, Align::center);
-    c.text(474, 335, 20, "Kills", kDim, Align::center);
+    const float half = size * 0.62f, middle = align == Align::center ? x : x + half + size * 0.06f;
+    std::vector<Vec> loop;
+    for (int i = 0; i < 48; ++i) {
+        const float a = float(i) * 6.2831853f / 48, d = 1 + std::sin(a) * std::sin(a);
+        loop.push_back({middle + half * std::cos(a) / d, y - size * 0.36f + half * 1.25f * std::sin(a) * std::cos(a) / d});
+    }
+    c.outline(loop, size * 0.105f, kInactive);
 }
 
-// ---------------------------------------------------------------- the map with what surrounds it
-
+Color clock_color(const SurvivalState& v) { return v.timed && v.clock_ms <= 30000 ? kAmber : kBright; }
 std::string distance_text(const MapState& map) { return std::to_string(int(std::lround(map.target_m))) + " m"; }
 
 // Otherwise a map without enemies could look safe.
 constexpr const char* kEnemiesHidden = "Enemies hidden";
 bool enemies_hidden(const State& s, const MapOptions& o) { return !s.survival.active && !o.story_enemies; }
 
-void map_wide(Canvas& c, const State& s, const MapOptions& o) {
-    draw_map(c, s, o, kWideMap, 1.0f);
-    const Color shade = kBackground.faded(0.82f);  // the level goes on below the text around the map
-    c.rect(-2000, -2000, 5600, 2126, shade);
-    c.rect(1396, 126, 2000, 727, shade);
-    c.rect(-2000, 853, 5600, 1200, kBackground);
-    c.rect(56, 853, 1488, 1.6f, kLine);
-    if (enemies_hidden(s, o)) c.text(60, 836, 21, kEnemiesHidden, kDim);
-    spine(c, 1478, 160, 0.5f, s.health, s.health_max);
-    c.text(1478, 512, 38, number(s.health), number_color(s.health, s.health_max), Align::center);
-    if (s.stasis_max > 0) {
-        stasis_gauge(c, {1478, 606}, 40, 10, 38, s);
-        c.text(1478, 674, 21, "Stasis", kDim, Align::center);
-    }
-    if (s.oxygen_in_use) {
-        const Color color = number_color(s.oxygen, s.oxygen_max);
-        c.text(1478, 752, 38, clock_text(std::uint64_t(s.oxygen * 1000)), color, Align::center, true);
-        c.text(1478, 784, 21, "Oxygen", kDim, Align::center);
-    }
-    if (s.survival.active) return draw_legend(c, 84, 916, 1432, 24);
-    float right = 1516;
-    if (s.map.has_target) {
-        const std::string text = distance_text(s.map);
-        c.text(right, 918, 32, text, kAmber, Align::right);
-        right -= c.text_width(32, text) + 40;
-    }
-    const auto lines = c.wrap(30, s.objective, right - 84, 2);
-    for (std::size_t i = 0; i < lines.size(); ++i) c.text(84, (lines.size() > 1 ? 902 : 918) + float(i) * 36, 30, lines[i], kBright);
+bool has_map(const State& s) { return s.map.floor && !s.map.floor->pieces().empty(); }
+constexpr const char* kNoMap = "There is no map of this area";
+
+// ---------------------------------------------------------------- 1600 x 1000
+
+constexpr float kBand = 822;       // where the bottom band begins
+constexpr float kRailX = 1472;     // the middle of the right column
+constexpr float kWeaponsX = 940;   // the right half of the band
+constexpr MapArea kStoryMap{60, 118, 1320, kBand - 128}, kSurvivalMap{470, 122, 890, kBand - 136};
+
+// The level goes on, dimmed, below what surrounds the map.
+void surround(Canvas& c, float left, float right) {
+    const Color shade = kBackground.faded(0.82f);
+    c.rect(-2000, -2000, 5600, 2112, shade);
+    c.rect(-2000, 112, 2000 + left, kBand - 112, shade);
+    c.rect(right, 112, 2000, kBand - 112, shade);
+    c.rect(-2000, kBand, 5600, 1500, kBackground);
+    c.rect(56, kBand, 1488, 1.6f, kLine);
+    c.rect(908, kBand + 18, 1.6f, 116, kLine);
 }
 
-void map_small(Canvas& c, const State& s, const MapOptions& o) {
-    float right = 526;
-    const std::string distance = !s.survival.active && s.map.has_target ? distance_text(s.map) : "";
+void title(Canvas& c, const std::string& dim, const std::string& bright) {
+    c.text(72, 86, 27, dim, kDim);
+    c.text(72 + (dim.empty() ? 0.0f : c.text_width(27, dim) + 22), 86, 27, bright, kBright);
+}
+
+void body(Canvas& c, const State& s) {
+    spine(c, kRailX, 138, 0.52f, s.health, s.health_max);
+    c.text(kRailX, 512, 50, number(s.health), number_color(s.health, s.health_max), Align::center);
+    c.text(kRailX, 541, 21, "Health", kDim, Align::center);
+    if (s.stasis_max > 0) {
+        stasis_gauge(c, {kRailX, 612}, 40, 10, 38, s);
+        c.text(kRailX, 676, 21, "Stasis", kDim, Align::center);
+    }
+    oxygen(c, s, kRailX, 742, 42, Align::center);
+    c.text(kRailX, 771, 21, "Oxygen", oxygen_label(s), Align::center);
+    if (s.oxygen_station_m >= 0) {
+        c.text(kRailX, 800, 19, "Station " + std::to_string(int(std::lround(s.oxygen_station_m))) + " m", kText, Align::center);
+    }
+}
+
+// The weapon in hand, and below it all the ammo of each of the others.
+void weapons(Canvas& c, const State& s) {
+    if (s.current_weapon >= 0) {
+        const WeaponState& w = s.weapons[std::size_t(s.current_weapon)];
+        c.text(kWeaponsX, kBand + 38, 24, weapon_name(s), kText);
+        c.text(kWeaponsX - 2, kBand + 95, 58, std::to_string(w.clip), clip_colors(w).number);
+        clip_bar(c, kWeaponsX + 108, kBand + 62, 330, 28, w);
+        c.text(1486, kBand + 92, 34, extra_text(w.reserve), extra_color(w), Align::right);
+        extra_bar(c, 1504, kBand + 34, 12, 60, w);
+    }
+    float x = kWeaponsX;
+    for (std::size_t i = 0; i < s.weapons.size(); ++i) {
+        const WeaponState& w = s.weapons[i];
+        if (!w.owned || int(i) == s.current_weapon) continue;
+        const Level level = ammo_level(w);
+        const std::string rounds = with_thousands(w.clip + w.reserve);
+        c.text(x, kBand + 127, 23, kWeaponNames[i], kDim);
+        x += c.text_width(23, kWeaponNames[i]) + 9;
+        c.text(x, kBand + 127, 23, rounds, level == Level::good ? kText : level_color(level));
+        x += c.text_width(23, rounds) + 30;
+    }
+}
+
+void story_wide(Canvas& c, const State& s, const MapOptions& o) {
+    if (has_map(s)) draw_map(c, s, o, kStoryMap, 1.0f);
+    else c.text(720, 480, 32, kNoMap, kDim, Align::center);
+    surround(c, 44, 1392);
+    if (has_map(s) && enemies_hidden(s, o)) {
+        c.rect(60, kBand - 42, c.text_width(21, kEnemiesHidden) + 24, 41, kBackground.faded(0.86f));
+        c.text(72, kBand - 14, 21, kEnemiesHidden, kDim);
+    }
+    title(c, s.chapter, s.title);
+    float x = 1528;
+    const auto amount = [&](int value, const char* label) {
+        c.text(x, 86, 24, label, kDim, Align::right);
+        x -= c.text_width(24, label) + 10;
+        c.text(x, 86, 27, with_thousands(value), kBright, Align::right);
+        x -= c.text_width(27, with_thousands(value)) + 40;
+    };
+    amount(s.nodes, "Power Nodes");
+    amount(s.credits, "Credits");
+    body(c, s);
+    weapons(c, s);
+
+    const float middle = kBand + 83;
+    float right = 876;
+    if (s.map.has_target) {
+        const std::string text = distance_text(s.map);
+        c.text(right, middle, 32, text, kAmber, Align::right);
+        right -= std::max(c.text_width(32, text), c.text_width(32, "888 m")) + 30;
+    }
+    // Two lines, or three smaller ones for the longest translations.
+    const bool longer = c.wrap(30, s.objective, right - 76, 3).size() > 2;
+    const float size = longer ? 25.0f : 30.0f, step = longer ? 33.0f : 38.0f;
+    const auto lines = c.wrap(size, s.objective, right - 76, longer ? 3 : 2);
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        c.text(76, middle + (float(i) - float(lines.size() - 1) * 0.5f) * step, size, lines[i], kBright);
+    }
+}
+
+void survival_wide(Canvas& c, const State& s, const MapOptions& o) {
+    const SurvivalState& v = s.survival;
+    if (has_map(s)) draw_map(c, s, o, kSurvivalMap, 1.0f);
+    else c.text(915, 480, 32, kNoMap, kDim, Align::center);
+    surround(c, 440, 1392);
+    title(c, v.timed ? "5 Minutes to Kill" : "Endless", v.arena);
+    const std::string wave = std::to_string(v.wave);
+    c.text(1528, 86, 27, wave, kBright, Align::right);
+    c.text(1528 - c.text_width(27, wave) - 12, 86, 27, "Wave", kDim, Align::right);
+    body(c, s);
+    weapons(c, s);
+
+    constexpr float kLeft = 76, kWidth = 330, kSecond = 270;
+    c.text(kLeft - 6, 242, v.clock_ms < 600000 ? 122.0f : 108.0f, clock_text(v.clock_ms), clock_color(v), Align::left, true);
+    const std::string combo = std::to_string(v.combo);
+    c.text(kLeft - 4, 378, 92, combo, v.combo ? kBright : kEmpty, Align::left, true);
+    c.text(kLeft + 14 + c.text_width(92, combo, true), 376, 28, "hit combo", v.combo ? kBright : kDim);
+    c.rect(kLeft, 402, kWidth, 5, kEmpty);  // time left to land the next hit
+    c.rect(kLeft, 402, kWidth * std::clamp(float(v.combo_ms) / float(std::max(1, v.combo_window_ms)), 0.0f, 1.0f), 5, kBright);
+    combo_bar(c, kLeft, 430, kWidth, 20, v);
+    const std::string bonus = bonus_text(v);
+    c.text(kLeft, 492, 23 * std::min(1.0f, 352 / c.text_width(23, bonus)), bonus, v.combo ? kText : kDim);
+    const auto value = [&](float x, float y, const char* label, int amount, Color color) {
+        c.text(x, y, 22, label, kDim);
+        const std::string text = with_thousands(amount);
+        const float size = std::min(38.0f, 38 * 172 / c.text_width(38, text, true));
+        c.text(x, y + 44, size, text, color, Align::left, true);  // the score counts up all the time in Endless
+    };
+    value(kLeft, 578, "Score", v.score, kBright);
+    value(kSecond, 578, "Best", v.best_score, kDim);
+    value(kLeft, 682, "Kills", v.kills, kBright);
+    value(kSecond, 682, "Credits", v.credits, kBright);
+    draw_legend(c, s.map, kLeft, kBand + 83, 806, 22);
+}
+
+// ---------------------------------------------------------------- 540 x 360
+
+constexpr float kStripH = 62, kFootY = 320;
+constexpr MapArea kSmallMap{10, kStripH + 8, 520, kFootY - kStripH - 14};
+
+void small_page(Canvas& c, const State& s, const MapOptions& o) {
+    const SurvivalState& v = s.survival;
     // At least three digits wide, so that the line breaks stay the same on the way there.
-    if (!distance.empty()) right -= std::max(c.text_width(21, distance), c.text_width(21, "888 m")) + 16;
-    const auto lines = s.survival.active ? std::vector<std::string>{} : c.wrap(20, s.objective, right - 14, 2);
-    // A long objective takes a second line from the map.
-    const float extra = lines.size() > 1 ? 24.0f : 0.0f, bar = 318 - extra;
+    const std::string distance = !v.active && s.map.has_target ? distance_text(s.map) : "";
+    const float room = 512 - (distance.empty() ? 0.0f : std::max(c.text_width(21, distance), c.text_width(21, "888 m")) + 16);
+    const auto lines = v.active ? std::vector<std::string>{} : c.wrap(20, s.objective, room, 2);
+    const float extra = lines.size() > 1 ? 24.0f : 0.0f, foot = kFootY - extra;  // a second line comes off the map
     MapArea area = kSmallMap;
     area.h -= extra;
-    draw_map(c, s, o, area, 0.62f);
-    c.rect(-1000, 54, 1080, 300, kBackground.faded(0.82f));
-    c.rect(-1000, bar, 2600, 900, kBackground);
-    c.rect(0, bar, 540, 1.2f, kLine);
-    if (enemies_hidden(s, o)) c.text(526, bar - 8, 15, kEnemiesHidden, kDim, Align::right);
-    c.text(14, 94, 34, number(s.health), number_color(s.health, s.health_max));
-    c.text(14, 116, 17, "Health", kDim);
-    c.text(14, 154, 30, std::to_string(s.stasis), s.stasis ? kBright : kAmber);
-    c.text(14, 175, 17, "Stasis", kDim);
-    stasis_line(c, 14, 181, 50, s);
-    if (s.oxygen_in_use) {
-        c.text(14, 213, 30, clock_text(std::uint64_t(s.oxygen * 1000)), number_color(s.oxygen, s.oxygen_max), Align::left, true);
-        c.text(14, 234, 17, "Oxygen", kDim);
+    if (has_map(s)) draw_map(c, s, o, area, 0.62f);
+    else c.text(270, 196, 23, kNoMap, kDim, Align::center);
+    c.rect(-1000, -1000, 2600, 1000 + kStripH, kBackground);
+    c.rect(-1000, foot, 2600, 900, kBackground);
+    c.rect(0, kStripH, 540, 1.2f, kLine);
+    c.rect(0, foot, 540, 1.2f, kLine);
+    if (has_map(s) && enemies_hidden(s, o)) c.text(526, foot - 8, 15, kEnemiesHidden, kDim, Align::right);
+
+    const auto value = [&](float x, const std::string& text, const char* label, Color color, bool digits = false) {
+        c.text(x, 35, 32, text, color, Align::left, digits);
+        c.text(x, 54, 16, label, kDim);
+    };
+    value(14, number(s.health), "Health", number_color(s.health, s.health_max));
+    value(100, std::to_string(s.stasis), "Stasis", s.stasis ? kBright : kAmber);
+    stasis_line(c, 126, 31, 26, s);
+    oxygen(c, s, 174, 35, 32, Align::left);
+    c.text(174, 54, 16, "Oxygen", oxygen_label(s));
+    if (v.active) value(270, clock_text(v.clock_ms), "Time", clock_color(v), true);
+    if (s.current_weapon >= 0) {
+        const WeaponState& w = s.weapons[std::size_t(s.current_weapon)];
+        const std::string more = extra_text(w.reserve);
+        extra_bar(c, 518, 10, 8, 44, w);
+        c.text(508, 35, 21, more, extra_color(w), Align::right);
+        c.text(500 - c.text_width(21, more), 35, 34, std::to_string(w.clip), clip_colors(w).number, Align::right);
+        c.text(508, 54, 16, weapon_name(s), kDim, Align::right);
     }
-    if (s.survival.active) {
-        const SurvivalState& v = s.survival;
-        c.text(14, 348, 27, clock_text(v.clock_ms), v.timed && v.clock_ms <= 30000 ? kAmber : kBright, Align::left, true);
-        c.text(270, 347, 21, "Combo " + std::to_string(v.combo), v.combo ? kText : kDim, Align::center);
-        c.text(526, 347, 21, with_thousands(v.score), kText, Align::right);
+    if (v.active) {
+        c.text(14, 347, 19, "Wave " + std::to_string(v.wave), kText);
+        c.text(160, 347, 19, "Combo " + std::to_string(v.combo), v.combo ? kText : kDim, Align::center);
+        c.text(300, 347, 19, "Kills " + std::to_string(v.kills), kText, Align::center);
+        c.text(526, 347, 19, "Score " + with_thousands(v.score), kText, Align::right);
         return;
     }
     c.text(526, 347 - extra * 0.5f, 21, distance, kAmber, Align::right);
     for (std::size_t i = 0; i < lines.size(); ++i) c.text(14, 347 - extra + float(i) * 24, 20, lines[i], kBright);
-}
-
-// The top right corner: what is being played, or how the Survival run is going while its page is not open.
-void header(Canvas& c, const State& s, Page page) {
-    const auto& v = s.survival;
-    if (v.active && page == Page::map) {
-        float x = 1544;
-        const auto pair = [&](const char* label, const std::string& text) {
-            c.text(x, 85, 25, text, kBright, Align::right, true);
-            x -= c.text_width(25, text, true) + 10;
-            c.text(x, 85, 25, label, kDim, Align::right);
-            x -= c.text_width(25, label) + 34;
-        };
-        pair("Score", with_thousands(v.score));
-        pair("Combo", std::to_string(v.combo));
-        pair("Wave", std::to_string(v.wave));
-        c.text(x, 88, 46, clock_text(v.clock_ms), v.timed && v.clock_ms <= 30000 ? kAmber : kBright, Align::right, true);
-        return;
-    }
-    const std::string bright = v.active ? v.arena : s.title;
-    const std::string dim = v.active ? "Wave " + std::to_string(v.wave) + "    " + (v.timed ? "5 Minutes to Kill" : "Endless") : s.chapter;
-    c.text(1544, 85, 25, bright, kBright, Align::right);
-    c.text(1544 - c.text_width(25, bright) - 34, 85, 25, dim, kDim, Align::right);
 }
 
 // ---------------------------------------------------------------- the window around the page
@@ -419,53 +375,40 @@ void window_frame(Canvas& c, float w, float h, float u) {
 
 }  // namespace
 
-bool zoom_map(MapOptions& options, const State& s, int step, bool small) {
-    if (!s.map.floor) return false;
-    const MapArea& area = small ? kSmallMap : kWideMap;
+namespace {
+float whole_level_scale(const State& s, bool small) {
+    const MapArea& area = small ? kSmallMap : s.survival.active ? kSurvivalMap : kStoryMap;
+    return fit_scale(*s.map.floor, area.w, area.h);
+}
+bool set_zoom(MapOptions& options, const State& s, int wanted) {
     int& level = options.zoom(s);
-    const int wanted = next_zoom(level, step, fit_scale(*s.map.floor, area.w, area.h));
     if (wanted == level) return false;
+    if (level > 0) options.close_zoom(s) = level;
     level = wanted;
     return true;
 }
+}  // namespace
 
-void draw_page(Canvas& c, const State& s, Page page, const MapOptions& options, bool small) {
+bool zoom_map(MapOptions& options, const State& s, int step, bool small) {
+    return has_map(s) && set_zoom(options, s, next_zoom(options.zoom(s), step, whole_level_scale(s, small)));
+}
+
+bool toggle_whole_level(MapOptions& options, const State& s, bool small) {
+    return has_map(s) && set_zoom(options, s, other_zoom(options.zoom(s), options.close_zoom(s), whole_level_scale(s, small)));
+}
+
+void draw_page(Canvas& c, const State& s, const MapOptions& options, bool small) {
     c.begin(kBackground);
     const Vec size = small ? Vec{540, 360} : Vec{1600, 1000};
     const float u = std::min(c.width() / size.x, c.height() / size.y);
-    const Vec origin{(c.width() - size.x * u) * 0.5f, (c.height() - size.y * u) * 0.5f};
-    c.set_view(origin, u);
-
-    const auto note = [&](const char* text) { c.text(size.x * 0.5f, size.y * 0.54f, small ? 23 : 32, text, kDim, Align::center); };
-    if (page == Page::map) {
-        if (!s.playing) note("Load a game to see the map");
-        else if (!s.map.floor || s.map.floor->pieces().empty()) note("There is no map of this area");
-        else (small ? map_small : map_wide)(c, s, options);
-    } else if (!s.playing) {
-        note("Load a game to see your stats");
-    } else if (s.survival.active) {
-        (small ? survival_small : survival_wide)(c, s);
-    } else {
-        (small ? story_small : story_wide)(c, s);
-    }
+    c.set_view({(c.width() - size.x * u) * 0.5f, (c.height() - size.y * u) * 0.5f}, u);
+    if (!s.playing) c.text(size.x * 0.5f, size.y * 0.52f, small ? 23 : 32, "Load a game to see the map", kDim, Align::center);
+    else if (small) small_page(c, s, options);
+    else if (s.survival.active) survival_wide(c, s, options);
+    else story_wide(c, s, options);
     if (!small) {
-        if (s.playing) header(c, s, page);
         c.set_view({}, 1.0f);
         window_frame(c, c.width(), c.height(), u);
-        c.set_view(origin, u);
-    }
-
-    struct Tab {
-        const char* name;
-        Page page;
-    };
-    float x = small ? 0.0f : 56.0f;
-    for (const Tab& tab : {Tab{"Map", Page::map}, Tab{"Stats", Page::stats}}) {
-        const float w = small ? 270.0f : 170.0f, h = small ? 54.0f : 64.0f, y = small ? 0.0f : 44.0f, cut = small ? 0.0f : 18.0f;
-        const bool on = tab.page == page;
-        c.polygon({{x, y}, {x + w - cut, y}, {x + w, y + cut}, {x + w, y + h}, {x + cut, y + h}, {x, y + h - cut}}, on ? kText : kPanel);
-        c.text(x + w * 0.5f, y + h * 0.5f + 9.5f, small ? 25 : 27, tab.name, on ? kInk : kDim, Align::center);
-        x += w + (small ? 0.0f : 14.0f);
     }
     c.end();
 }
