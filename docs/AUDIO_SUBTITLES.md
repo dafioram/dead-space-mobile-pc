@@ -1,9 +1,106 @@
-# Audio and subtitles: formats, runtime logic, and known asset gaps
+# Audio and subtitles
 
-This note documents how Dead Space Mobile stores and plays dialogue audio and subtitles, what the port repairs in
-memory, and which asset/runtime issues are intentionally left for future follow-ups.
+Everything about sound in the port: the two audio players, the sound formats each can read, edited games, settings, log
+lines, and how the game stores and plays dialogue and subtitles.
 
-## Formats
+- [The two players](#the-two-players)
+- [Sound formats](#sound-formats) and [edited games](#edited-games)
+- [Settings and options](#settings-and-options)
+- [What is played, and how loud](#what-is-played-and-how-loud)
+- [Finding an audio problem](#finding-an-audio-problem)
+- [Files](#files), [playback and chaining](#runtime-playback--chaining-libdeadspaceso)
+- [Repairs](#repaired-in-memory-category-a) and [known remaining items](#known-remaining-items-deferred-for-later-categories-bd--runtime-notes)
+- [Export tool](#inspection--export-tool-toolsaudio_subtitlespy)
+
+## The two players
+
+| | Native player (default) | Original player |
+|---|---|---|
+| What it is | The port's own mixer on SDL2, in place of `im::SoundManager` | The game's `EAAudioCore`, run as ARM code |
+| Sound effects at once | 48 | 6 (4 in the unpatched game, see `src/audio_voices.cpp`) |
+| Dialogue and music | One slot each | One slot each |
+| Sample rate | The device's own | 44,100 Hz |
+| Code | `src/native_audio.cpp`, `src/audio_mixer.h`, `src/sps_decode.h`, `src/fsb_library.h` | `src/jni/java_classes.cpp` (output only) |
+
+The player is chosen before the game starts and cannot change while it runs. The original one is used if:
+
+- the game is started with `--legacy-audio`;
+- the game has sounds only the original player can read ([edited games](#edited-games)); or
+- a function the native player replaces is missing from the game code.
+
+## Sound formats
+
+Every `.sps` file names its codec in byte 4. All 686 files in the known Android editions use EA-XAS1. The native player
+only needs the others for edited games.
+
+| Codec byte | Format | Native player | Original player |
+|---|---|---|---|
+| `0x12` | 16-bit PCM, big-endian | Yes | Yes |
+| `0x13` | EA-XMA | No | No: listed in its codec table, but it has no decoder |
+| `0x14` | EA-XAS1 (the game's own) | Yes | Yes |
+| `0x15`, `0x16`, `0x17` | EALayer3 v1, v2 PCM, v2 spike (based on MP3) | No | Has decoders; not tried |
+| `0x19` | EA Speex | No | Has a decoder; not tried |
+
+16-bit PCM was tried in the game with both players, using converted voices. There are no EALayer3 or Speex files of this
+game to test with.
+
+The native player also reads uncompressed 16-bit PCM from FSB4 banks (`src/fsb_library.h`), as in the iPad version.
+
+### Edited games
+
+Edited copies of the game can have voices in another format. In v1.4 those lines were silent: the native player only
+read EA-XAS1, and nothing but the log said so. Now, before the game starts (`src/sps_scan.h`):
+
+1. The names and sizes of the `.sps` files are compared with those of the known editions. If they match, which takes
+   about 25 ms, nothing else is done.
+2. Otherwise each file's header is read. At the first codec that only the original player can read, that player is used for
+   the whole session, and the log names the file and codec.
+
+Damaged files, and codecs neither player reads, do not cause a switch. To add a format, decode it in `src/sps_decode.h` and add it to
+`can_decode`; games that use it then stay on the native player. Keep the check for the formats that are left.
+
+## Settings and options
+
+| Where | Name | Effect |
+|---|---|---|
+| Options > General | Sound FX, Music | Volumes, stored in `settings.sb` as `sfx_volume` and `music_volume`. Sound FX includes dialogue. |
+| Options > Controls | Melee/Stomp Sound (`melee_sound`) | The extra swipe sound for a melee or Stomp. Off by default; the attack itself is always heard. |
+| `port_settings.ini` | `audio_buffer_frames` | Native player's buffer, 256 to 4096 frames, rounded up to a power of two. `0` or absent lets the device choose. Raise it if the sound crackles; the delay grows with it. |
+| Command line | `--legacy-audio` | Use the original player. |
+| Command line | `--native-audio` | The default; has no effect. |
+| Command line | `--dump-audio FILE` | Write what is played to `FILE` as raw 16-bit stereo at 44,100 Hz. Works with both players. |
+
+## What is played, and how loud
+
+- **Output is stereo.** Sounds with a position are panned left and right and fade with distance. On 5.1 and 7.1 devices SDL sends
+  the two channels to the front speakers and leaves the rest silent.
+- **Dialogue** is played at the Sound FX volume, the same in both ears and at any distance. Sound effects are played at
+  half of it, as in the original.
+- **Both players keep the same balance** between dialogue and background. The native one is louder overall: about
+  2.5 times in recordings of the same scene.
+- **Pausing** holds dialogue and continues it from the same place. Sound effects stop.
+- **Skipping a cutscene** also ends its soundtrack, dialogue included.
+- **Low-health warning:** the suit's voice cue is not played while a save or New Game+ is loading
+  (`src/game_patches.cpp`). See [DIFFICULTY_AND_HEALTH.md](DIFFICULTY_AND_HEALTH.md) for when it is.
+
+## Finding an audio problem
+
+Subtitles run on their own timers, so they still appear when a voice is missing.
+
+| Log line | Meaning |
+|---|---|
+| `native audio: replaced 20 im::SoundManager entry points` | The native player is in use |
+| `native audio: SDL2 host mixer started (48000 Hz, 2 ch, ...)` | Output is open. `SDL_OpenAudioDevice failed` instead means no sound at all. |
+| `native audio: NAME.sps uses codec 0x15 (...), which only the original player can play` | An edited game; the original player is used |
+| `native audio: failed to decode ...` | That clip is silent. Logged only the first time for each file. |
+| `native audio: missing clip ...` | The file is not in the imported game data |
+| `native audio: summary ...` | Written on exit: how many effects, dialogue clips and tracks were played, and `missing` and `errors` counts |
+| `audio: N underruns so far ...` | The original player is in use; a growing number means crackling |
+
+If only dialogue is missing, start once with `--legacy-audio`. If that brings it back, the native player cannot read those
+files, and the log says why.
+
+## Files
 
 ### `published/sounds/soundBase.sb`
 A flat sequential binary table (not SBIN) loaded by `SoundsBase::Init` via `EA::IO::FileStream` (`AssetManager.open`).
@@ -45,13 +142,6 @@ Both are SBIN v2 databases:
 - `stringdata/<lang>/deadspace.bin` stores `StringTable` → `StringPair { stringid, string, halversion }`, resolving
   each `Step.ID` to localized text.
 
-## Host audio backend (default)
-
-By default the port replaces `im::SoundManager` (`src/native_audio.cpp`) with a native host SDL2 mixer (`src/audio_mixer.h`) and pure-C++ EA-XAS1 / FSB4 decoding (`src/sps_decode.h`, `src/fsb_library.h`), providing 48 simultaneous SFX voices plus dedicated VO and Music slots at the host device's native sample rate and bypassing guest `EAAudioCore`. A single-line playback summary (`native audio: summary ...`) is logged on shutdown.
-
-Pass `--legacy-audio` to fall back to the original guest `EAAudioCore` mixer (which also runs automatically if any `SoundManager` hook symbol is unavailable).
-The mixer only decodes EA-XAS1. `EAAudioCore` also knows 16-bit PCM, EA-XMA, EALayer3 and EA Speex, which edited games such as fan dubs may use. If any `.sps` file has such a codec, the original player is used for the whole session, and the log names the file and codec (`src/sps_scan.h`). `--native-audio` remains accepted as an explicit no-op.
-
 ## Runtime playback & chaining (`libDeadSpace.so`)
 
 1. Triggers (`SoundEmitter::playSound` or `GameObject::playSound`) call **both** `SoundManager::playSound(key, pos)`
@@ -92,8 +182,7 @@ records stay within `SoundsBase`'s 460-slot capacity.
 ### Category C — Wrong channel type on a mapped voice line
 - **`deadspace/suit/locations/enter_reactor`** (`06_titan_reactor_01.scene.sb`, `suit_09_Now_entering_reactor_01_02.sps`):
   Tagged `type = 0` (regular SFX pool) instead of `type = 2` (VO slot) — the only mapped voice line with `type = 0`.
-  Less likely to drop now that all 6 SFX slots are unlocked with voice stealing, but still inconsistent with every other
-  suit announcement.
+  The original player may drop it when its 6 effect slots are full; the native one has room.
 
 ### Category D — Unused / unmapped `subtitles.sb` entries
 - `deadspace/tyler/5-1_06`: 8-step subtitle track, missing from `soundBase.sb`, not referenced by any map.
@@ -105,7 +194,8 @@ records stay within `SoundsBase`'s 460-slot capacity.
 Because all dialogue and suit announcements share one `type == 2` slot (`sm + 0x60`) and one `nextSoundName` string
 (`sm + 0xa0`), a suit announcement (e.g. low health, waypoint updated, quarantine) firing mid-conversation immediately
 stops the active VO and overwrites `nextSoundName`, cutting off the rest of a chained conversation while subtitles keep
-advancing on their timers. A future runtime fix would need a small VO queue or priority rule in `SoundManager::playSound`.
+advancing on their timers. The native player does the same. A fix
+would need a small VO queue or priority rule (`Mixer::play_vo`).
 
 ## Inspection & export tool (`tools/audio_subtitles.py`)
 

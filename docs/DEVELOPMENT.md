@@ -144,7 +144,8 @@ write-permission job. The Windows installer stays manual; see [RELEASING.md](REL
 - `installer/`: the Windows installer / uninstaller
 - `src/render/native.*`, `src/lights.*`: the native renderer: lighting, shadow maps, post-processing
 - `src/texpack.*`, `src/ktx_texture.h`, `src/ipad_textures.h`: texture packs (PNG overrides, HD KTX, iPad 2 HD diffuse/specular maps)
-- `src/native_audio.*`, `src/sps_decode.h`: native SDL2 audio mixer and EA XAS1 `.sps`/`.sph` decoder
+- `src/native_audio.*`, `src/audio_mixer.h`, `src/sps_decode.h`, `src/sps_scan.h`: the native audio player, its `.sps` decoder and the check for
+  formats it lacks (see [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md))
 - `src/survival_mode.*`: Survival mode arenas, wave progression, and credit banking
 - `src/high_fps_physics.h`: high-FPS Bullet lockstep and zero-G landing guard
 - `src/input.*`, `src/menu_nav.*`: keyboard, mouse and controller; menu navigation

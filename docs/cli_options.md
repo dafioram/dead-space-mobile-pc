@@ -67,7 +67,7 @@ Usage: deadspace [options]
 | `--msaa N` | Override the anti-aliasing sample count for this run (`0`, `2`, `4`, or `8`). Does not change the saved Anti-Aliasing setting; **Options > Graphics** shows the level in use, and changing it there saves it. |
 | `--native-prep MODE` | Select Native renderer CPU vertex/normal preparation mode: `optimized` (default) or `reference`. Startup-only; does not select the Native renderer or affect Legacy. Invalid modes exit with code `2`. Details: [NATIVE_PREPARATION.md](NATIVE_PREPARATION.md). |
 | `--atc-textures` | Force original-APK ATC texture decoding instead of ETC2. Normally auto-detected via `gamedata/atc_textures` during APK import; see [APK_IMPORT.md](APK_IMPORT.md#texture-format-notes). |
-| `--legacy-audio` | Fall back to the legacy guest `EAAudioCore` audio engine instead of the default host SDL2 mixer. Details: [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#host-audio-backend-default). |
+| `--legacy-audio` | Use the game's original audio player instead of the port's own. Details: [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#the-two-players). |
 | `--native-audio` | Explicitly request the default host SDL2 audio mixer (accepted as a no-op). |
 
 ---
@@ -166,7 +166,7 @@ These flags are intended for testing, diagnosis, and automation rather than ordi
 | APK layouts, `--import-only` policy & `tools/prepare_apk_test.py` | [docs/APK_IMPORT.md](APK_IMPORT.md) |
 | `--dump-textures-png`, PNG/KTX1 packs & `--ipa` HD/specular precedence | [docs/TEXTURE_PACKS.md](TEXTURE_PACKS.md) |
 | `--native-prep` vertex/normal preparation & validation | [docs/NATIVE_PREPARATION.md](NATIVE_PREPARATION.md) |
-| `--legacy-audio` / host SDL2 mixer & subtitle formats | [docs/AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md) |
+| Audio players, sound formats, settings, troubleshooting & subtitles | [docs/AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md) |
 | Save/load reliability, profile locks & recovery | [docs/SAVE_LOAD_RELIABILITY.md](SAVE_LOAD_RELIABILITY.md) |
 | Renderers, graphics options & performance tuning | [docs/RENDERING.md](RENDERING.md) |
 | `port_settings.ini` options & input internals | [docs/CONTROLS.md](CONTROLS.md) |
