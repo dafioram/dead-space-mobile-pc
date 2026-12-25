@@ -50,8 +50,10 @@ right shows scroll position):
   **Frame Rate Limit** (30 / 60 / 72 / 90 / 120 / 144 / 240 / Unlimited, default 60; rates above 60 are untested
   beyond walking speed) and **Show FPS** (No/Yes, off by default).
 - **Controls**: **Mouse Sensitivity** (10–300%), **Mouse Smoothing**, **Free Look (Standing)**,
-  **Combine Kinesis/Interact** (No/Yes, default No), remappable keyboard/mouse rows (`Esc` cancels;
-  picking a key already in use swaps bindings) and **Reset Controls**.
+  **Combine Kinesis/Interact** (No/Yes, default No), **Melee/Stomp Sound** and **Melee/Stomp Arrow**
+  (No/Yes, default No: the original's touch feedback, for the controller too; stomp boxes and power
+  switches always show the arrow), remappable keyboard/mouse
+  rows (`Esc` cancels; picking a key already in use swaps bindings) and **Reset Controls**.
 - **Controller**: **Stick Sensitivity** (10–300%), **Combine Kinesis/Interact** (No/Yes, mirrored
   with Controls), remappable controller rows (`Start`/`Options`/`Menu` cannot be bound; actions may
   share a button when split by aiming) and **Reset Controller**.
@@ -78,7 +80,7 @@ Technical details:
   Recognised keys: `combine_kinesis`, `msaa`, `mouse_sensitivity`, `mouse_smoothing`, `free_look`,
   `renderer`, `anisotropy`, `reversed_depth`, `bloom`, `sharpen`, `ambient_occlusion`,
   `dynamic_lights`, `specular`, `shadows`, `light_shadows`, `light_contrast`, `vignette`,
-  `texture_packs`, `vsync`, `show_fps`, `fps_limit`, `pad_sensitivity`, `unlock_ng_plus_difficulty` (see
+  `texture_packs`, `vsync`, `show_fps`, `fps_limit`, `pad_sensitivity`, `melee_sound`, `melee_arrow`, `unlock_ng_plus_difficulty` (see
   [DIFFICULTY_AND_HEALTH.md](DIFFICULTY_AND_HEALTH.md#choosing-a-difficulty-for-new-game)), `bind_<control>` (SDL key
   names, e.g. `Left Shift`, `CapsLock`) and `padbind_<action>` (canonical button names such as `A`,
   `RB`, `Touchpad`, displayed using the active controller family's labels).

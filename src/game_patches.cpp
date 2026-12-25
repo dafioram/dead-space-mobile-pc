@@ -118,7 +118,9 @@ const std::vector<PortRow>& port_rows() {
                                   {"MOUSE_SENS", "Mouse Sensitivity", true, -1, kPageControls, 0},
                                   {"SMOOTHING", "Mouse Smoothing", false, -1, kPageControls, 0},
                                   {"FREE_LOOK", "Free Look (Standing)", false, -1, kPageControls, 0},
-                                  {"COMBINE_KINESIS", "Combine Kinesis/Interact", false, -1, kPageControls, 0}};
+                                  {"COMBINE_KINESIS", "Combine Kinesis/Interact", false, -1, kPageControls, 0},
+                                  {"MELEE_SOUND", "Melee/Stomp Sound", false, -1, kPageControls, 0},
+                                  {"MELEE_ARROW", "Melee/Stomp Arrow", false, -1, kPageControls, 0}};
         for (int i = 0; i < input::binding_count(); i++)
             r.push_back({"BIND_" + std::to_string(i), input::binding(i).label, false, i, kPageControls, 0});
         r.push_back({"RESET_BINDS", "Reset Controls", false, -1, kPageControls, 0});
@@ -570,7 +572,34 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
     return false;
 }
 
+// The arrow that says a melee or stomp would land here. Objects that need one (stomp boxes, power switches, the last
+// boss) ask for it every frame, and so does every enemy in reach, through walls too. The Melee/Stomp Arrow option
+// turns off the enemies' one. Only the drawing: the game also goes by it to accept those swipes on a touchscreen.
+struct ObjectHintSite {
+    const char* sym;
+    u32 ret;  // where its GameWorld::addEnvFlag call returns to
+};
+constexpr ObjectHintSite kObjectHintSites[] = {
+    {"_ZN18GameObjectStompBox8onUpdateEi", 0xf4},
+    {"_ZN21GameObjectShootSwitch26updateSlashEnvironmentFlagEv", 0x1a4},
+    {"_ZN28GameObjectShootSwitchCovered26updateSlashEnvironmentFlagEv", 0x14c},
+    {"_ZN14GameObjectBoss22updateEnvironmentFlagsEv", 0x28c},
+    {"_ZN14GameObjectBoss22updateEnvironmentFlagsEv", 0x2d8},
+    {"_ZN20DementiaDoppleganger8onUpdateEi", 0x18c},
+};
+constexpr u32 kObjectHintMs = 250;  // still wanted this long after it was last asked for
+u32 g_object_hint_sites[std::size(kObjectHintSites)] = {};
+std::atomic<u32> g_object_hint_ms{0};
+void on_add_env_flag(cpu::Ctx& c) {
+    if (std::find(std::begin(g_object_hint_sites), std::end(g_object_hint_sites), c.lr()) != std::end(g_object_hint_sites))
+        g_object_hint_ms = SDL_GetTicks() | 1;
+}
+
 void on_render_stomp_slash_swipe(cpu::Ctx& c) {
+    if (!settings::get_int("melee_arrow", 0) && (!g_object_hint_ms || SDL_GetTicks() - g_object_hint_ms > kObjectHintMs)) {
+        cpu::skip_function(c, 0);
+        return;
+    }
     const u32 hud = c.reg(0);
     if (hud >= 0x10000 && mem::range_mapped(hud + input::kHudStompSlashModeOffset, 1)) {
         g_swipe_ctx.store(input::swipe_context_for_hud_mode(mem::r8(hud + input::kHudStompSlashModeOffset)),
@@ -834,6 +863,10 @@ void on_panel_init(cpu::Ctx& c) {
             set_options(pw.w, {"NO", "YES"});
             pw.shown = settings::get_int("show_fps", 0) ? 1 : 0;
             select(pw.w, pw.shown);
+        } else if (r.key == "MELEE_SOUND" || r.key == "MELEE_ARROW") {
+            set_options(pw.w, {"NO", "YES"});
+            pw.shown = settings::get_int(r.key == "MELEE_SOUND" ? "melee_sound" : "melee_arrow", 0) ? 1 : 0;
+            select(pw.w, pw.shown);
         } else if (r.key == "TEXFILTER") {
             // anisotropy levels up to what the GPU offers (native renderer only)
             std::vector<std::string> ids = {"AA_OFF"};
@@ -949,6 +982,8 @@ void poll_port_rows() {
             settings::set_int("fps_limit", kFpsChoices[std::clamp(idx, 0, int(std::size(kFpsChoices)) - 1)].limit);
         } else if (r.key == "SHOW_FPS") {
             settings::set_int("show_fps", idx ? 1 : 0);
+        } else if (r.key == "MELEE_SOUND" || r.key == "MELEE_ARROW") {
+            settings::set_int(r.key == "MELEE_SOUND" ? "melee_sound" : "melee_arrow", idx ? 1 : 0);
         } else if (r.key == "TEXFILTER") {
             render::set_anisotropy(1 << idx);
             settings::set_int("anisotropy", render::anisotropy());
@@ -1607,6 +1642,12 @@ void install() {
     if (u32 f = elf::find("_ZN3Hud24renderHUDStompSlashSwipeERN2im14SpriteGraphicsE")) {
         if (!cpu::hook_entry(f, "Hud::renderHUDStompSlashSwipe", on_render_stomp_slash_swipe))
             LOGW("control prompts: cannot hook Hud::renderHUDStompSlashSwipe");
+    }
+    for (size_t i = 0; i < std::size(kObjectHintSites); i++)
+        if (u32 f = elf::find(kObjectHintSites[i].sym)) g_object_hint_sites[i] = f + kObjectHintSites[i].ret;
+    if (u32 f = elf::find("_ZN9GameWorld10addEnvFlagEi")) {
+        if (!cpu::hook_entry(f, "GameWorld::addEnvFlag", on_add_env_flag))
+            LOGW("control prompts: cannot hook GameWorld::addEnvFlag");
     }
     if (u32 f = elf::find("_ZN3Hud14renderHUDSwipeERN2im14SpriteGraphicsEffffia")) {
         if (!cpu::hook_entry(f, "Hud::renderHUDSwipe", on_render_hud_swipe))
