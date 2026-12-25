@@ -64,6 +64,7 @@ int binding_code(int i);
 // Assigns a code; an action already using it takes this action's old code (swap).
 void set_binding(int i, int code);
 void reset_bindings();
+void reload_bindings();  // reads them, and Combine Kinesis, from the settings again
 std::string code_name(int code);  // canonical name for port_settings.ini: "W", "Left Shift", "A", "Touchpad"...
 std::string display_code_name(int code, PadFamily family);  // family-aware display name: "Cross", "R1", "View"...
 // Every code that can be bound (for building the menu's string table).

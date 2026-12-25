@@ -825,17 +825,41 @@ void on_panel_reset(cpu::Ctx&) {
     }
 }
 
-// Leaving Options with Back undoes what was changed since it was opened. The game starts by comparing Sound FX from here.
-int g_voices_on_open = -1;
+// Leaving Options with Back undoes what was changed since it was opened, on the added pages as on the game's own.
+struct OptionsOnOpen {
+    std::vector<int> shown;  // of each port row
+    int msaa_index = 0;
+    std::vector<std::pair<std::string, std::string>> stored;  // setting and value; "" if it was not in the file
+};
+OptionsOnOpen g_on_open;
+bool g_options_backed_out = false;  // until the panel is gone: undo pending, then ignore its widgets
+bool g_undo_pending = false;
+
+void remember_options() {
+    g_on_open = {};
+    for (const PortWidget& pw : g_port) g_on_open.shown.push_back(pw.shown);
+    g_on_open.msaa_index = g_shown_index;
+    std::vector<std::string> keys = {
+        "msaa", "renderer", "anisotropy", "bloom", "sharpen", "ambient_occlusion", "dynamic_lights", "specular", "shadows",
+        "light_shadows", "light_contrast", "texture_packs", "vignette", "vsync", "fps_limit", "show_fps", "mouse_sensitivity",
+        "mouse_smoothing", "free_look", "combine_kinesis", "melee_sound", "melee_arrow", "pad_sensitivity", "voice_volume"};
+    for (const PortRow& r : port_rows())
+        if (r.bind >= 0) keys.push_back((r.bind >= input::kPadBindBase ? "padbind_" : "bind_") + std::string(input::binding(r.bind).key));
+    for (const std::string& key : keys) g_on_open.stored.emplace_back(key, settings::get_string(key, ""));
+}
+
+// The game starts by comparing Sound FX with its old value from here.
 u32 g_options_back_sites[2] = {};
 void on_get_sfx_volume(cpu::Ctx& c) {
-    if (g_voices_on_open < 0 || (c.lr() != g_options_back_sites[0] && c.lr() != g_options_back_sites[1])) return;
-    native_audio::set_voice_volume(g_voices_on_open);
+    if (!g_panel || (c.lr() != g_options_back_sites[0] && c.lr() != g_options_back_sites[1])) return;
+    input::begin_capture(-1);
+    g_undo_pending = g_options_backed_out = true;
 }
 
 void on_panel_init(cpu::Ctx& c) {
     u32 panel = c.reg(0);
     if (panel == g_panel) return;  // already augmented
+    g_options_backed_out = false;
     u32 sel = add_widget(panel, fn_add_toggle, "BTN_ANTI_ALIASING");
     if (!sel) return;
     // Anti-aliasing: replace the default No/Yes with Off/2x/4x/8x (option value = samples)
@@ -879,7 +903,6 @@ void on_panel_init(cpu::Ctx& c) {
             // From now on it has a value of its own: the row above changes Sound FX alone.
             pw.shown = native_audio::voice_volume();
             native_audio::set_voice_volume(pw.shown);
-            g_voices_on_open = pw.shown;
             show_percent(pw.w, pw.shown);
         } else if (r.key == "MOUSE_SENS") {
             pw.shown = mouse_sens();
@@ -951,11 +974,71 @@ void on_panel_init(cpu::Ctx& c) {
             pw.shown = 0;
         }
     }
+    remember_options();
 }
 
 void refresh_bindings() {
     for (size_t i = 0; i < port_rows().size(); i++)
         if (port_rows()[i].bind >= 0 && g_port[i].w) show_binding(g_port[i], port_rows()[i].bind);
+}
+
+// Puts a row's value (selector index, or percent for a slider) into effect and saves it. Not for bindings and resets.
+void apply_row(const PortRow& r, int idx) {
+    if (r.key == "VOICE_VOLUME") {
+        native_audio::set_voice_volume(idx);
+    } else if (r.slider) {
+        settings::set_int(r.key == "PAD_SENS" ? "pad_sensitivity" : "mouse_sensitivity", idx);
+    } else if (r.key == "COMBINE_KINESIS" || r.key == "PAD_COMBINE_KINESIS") {
+        input::set_combine_kinesis(idx != 0);
+    } else if (r.key == "SMOOTHING") {
+        settings::set_int("mouse_smoothing", idx ? 1 : 0);
+    } else if (r.key == "FREE_LOOK") {
+        settings::set_int("free_look", idx ? 1 : 0);
+    } else if (r.key == "BLOOM") {
+        render::set_bloom(idx);
+        settings::set_int("bloom", render::bloom());
+    } else if (r.key == "SHARPEN") {
+        render::set_sharpen(idx);
+        settings::set_int("sharpen", render::sharpen());
+    } else if (r.key == "LIGHT_CONTRAST") {
+        render::set_env_light(idx);
+        settings::set_int("light_contrast", render::env_light());
+    } else if (r.key == "VSYNC") {
+        settings::set_int("vsync", idx ? 1 : 0);
+        SDL_GL_SetSwapInterval(idx ? 1 : 0);
+    } else if (r.key == "VIGNETTE") {
+        render::set_vignette(idx != 0);
+        settings::set_int("vignette", idx ? 1 : 0);
+    } else if (r.key == "TEXPACKS") {  // (textures are replaced as they load: takes effect at the next start)
+        settings::set_int("texture_packs", idx ? 1 : 0);
+    } else if (r.key == "LIGHT_SHADOWS") {
+        render::set_light_shadows(idx != 0);
+        settings::set_int("light_shadows", idx ? 1 : 0);
+    } else if (r.key == "SHADOWS") {
+        render::set_shadows(idx);
+        settings::set_int("shadows", render::shadows());
+    } else if (r.key == "SPECULAR") {
+        render::set_specular(idx);
+        settings::set_int("specular", render::specular());
+    } else if (r.key == "DLIGHTS") {
+        render::set_lights(idx);
+        settings::set_int("dynamic_lights", render::lights_level());
+    } else if (r.key == "AO") {
+        render::set_ao(idx);
+        settings::set_int("ambient_occlusion", render::ao());
+    } else if (r.key == "FPS_LIMIT") {
+        settings::set_int("fps_limit", kFpsChoices[std::clamp(idx, 0, int(std::size(kFpsChoices)) - 1)].limit);
+    } else if (r.key == "SHOW_FPS") {
+        settings::set_int("show_fps", idx ? 1 : 0);
+    } else if (r.key == "MELEE_SOUND" || r.key == "MELEE_ARROW") {
+        settings::set_int(r.key == "MELEE_SOUND" ? "melee_sound" : "melee_arrow", idx ? 1 : 0);
+    } else if (r.key == "TEXFILTER") {
+        render::set_anisotropy(1 << idx);
+        settings::set_int("anisotropy", render::anisotropy());
+    } else if (r.key == "RENDERER") {
+        if (render::available()) render::set_enabled(idx == 1);
+        settings::set_string("renderer", render::enabled() ? "native" : "legacy");
+    }
 }
 
 // Polls the port rows (main thread, once per frame).
@@ -988,75 +1071,30 @@ void poll_port_rows() {
                 const int voices = int(std::lround(std::clamp(v, 0.0f, 1.0f) * 100.0f));
                 if (voices != pw.shown) {
                     pw.shown = voices;
-                    native_audio::set_voice_volume(voices);
+                    apply_row(r, voices);
                 }
                 continue;
             }
             int pct = kSensMin + int(std::lround(std::clamp(v, 0.0f, 1.0f) * float(kSensMax - kSensMin)));
             if (pct != pw.shown) {
                 pw.shown = pct;
-                settings::set_int(r.key == "PAD_SENS" ? "pad_sensitivity" : "mouse_sensitivity", pct);
+                apply_row(r, pct);
             }
             continue;
         }
         int idx = selected(pw.w);
         if (idx == pw.shown) continue;
         pw.shown = idx;
-        if (r.key == "COMBINE_KINESIS" || r.key == "PAD_COMBINE_KINESIS") {
-            const bool next = idx != 0;
-            input::set_combine_kinesis(next);
-            g_panel_combine_kinesis = next;
-            sync_combine_kinesis_widgets();
-            refresh_tutorial_text();
-        } else if (r.key == "SMOOTHING") {
-            settings::set_int("mouse_smoothing", idx ? 1 : 0);
-        } else if (r.key == "FREE_LOOK") {
-            settings::set_int("free_look", idx ? 1 : 0);
-        } else if (r.key == "BLOOM") {
-            render::set_bloom(idx);
-            settings::set_int("bloom", render::bloom());
-        } else if (r.key == "SHARPEN") {
-            render::set_sharpen(idx);
-            settings::set_int("sharpen", render::sharpen());
-        } else if (r.key == "LIGHT_CONTRAST") {
-            render::set_env_light(idx);
-            settings::set_int("light_contrast", render::env_light());
-        } else if (r.key == "VSYNC") {
-            settings::set_int("vsync", idx ? 1 : 0);
-            SDL_GL_SetSwapInterval(idx ? 1 : 0);
-        } else if (r.key == "VIGNETTE") {
-            render::set_vignette(idx != 0);
-            settings::set_int("vignette", idx ? 1 : 0);
-        } else if (r.key == "TEXPACKS") {  // (textures are replaced as they load: takes effect at the next start)
-            settings::set_int("texture_packs", idx ? 1 : 0);
-        } else if (r.key == "LIGHT_SHADOWS") {
-            render::set_light_shadows(idx != 0);
-            settings::set_int("light_shadows", idx ? 1 : 0);
-        } else if (r.key == "SHADOWS") {
-            render::set_shadows(idx);
-            settings::set_int("shadows", render::shadows());
-        } else if (r.key == "SPECULAR") {
-            render::set_specular(idx);
-            settings::set_int("specular", render::specular());
-        } else if (r.key == "DLIGHTS") {
-            render::set_lights(idx);
-            settings::set_int("dynamic_lights", render::lights_level());
-        } else if (r.key == "AO") {
-            render::set_ao(idx);
-            settings::set_int("ambient_occlusion", render::ao());
-        } else if (r.key == "FPS_LIMIT") {
-            settings::set_int("fps_limit", kFpsChoices[std::clamp(idx, 0, int(std::size(kFpsChoices)) - 1)].limit);
-        } else if (r.key == "SHOW_FPS") {
-            settings::set_int("show_fps", idx ? 1 : 0);
-        } else if (r.key == "MELEE_SOUND" || r.key == "MELEE_ARROW") {
-            settings::set_int(r.key == "MELEE_SOUND" ? "melee_sound" : "melee_arrow", idx ? 1 : 0);
-        } else if (r.key == "TEXFILTER") {
-            render::set_anisotropy(1 << idx);
-            settings::set_int("anisotropy", render::anisotropy());
-        } else if (r.key == "RENDERER") {
-            if (render::available()) render::set_enabled(idx == 1);
-            settings::set_string("renderer", render::enabled() ? "native" : "legacy");
-            if (!render::enabled() && idx == 1) { select(pw.w, 0); pw.shown = 0; }  // not available
+        if (r.bind < 0 && r.key != "PAD_RESET" && r.key != "RESET_BINDS") {
+            apply_row(r, idx);
+            if (r.key == "COMBINE_KINESIS" || r.key == "PAD_COMBINE_KINESIS") {
+                g_panel_combine_kinesis = idx != 0;
+                sync_combine_kinesis_widgets();
+                refresh_tutorial_text();
+            } else if (r.key == "RENDERER" && !render::enabled() && idx == 1) {  // not available
+                select(pw.w, 0);
+                pw.shown = 0;
+            }
         } else if (r.bind >= 0) {
             if (idx == 1 && !capturing) {
                 input::begin_capture(r.bind);
@@ -1079,6 +1117,31 @@ void poll_port_rows() {
             LOGI("options: controls reset to defaults");
         }
     }
+}
+
+void undo_options() {
+    for (size_t i = 0; i < port_rows().size() && i < g_port.size() && i < g_on_open.shown.size(); i++) {
+        const PortRow& r = port_rows()[i];
+        if (r.bind >= 0 || r.key == "PAD_RESET" || r.key == "RESET_BINDS") continue;
+        const int now = r.key == "RENDERER" ? int(render::enabled()) : g_port[i].shown;  // (F8 switches it without the row)
+        if (now == g_on_open.shown[i]) continue;
+        apply_row(r, g_on_open.shown[i]);
+        g_port[i].shown = g_on_open.shown[i];
+    }
+    if (g_shown_index != g_on_open.msaa_index && g_on_open.msaa_index >= 0) {
+        hle::set_msaa(kAa[g_on_open.msaa_index].samples);
+        g_shown_index = g_on_open.msaa_index;
+    }
+    // Last, the settings exactly as they were: also values the rows cannot show, and those that were not in the file.
+    bool rebind = false;
+    for (const auto& [key, value] : g_on_open.stored) {
+        if (settings::get_string(key, "") == value) continue;
+        if (value.empty()) settings::erase_key(key);
+        else settings::set_string(key, value);
+        rebind |= key.starts_with("bind_") || key.starts_with("padbind_");
+    }
+    if (rebind) input::reload_bindings();
+    LOGI("options: changes undone");
 }
 
 // ---------------------------------------------------------------- options paging
@@ -1930,7 +1993,11 @@ void draw_scrollbar() {
 void frame() {
     refresh_tutorial_text();
     draw_scrollbar();
-    if (!g_selector) return;
+    if (g_undo_pending) {
+        g_undo_pending = false;
+        undo_options();
+    }
+    if (!g_selector || g_options_backed_out) return;
     if (!g_panel || !mem::range_mapped(g_panel, 4) || mem::r32(g_panel) != g_panel_vtable) {  // panel went away without us noticing
         g_panel = g_selector = 0;
         g_port.clear();

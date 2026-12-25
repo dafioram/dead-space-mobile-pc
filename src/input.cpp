@@ -1349,6 +1349,7 @@ void set_binding(int i, int code) {
     for (const auto& [k, v] : to_save) settings::set_string(k, v);
     g_binding_gen.fetch_add(1, std::memory_order_relaxed);
 }
+void reload_bindings() { load_bindings(); }
 void reset_bindings() {
     settings::erase_prefix("bind_");
     {

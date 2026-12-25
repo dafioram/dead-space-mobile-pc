@@ -59,6 +59,9 @@ right shows scroll position):
   with Controls), remappable controller rows (`Start`/`Options`/`Menu` cannot be bound; actions may
   share a button when split by aiming) and **Reset Controller**.
 
+Changes on every page apply at once. The check mark keeps them; **Back** (or `Esc`) undoes everything changed since
+Options was opened, key bindings and the two control resets included.
+
 Technical details:
 
 - **MSAA driver validation:** available MSAA choices depend on the GPU driver. The menu and saved
