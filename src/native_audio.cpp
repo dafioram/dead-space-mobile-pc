@@ -3,6 +3,7 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -66,6 +67,9 @@ std::mt19937 g_rng(0xD3AD5A5Eu);
 u32 fn_tweaks_get = 0;
 u32 fn_app_inst = 0;
 u32 fn_world_layer = 0;
+
+constexpr const char* kVoiceVolumeKey = "voice_volume";
+int stored_voice_volume() { return std::min(settings::get_int(kVoiceVolumeKey, -1), 100); }  // -1: follows Sound FX
 
 u32 fnv1a_cstr(const char* s) {
     if (!s || !*s) return 0;
@@ -515,6 +519,8 @@ void hk_set_cat_volume(cpu::Ctx& c) {
     std::memcpy(&bits, &vol, 4);
     if (h == kCatSfxHashA || h == kCatSfxHashB) {
         g_mixer.set_sfx_volume(vol);
+        const int voices = stored_voice_volume();
+        g_mixer.set_vo_volume(voices < 0 ? vol : float(voices) / 100.0f);
         if (sm && mem::range_mapped(sm + 0x98, 4)) mem::w32(sm + 0x98, bits);
     } else if (h == kCatMusicHash) {
         g_mixer.set_music_volume(vol);
@@ -542,7 +548,62 @@ void hk_set_cat_mute(cpu::Ctx& c) {
     c.ret(0);
 }
 
+// ---------------------------------------------------------------- the Voices option in the original player
+// SoundEngine::SetVolume(voice, volume) is given the Sound FX volume for the dialogue slot from these two places.
+u32 g_voice_volume_sites[2] = {};
+u32 fn_set_volume = 0;
+void on_set_volume(cpu::Ctx& c) {
+    const int voices = stored_voice_volume();
+    if (voices < 0 || (c.lr() != g_voice_volume_sites[0] && c.lr() != g_voice_volume_sites[1])) return;
+    const float volume = float(voices) / 100.0f;
+    u32 bits = 0;
+    std::memcpy(&bits, &volume, 4);
+    c.set_reg(1, bits);
+}
+
 }  // namespace
+
+void install_voice_volume() {
+    const u32 play = elf::find("_ZN2im12SoundManager9playSoundERKN5eastl12basic_stringIwNS_20StringEASTLAllocatorEEERK9btVector3");
+    const u32 category = elf::find("_ZN2im12SoundManager17setCategoryVolumeEPKcf");
+    const u32 set = elf::find("_ZN11SoundEngine9SetVolumeEPN2EA5Audio4Core5VoiceEf");
+    if (!play || !category || !set || !cpu::hook_entry(set, "SoundEngine::SetVolume", on_set_volume)) {
+        LOGW("audio: the Voices option does not work with this game's original player");
+        return;
+    }
+    g_voice_volume_sites[0] = play + 0x15c;
+    g_voice_volume_sites[1] = category + 0xa4;
+    fn_set_volume = set;
+}
+
+int voice_volume() {
+    if (const int voices = stored_voice_volume(); voices >= 0) return voices;
+    static const u32 fn_settings = elf::find("_ZN8Settings11getInstanceEv"), fn_volume = elf::find("_ZNK8Settings12getSFXVolumeEv");
+    if (!fn_settings || !fn_volume) return 75;
+    const u32 bits = cpu::call(fn_volume, {cpu::call(fn_settings)});
+    float volume = 0;
+    std::memcpy(&volume, &bits, 4);
+    return std::clamp(int(std::lround(volume * 100.0f)), 0, 100);
+}
+
+void set_voice_volume(int percent) {
+    percent = std::clamp(percent, 0, 100);
+    settings::set_int(kVoiceVolumeKey, percent);
+    if (g_active) {
+        g_mixer.set_vo_volume(float(percent) / 100.0f);
+        return;
+    }
+    // A line that is being spoken: the dialogue slot is im::SoundManager +0x60, and its voice +4.
+    static const u32 fn_manager = elf::find("_ZN2im12SoundManager15getSoundManagerEv");
+    if (!fn_set_volume || !fn_manager) return;
+    const u32 manager = cpu::call(fn_manager);
+    const u32 slot = manager && mem::range_mapped(manager + 0x60, 4) ? mem::r32(manager + 0x60) : 0;
+    const u32 voice = slot && mem::range_mapped(slot + 4, 4) ? mem::r32(slot + 4) : 0;
+    const float volume = float(percent) / 100.0f;
+    u32 bits = 0;
+    std::memcpy(&bits, &volume, 4);
+    if (voice) cpu::call(fn_set_volume, {voice, bits});
+}
 
 void set_requested(bool on) { g_requested = on; }
 bool requested() { return g_requested; }

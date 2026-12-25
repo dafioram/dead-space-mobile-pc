@@ -80,7 +80,8 @@ read EA-XAS1, and nothing but the log said so. Now, before the game starts (`src
 
 | Where | Name | Effect |
 |---|---|---|
-| Options > General | Sound FX, Music | Volumes, stored in `settings.sb` as `sfx_volume` and `music_volume`. Sound FX includes dialogue. |
+| Options > General | Sound FX, Music | Volumes, stored in `settings.sb` as `sfx_volume` and `music_volume`. |
+| Options > General | Voices (`voice_volume`, 0 to 100) | Volume of dialogue, audio logs and suit announcements (`type == 2`). In `port_settings.ini`, because `settings.sb` has no place for it. Until Options is first opened they follow Sound FX, as in the original; from then on they are separate. |
 | Options > Controls | Melee/Stomp Sound (`melee_sound`) | The extra swipe sound for a melee or Stomp. Off by default; the attack itself is always heard. |
 | `port_settings.ini` | `audio_buffer_frames` | Native player's buffer, 256 to 4096 frames, rounded up to a power of two. `0` or absent lets the device choose. Raise it if the sound crackles; the delay grows with it. |
 | Command line | `--legacy-audio` | Use the original player. |
@@ -91,8 +92,11 @@ read EA-XAS1, and nothing but the log said so. Now, before the game starts (`src
 
 - **Output is stereo.** Sounds with a position are panned left and right and fade with distance. On 5.1 and 7.1 devices SDL sends
   the two channels to the front speakers and leaves the rest silent.
-- **Dialogue** is played at the Sound FX volume, the same in both ears and at any distance. Sound effects are played at
-  half of it, as in the original.
+- **Dialogue** is played at the Voices volume, the same in both ears and at any distance. Sound effects are played at half
+  the Sound FX volume, as in the original.
+- **Voices** also covers the few cutscenes whose speech, music and effects are one recording, such as the opening
+  (`deadspace/cinematics/01`). Vandal's grunts and breathing are sound effects.
+- **With the original player,** Sound FX at zero also silences dialogue: the game then plays nothing at all but music.
 - **Both players keep the same balance** between dialogue and background. The native one is louder overall: about
   2.5 times in recordings of the same scene.
 - **Pausing** holds dialogue and continues it from the same place. Sound effects stop.
