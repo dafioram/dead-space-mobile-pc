@@ -49,7 +49,8 @@ Both are SBIN v2 databases:
 
 By default the port replaces `im::SoundManager` (`src/native_audio.cpp`) with a native host SDL2 mixer (`src/audio_mixer.h`) and pure-C++ EA-XAS1 / FSB4 decoding (`src/sps_decode.h`, `src/fsb_library.h`), providing 48 simultaneous SFX voices plus dedicated VO and Music slots at the host device's native sample rate and bypassing guest `EAAudioCore`. A single-line playback summary (`native audio: summary ...`) is logged on shutdown.
 
-Pass `--legacy-audio` to fall back to the original guest `EAAudioCore` mixer (which also runs automatically if any `SoundManager` hook symbol is unavailable). `--native-audio` remains accepted as an explicit no-op.
+Pass `--legacy-audio` to fall back to the original guest `EAAudioCore` mixer (which also runs automatically if any `SoundManager` hook symbol is unavailable).
+The mixer only decodes EA-XAS1. `EAAudioCore` also knows 16-bit PCM, EA-XMA, EALayer3 and EA Speex, which edited games such as fan dubs may use. If any `.sps` file has such a codec, the original player is used for the whole session, and the log names the file and codec (`src/sps_scan.h`). `--native-audio` remains accepted as an explicit no-op.
 
 ## Runtime playback & chaining (`libDeadSpace.so`)
 

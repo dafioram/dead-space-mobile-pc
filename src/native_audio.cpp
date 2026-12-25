@@ -24,6 +24,7 @@
 #include "settings.h"
 #include "sound_base_patch.h"
 #include "sps_decode.h"
+#include "sps_scan.h"
 
 namespace native_audio {
 
@@ -559,6 +560,15 @@ void set_dump_path(const char* path) {
 
 bool install() {
     g_active = false;
+    // Those sounds would be silent. The players cannot be swapped once the game runs, so look before it starts.
+    const auto sounds = host_file::path(hle::g_assets_dir) / "published" / "sounds";
+    const auto odd = sps_scan::names_and_sizes(sounds) == sps_scan::kStockFiles ? std::nullopt
+                                                                                : sps_scan::find_unsupported(sounds);
+    if (odd) {
+        LOGW("native audio: %s uses codec 0x%02x (%s), which only the original player can play",
+             host_file::utf8(odd->file.filename()).c_str(), unsigned(odd->codec), sps_scan::codec_name(odd->codec));
+        return false;
+    }
     fn_tweaks_get = elf::find("_ZN6Tweaks3getEv");
     fn_app_inst = elf::find("_ZN11Application11getInstanceEv");
     fn_world_layer = elf::find("_ZN11Application13getWorldLayerEv");

@@ -3,10 +3,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "sps_decode.h"
+#include "sps_scan.h"
 
 namespace {
 
@@ -131,11 +135,52 @@ void test_mono_and_stereo_sps() {
     assert(!sps_decode::decode_pcm16(sps_st.data(), sps_st.size() - 10, hdr, pcm, &err));
 }
 
+// A sound format only the game's own player knows has to be noticed before the game starts.
+void test_scan_for_other_codecs() {
+    namespace fs = std::filesystem;
+    const auto require = [](bool ok, const char* what) {
+        if (!ok) throw std::runtime_error(what);
+    };
+    const fs::path dir = fs::temp_directory_path() / "deadspace_sps_scan_test";
+    fs::remove_all(dir);
+    require(!sps_scan::find_unsupported(dir), "a missing folder has nothing to report");
+    fs::create_directories(dir / "sfx" / "vo");
+    const auto write = [&](const fs::path& name, const std::vector<std::uint8_t>& bytes) {
+        std::ofstream(dir / name, std::ios::binary)
+            .write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    };
+    const auto normal = wrap_sps(1, 22050, 128, make_xas1_block(0, 0, 0, 0, 0), 128);
+    auto pcm = normal, damaged = normal;
+    pcm[4] = 0x12;
+    damaged[0] = 0;
+    damaged[4] = 0x12;
+    write("sfx/step.sps", normal);
+    write("sfx/loop.sps", wrap_sps(1, 22050, 128, make_xas1_block(0, 0, 0, 0, 0), 128, true, 16));
+    write("sfx/damaged.sps", damaged);
+    write("sfx/empty.sps", {});
+    write("sfx/vo/other.txt", pcm);
+    require(!sps_scan::find_unsupported(dir), "the usual codec, damaged files and other files are fine");
+    const auto before = sps_scan::names_and_sizes(dir);
+    write("sfx/vo/other.txt", {});
+    require(sps_scan::names_and_sizes(dir) == before, "only sound files count");
+    write("sfx/vo/Line_01.SPS", pcm);
+    const auto added = sps_scan::names_and_sizes(dir);
+    require(added != before, "a new file changes the fingerprint");
+    pcm.push_back(0);
+    write("sfx/vo/Line_01.SPS", pcm);
+    require(sps_scan::names_and_sizes(dir) != added, "and so does a new size");
+    const auto found = sps_scan::find_unsupported(dir);
+    require(found && found->codec == 0x12 && found->file.filename() == "Line_01.SPS", "one voice in another codec is found");
+    require(std::string(sps_scan::codec_name(found->codec)) == "16-bit PCM", "and named");
+    fs::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
     test_xas1_block_math();
     test_mono_and_stereo_sps();
+    test_scan_for_other_codecs();
     std::puts("sps_decode_tests: PASS");
     return 0;
 }
