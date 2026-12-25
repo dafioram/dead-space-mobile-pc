@@ -101,6 +101,10 @@ std::vector<Point3> find_route(const PathGraph& graph, const FloorPlan& plan, Po
                                const std::vector<Barrier>& barriers);
 float length_of(const std::vector<Point3>& route);
 
+// "Find your way to the Growth Chambers" (Chapter 8) has the maze's entrance as its target until the player is through.
+// True once they are inside, where that points the wrong way.
+bool lost_in_maze(const char* level, Point3 target, Point3 player);
+
 // Where things appear on the page.
 struct MapView {
     Point3 center;

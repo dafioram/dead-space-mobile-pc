@@ -169,7 +169,10 @@ void oxygen(Canvas& c, const State& s, float x, float y, float size, Align align
 }
 
 Color clock_color(const SurvivalState& v) { return v.timed && v.clock_ms <= 30000 ? kAmber : kBright; }
-std::string distance_text(const MapState& map) { return std::to_string(int(std::lround(map.target_m))) + " m"; }
+// Empty without a target.
+std::string distance_text(const MapState& map) {
+    return map.target_unknown ? "?" : map.has_target ? std::to_string(int(std::lround(map.target_m))) + " m" : "";
+}
 
 // Otherwise a map without enemies could look safe.
 constexpr const char* kEnemiesHidden = "Enemies hidden";
@@ -262,8 +265,7 @@ void story_wide(Canvas& c, const State& s, const MapOptions& o) {
 
     const float middle = kBand + 83;
     float right = 876;
-    if (s.map.has_target) {
-        const std::string text = distance_text(s.map);
+    if (const std::string text = distance_text(s.map); !text.empty()) {
         c.text(right, middle, 32, text, kAmber, Align::right);
         right -= std::max(c.text_width(32, text), c.text_width(32, "888 m")) + 30;
     }
@@ -319,7 +321,7 @@ constexpr MapArea kSmallMap{10, kStripH + 8, 520, kFootY - kStripH - 14};
 void small_page(Canvas& c, const State& s, const MapOptions& o) {
     const SurvivalState& v = s.survival;
     // At least three digits wide, so that the line breaks stay the same on the way there.
-    const std::string distance = !v.active && s.map.has_target ? distance_text(s.map) : "";
+    const std::string distance = v.active ? "" : distance_text(s.map);
     const float room = 512 - (distance.empty() ? 0.0f : std::max(c.text_width(21, distance), c.text_width(21, "888 m")) + 16);
     const auto lines = v.active ? std::vector<std::string>{} : c.wrap(20, s.objective, room, 2);
     const float extra = lines.size() > 1 ? 24.0f : 0.0f, foot = kFootY - extra;  // a second line comes off the map

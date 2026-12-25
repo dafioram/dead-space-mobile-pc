@@ -332,6 +332,8 @@ MapState read_map(u32 player, u32 world, const std::string& level) {
     if (readable(target, kObjectBody + 4)) {
         out.target = point(objs::pos(target));
         out.has_target = usable(out.target);
+        out.target_unknown = out.has_target && lost_in_maze(level.c_str(), out.target, out.player);
+        if (out.target_unknown) out.has_target = false;
     }
 
     std::vector<Barrier> shut;

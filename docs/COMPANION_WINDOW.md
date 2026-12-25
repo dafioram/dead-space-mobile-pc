@@ -109,6 +109,9 @@ While paused and on Survival's results screen, there is no live player to read, 
 - **Route:** the game's path nodes, linked across lifts, and wherever the network is in separate parts and the floor
   leads straight from one to the other. It ignores locks. Without path nodes near the player or the target, only the
   target and the straight distance are shown.
+- **The maze in Chapter 8** (`04_food_01`, "Find your way to the Growth Chambers"): the game's target is its entrance, although
+  the exit completes the objective. Past the entrance, the page shows "?" instead of a direction and a distance. No other
+  objective has a target at the wrong end.
 - **Zero-G rooms:** three have walls that are walked on, which are only lines from above: both tanks in `03_water_02` and
   the shaft in `06_titan_reactor_01`. While the player is in one and the Zero-G flag is set (world `+0x388`, bit 0), the
   map shows just that room from one fixed side (`kRooms` in `companion_map.cpp`). The three stretches outside in

@@ -379,6 +379,11 @@ void test_map_view() {
     require(next_zoom(0, 1, 8) == 3, "zooming in from the whole level always enlarges it");
     require(next_zoom(3, -1, 8) == 0, "and out leads back to it");
     require(next_zoom(3, -1, 2) == 2 && next_zoom(5, 1, 2) == 5 && next_zoom(0, -1, 2) == 0, "one step, up to the ends");
+    const Point3 entrance{-3, 0, 20};
+    require(!lost_in_maze("04_food_01", entrance, {-3, 1, 15}), "the way to the maze is shown");
+    require(lost_in_maze("04_food_01", entrance, {-3, 1, 24}) && lost_in_maze("04_food_01", entrance, {-14, 1, 72}), "but not back to it");
+    require(!lost_in_maze("04_food_01", {-14, 0, 150}, {-14, 1, 90}), "the next objective is shown again");
+    require(!lost_in_maze("04_food_02", entrance, {-3, 1, 24}), "only in that level");
     require(other_zoom(4, 4, 2) == 0 && other_zoom(0, 4, 2) == 4, "the RIG button goes to the whole level and back");
     require(other_zoom(0, 2, 8) == 3, "back to a level that is really closer");
     require(other_zoom(0, 1, 2) == 1 && other_zoom(0, 5, 27) == 0, "from the first level to the last, or nowhere");

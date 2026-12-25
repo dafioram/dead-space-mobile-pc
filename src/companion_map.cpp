@@ -383,6 +383,12 @@ float length_of(const std::vector<Point3>& route) {
     return sum;
 }
 
+bool lost_in_maze(const char* level, Point3 target, Point3 player) {
+    constexpr float kEntranceX = -3, kEntranceZ = 20;  // the door; the maze lies towards larger z
+    return std::string_view(level) == "04_food_01" && std::hypot(target.x - kEntranceX, target.z - kEntranceZ) < 1.5f &&
+           player.z > kEntranceZ + 1;
+}
+
 // ---------------------------------------------------------------- on the page
 
 void MapView::face_up(float x, float z) {

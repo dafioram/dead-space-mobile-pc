@@ -54,6 +54,7 @@ struct MapState {
     std::vector<Mark> marks;  // items only where the player has been
     std::vector<EnemyMark> enemies;
     bool has_target = false;
+    bool target_unknown = false;  // there is one, but the game does not say where
     bool target_hidden = false;  // it has a distance, but no place on this map
     Point3 target;
     std::vector<Point3> route;  // empty if there is no known way
