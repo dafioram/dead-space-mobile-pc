@@ -886,6 +886,54 @@ void test_survival_ai_pathing_and_spawn_helpers() {
             "3m in narrow [0,5] stays InRange");
 }
 
+void test_run_end_watch() {
+    using Watch = survival_core::RunEndWatch;
+    using Step = Watch::Step;
+    // Runs one situation at 60 FPS and returns when (in ms) the watch first steps in, or -1.
+    const auto first_step = [](Watch& w, int ms, bool dead, bool ended, bool visible, Step want) {
+        for (int t = 16; t <= ms; t += 16) {
+            const Step s = w.tick(16, dead, ended, visible);
+            if (s == Step::None) continue;
+            require(s == want, "the watch takes the step the situation calls for");
+            return t;
+        }
+        return -1;
+    };
+
+    Watch w;
+    require(first_step(w, 60000, false, false, false, Step::None) == -1, "a living player is left alone");
+    require(first_step(w, 2500, true, false, false, Step::None) == -1, "a normal death is left alone");
+    require(w.dead_ms() > 2400, "the time from death to the end of the run is known");
+    require(first_step(w, 2500, true, true, false, Step::None) == -1, "a normal fade is left alone");
+    require(first_step(w, 60000, true, true, true, Step::None) == -1, "a visible page is left alone");
+    require(first_step(w, 60000, true, true, false, Step::None) == -1, "a page the player leaves is not forced again");
+
+    // The next run starts afresh, also when it ends with the clock and a living player.
+    require(w.tick(16, false, false, false) == Step::None, "the next run starts");
+    int at = first_step(w, 10000, false, true, false, Step::ShowPage);
+    require(at >= Watch::kPageLateMs && at < Watch::kPageLateMs + 20, "a page that does not show is forced");
+    require(w.tick(16, false, true, false) == Step::ShowPage, "forcing goes on until the page is visible");
+    require(w.tick(16, false, true, true) == Step::None && w.tick(16, false, true, false) == Step::None,
+            "and then stops");
+
+    w.reset();
+    at = first_step(w, 10000, true, false, false, Step::EndRun);
+    require(at >= Watch::kRunEndLateMs && at < Watch::kRunEndLateMs + 20, "a run that does not end is ended");
+    require(w.tick(16, true, false, false) == Step::None, "once, not on every frame");
+    require(first_step(w, 4000, true, false, false, Step::None) == -1 && w.tick(16, false, false, false) == Step::None &&
+                w.dead_ms() == 0, "a revived player starts over");
+
+    w.reset();
+    int waited = 0;
+    while (w.tick(16, true, false, false, true) == Step::None) waited += 16;
+    require(waited >= 9900 && waited <= Watch::kRunEndLateLongMs, "the long death animation is given its time");
+
+    w.reset();
+    require(w.tick(60000, true, false, false) == Step::None && w.dead_ms() == Watch::kMaxStepMs,
+            "one very long frame does not use up the wait");
+    require(w.tick(-5, true, false, false) == Step::None, "a clock that jumps back is harmless");
+}
+
 void test_retail_select_layouts_and_results_stats() {
     // 1. Arena & Chapter thumbnails and pagination helpers
     require(std::string(survival_core::kArenas[1].title) == "The Boom Room", "arena 2 retail title");
@@ -1172,6 +1220,7 @@ int main() {
     test_story_credit_payout_survives_restarts();
     test_patch_android_play_layout();
     test_survival_ai_pathing_and_spawn_helpers();
+    test_run_end_watch();
     test_retail_select_layouts_and_results_stats();
     test_android_select_art_fallback();
     std::cout << "survival_mode_tests passed\n";

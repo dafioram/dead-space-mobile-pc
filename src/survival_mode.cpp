@@ -210,6 +210,15 @@ constexpr u32 kSaveGameCheatGameOffset = 0xe0u;
 constexpr u32 kSaveGameChapterReplayOffset = 0xe2u;
 constexpr u32 kGameWorldStateOffset = 0x16a0u;
 constexpr u32 kGameWorldFogOffset = 0x1754u;
+constexpr u32 kGameWorldHudOffset = 0x260u;
+constexpr u32 kGameWorldLayerFadeOffset = 0x18u;       // the layer's own fade to or from black (0: none)
+constexpr u32 kGameWorldEndScreenOffset = 0x16c0u;     // WidgetHandler of the dead / results page
+constexpr u32 kGameWorldEndScreenFadeOffset = 0x1740u; // how far that page has faded in, 0 to 1
+constexpr u32 kFogAlphaOffset = 0xa8u;
+constexpr u32 kHudStateOffset = 0x298u;
+constexpr u32 kPlayerStateOffset = 0x210u;
+constexpr u32 kPlayerDeathMethodOffset = 0x254u;  // argument of GameObjectPlayable::die
+constexpr u32 kDeathMethodLong = 2u;              // lost grabs and suffocation: the one long animation
 constexpr u32 kGameWorldStateTransGetLayoutOff = 0x144u;  // 0x0b42c0 - 0x0b417c
 constexpr u32 kGameWorldStateTransBtnNoOff = 0x3c8u;      // 0x0b4544 - 0x0b417c
 constexpr u32 kWidgetHandlerTexturePackOffset = 0x68u;
@@ -299,6 +308,9 @@ std::string g_pending_chapter_level;
 std::string g_active_chapter_level;
 bool g_pending_results_replay = false;
 u32 g_layer_game_world = 0;
+survival_core::RunEndWatch g_run_end;  // (this and the next two: game thread only)
+u32 g_run_end_last_ticks = 0;
+bool g_run_end_page_forced = false;
 bool g_saved_update_range_valid = false;
 u32 g_saved_update_range_bits = 0;
 std::atomic<bool> g_pending_menu_back{false};
@@ -380,6 +392,8 @@ u32 fn_menu_set_layout_name = 0;
 u32 fn_menu_set_layout_title = 0;
 u32 fn_menu_set_camera_anim = 0;
 u32 fn_gw_state_transition = 0;
+u32 fn_wh_set_alpha = 0;
+u32 fn_hud_is_paused = 0;
 u32 g_gw_state_trans_get_layout_ret = 0;
 u32 g_gw_state_trans_btn_no_ret = 0;
 u32 fn_settings_inst = 0;
@@ -1486,8 +1500,13 @@ void on_game_world_state_transition(cpu::Ctx& c) {
         if (!g_sched.is_run_over()) g_sched.mark_dead();
     } else if (target == static_cast<u32>(GameWorldState::DeadScreen)) {
         // After BackgroundFog finishes fading in, enter Survival Results state (6) instead of
-        // Story Dead state (4).
+        // Story Dead state (4). The game starts the page's fade at 0 for state 4 but not for 6, and never sets
+        // it before: left alone, the page fades in from whatever the memory held (late, or with a NaN never).
         c.set_reg(1, static_cast<u32>(GameWorldState::SurvivalResults));
+        const u32 layer = c.reg(0);
+        if (layer >= kMinValidGuestPtr && mem::range_mapped(layer + kGameWorldEndScreenFadeOffset, 4)) {
+            mem::w32(layer + kGameWorldEndScreenFadeOffset, 0);
+        }
     }
 }
 
@@ -2264,6 +2283,69 @@ void on_game_world_update(cpu::Ctx& c) {
 
 void on_layer_game_world_update(cpu::Ctx& c) {
     g_layer_game_world = c.reg(0);
+}
+
+// A safety net: a run that does not end, or a results page that does not show, is helped along after a while (see
+// RunEndWatch). One known way: the game stops fading the page in while it takes itself to be paused, so a pause that
+// falls into that half second leaves the page all but transparent for good.
+void watch_run_end(u32 player) {
+    const u32 now = SDL_GetTicks();
+    const int dt = g_run_end_last_ticks != 0 ? int(now - g_run_end_last_ticks) : 0;
+    g_run_end_last_ticks = now;
+
+    const u32 layer = g_layer_game_world;
+    if (layer < kMinValidGuestPtr || !fn_gw_state_transition || !fn_wh_set_alpha || !fn_hud_is_paused ||
+        !mem::range_mapped(layer, kGameWorldFogOffset + 4)) return;
+    const u32 state = mem::r32(layer + kGameWorldStateOffset);
+    const u32 hud = layer + kGameWorldHudOffset;
+    const bool paused = (cpu::call(fn_hud_is_paused, {hud}) & 0xffu) != 0u;
+
+    const bool run_ended = g_results_freeze.load(std::memory_order_relaxed);
+    const bool playing = state == static_cast<u32>(GameWorldState::Playing);
+    const bool fading = state == static_cast<u32>(GameWorldState::EndScreenFadeIn);
+    const bool on_page = state == static_cast<u32>(GameWorldState::SurvivalResults);
+    const bool dead = !run_ended && playing && player >= kMinValidGuestPtr &&
+                      (guest::vcall(player, kGameObjectVtblIsAliveSlot) & 0xffu) == 0u;
+    if (dead && paused) return;  // the pause menu was opened while falling: the run goes on when it is closed
+
+    const u32 layout = mem::r32(layer + kGameWorldEndScreenOffset + kWidgetHandlerLayoutOffset);
+    const float shown = on_page && layout >= kMinValidGuestPtr && mem::range_mapped(layout + kLayoutAlphaOffset, 4)
+                            ? objs::rf(layout + kLayoutAlphaOffset) : 0.0f;
+    // (any other state: the player has already left the page)
+    const bool page_visible = run_ended && !fading && (!on_page || shown >= 0.99f);
+
+    const int dead_ms = g_run_end.dead_ms();
+    if (run_ended && g_run_end.page_ms() == 0 && dead_ms > 0) {
+        LOGD("[survival] the run ended %d ms after the player's death", dead_ms);
+    }
+    if (!run_ended) g_run_end_page_forced = false;
+    const bool long_death = dead && mem::r32(player + kPlayerDeathMethodOffset) == kDeathMethodLong;
+    const auto step = g_run_end.tick(dt, dead, run_ended, page_visible, long_death);
+    if (step == survival_core::RunEndWatch::Step::EndRun) {
+        LOGW("[survival] the run did not end %.1f s after the player's death (player state=%d, HUD state=%d): ending it",
+             double(dead_ms + dt) / 1000.0, int(mem::r32(player + kPlayerStateOffset)),
+             int(mem::r32(hud + kHudStateOffset)));
+        cpu::call(fn_gw_state_transition, {layer, static_cast<u32>(GameWorldState::EndScreenFadeIn)});
+        return;
+    }
+    if (step != survival_core::RunEndWatch::Step::ShowPage) return;
+
+    const u32 fog = mem::r32(layer + kGameWorldFogOffset);
+    const bool fog_ok = fog >= kMinValidGuestPtr && mem::range_mapped(fog + kFogAlphaOffset, 4);
+    if (!std::exchange(g_run_end_page_forced, true)) {
+        LOGW("[survival] the results page was not visible %.1f s after the run ended: showing it "
+             "(screen state=%u, background=%.2f, page fade=%.2f shown=%.2f, HUD state=%u paused=%d, layer fade=%u)",
+             double(g_run_end.page_ms()) / 1000.0, state, fog_ok ? double(objs::rf(fog + kFogAlphaOffset)) : -1.0,
+             double(objs::rf(layer + kGameWorldEndScreenFadeOffset)), double(shown), mem::r32(hud + kHudStateOffset),
+             paused ? 1 : 0, mem::r32(layer + kGameWorldLayerFadeOffset));
+    }
+    constexpr u32 kOne = 0x3f800000u;  // 1.0f
+    if (fading) {
+        if (fog_ok) mem::w32(fog + kFogAlphaOffset, kOne);  // the game opens the page once this is full
+    } else {
+        mem::w32(layer + kGameWorldEndScreenFadeOffset, kOne);
+        cpu::call(fn_wh_set_alpha, {layer + kGameWorldEndScreenOffset, kOne});
+    }
 }
 
 void on_chase_can_use_direct_path(cpu::Ctx& c) {
@@ -3112,6 +3194,8 @@ void install() {
     fn_menu_set_layout_title =
         elf::find("_ZN13LayerMainMenu14setLayoutTitleERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEE");
     fn_gw_state_transition = elf::find("_ZN14LayerGameWorld15stateTransitionENS_5StateE");
+    fn_wh_set_alpha = elf::find("_ZN13WidgetHandler14setAlphaFactorEf");
+    fn_hud_is_paused = elf::find("_ZNK3Hud8isPausedEv");
     fn_settings_inst = elf::find("_ZN8Settings11getInstanceEv");
     fn_settings_profile_active = elf::find("_ZN8Settings15isProfileActiveEi");
     fn_settings_get_profile = elf::find("_ZNK8Settings10getProfileEi");
@@ -3708,12 +3792,14 @@ void game_frame(u32 world, u32 player) {
     }
 
     if (!g_active.load(std::memory_order_relaxed)) {
+        g_run_end.reset();
         if (!is_non_story_session() && world && player) {
             maybe_apply_story_survival_credits(player);
             tick_story_credit_toast();
         }
         return;
     }
+    watch_run_end(player);
     if (g_results_freeze.load(std::memory_order_relaxed)) return;
     if (!world || !player) return;
 

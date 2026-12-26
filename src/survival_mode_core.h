@@ -1407,6 +1407,45 @@ struct KillBreakdown {
     int uber_brutes = 0;
 };
 
+// Watches the end of a run, so that a player is never left without a results page. The limits are past what the game
+// takes: up to 3.6 s from death to the end of the run (8.6 s with the one long death animation), and 2.5 s from
+// there to a fully visible page.
+class RunEndWatch {
+public:
+    static constexpr int kRunEndLateMs = 5000;       // dead, but the run has not ended
+    static constexpr int kRunEndLateLongMs = 10000;  // the same with the long death animation
+    static constexpr int kPageLateMs = 3500;         // the run has ended, but the page is not fully visible
+    static constexpr int kMaxStepMs = 250;  // a longer frame (loading, a dragged window) counts as this much
+
+    enum class Step { None, EndRun, ShowPage };
+
+    // Once per frame. ShowPage repeats until the page is visible; after that the run needs nothing more.
+    Step tick(int dt_ms, bool player_dead, bool run_ended, bool page_visible, bool long_death = false) {
+        const int dt = std::clamp(dt_ms, 0, kMaxStepMs);
+        if (!run_ended) {
+            page_ms_ = 0;
+            page_seen_ = false;
+            dead_ms_ = player_dead ? dead_ms_ + dt : 0;
+            if (dead_ms_ < (long_death ? kRunEndLateLongMs : kRunEndLateMs)) return Step::None;
+            dead_ms_ = 0;  // (tried again after as long, should it have no effect)
+            return Step::EndRun;
+        }
+        page_seen_ = page_seen_ || page_visible;
+        if (page_seen_) return Step::None;
+        page_ms_ += dt;
+        return page_ms_ >= kPageLateMs ? Step::ShowPage : Step::None;
+    }
+
+    void reset() { *this = RunEndWatch{}; }
+    int dead_ms() const { return dead_ms_; }  // how long the player was dead before the run ended
+    int page_ms() const { return page_ms_; }  // how long the page has been awaited
+
+private:
+    int dead_ms_ = 0;
+    int page_ms_ = 0;
+    bool page_seen_ = false;
+};
+
 class Scheduler {
 public:
     static constexpr int kDefaultMaxEnemies = 6;
