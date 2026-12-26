@@ -60,6 +60,7 @@ add_executable(deadspace
     src/floor_drop_fixes.cpp
     src/solver_init.cpp
     src/headless_damage.cpp
+    src/attack_range.cpp
     src/subtitle_defaults.cpp
     src/audio_voices.cpp
     src/native_audio.cpp
