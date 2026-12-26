@@ -225,6 +225,20 @@ bool arm32(const std::vector<uint8_t>& bytes) {
            rd16(bytes.data() + 18) == 40 && rd32(bytes.data() + 20) == 1 && rd16(bytes.data() + 40) == 52;
 }
 
+// The port finds the game's functions by name. Other builds of the game (1.1.33 for the Xperia Play) come without the
+// names: they start, but nothing can control them. Edited copies of 1.2.0 keep them, so the hash is no test for this.
+bool has_game_functions(const std::vector<uint8_t>& library) {
+    for (const char* name : {"_ZN18GameObjectPlayable7onEventERKN2im5EventE", "_ZN3Hud7onEventERKN2im5EventE"}) {
+        const std::string entry = std::string(1, '\0') + name + '\0';  // as in the ELF string table
+        if (std::search(library.begin(), library.end(), entry.begin(), entry.end(),
+                        [](uint8_t a, char b) { return a == uint8_t(b); }) == library.end())
+            return false;
+    }
+    return true;
+}
+
+std::string g_last_error;
+
 bool plain(const fs::path& p) {
     std::error_code ec;
     auto status = fs::symlink_status(p, ec);
@@ -419,7 +433,10 @@ void publish(const fs::path& stage, const fs::path& dest) {
 
 }  // namespace
 
+const std::string& last_error() { return g_last_error; }
+
 bool import(const std::string& apk_path, const std::string& destination, ImportFaults* faults) {
+    g_last_error.clear();
     try {
         require(!apk_path.empty() && !destination.empty(), "APK source and game-data destination are required");
         Archive archive;
@@ -473,6 +490,8 @@ bool import(const std::string& apk_path, const std::string& destination, ImportF
         LOGI("[apk-import] core=%s layout=%s bytes=%zu sha256=%s profile=%s",
              selected->name.c_str(), chosen->layout, library.size(), hash.c_str(), profile.c_str());
         LOGI("[apk-import] texture-mode=%s (layout policy, not an APK filename or vendor-authenticity claim)", atc ? "ATC" : "legacy converted ETC2");
+        require(has_game_functions(library),
+                "this version of Dead Space is not supported. Use the Android version 1.2.0 (or Reanimated 1.3)");
         if (profile == "unrecognized-arm32")
             LOGW("[apk-import] unknown game-core hash; generic ARM32 import only, runtime/hook compatibility is UNVERIFIED");
         if (profile == "cpu-detection-variant-arm32")
@@ -591,6 +610,8 @@ bool import(const std::string& apk_path, const std::string& destination, ImportF
         }
         return true;
     } catch (const std::exception& error) {
+        g_last_error = error.what();
+        if (g_last_error.ends_with('.')) g_last_error.pop_back();  // (the message box ends the sentence)
         LOGE("[apk-import] FAILED: %s", error.what());
         return false;
     }

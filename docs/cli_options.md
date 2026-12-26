@@ -48,7 +48,7 @@ Usage: deadspace [options]
 | `--import-only` | With `--apk` and/or `--ipa` and an explicit `--game-dir`, extract and verify assets then exit **before** SDL, profile, log, or crash-handler initialization. Only `--apk`, `--ipa`, `--game-dir`, and `-v`/`--verbose` are accepted in this mode. See [Import-only mode](#import-only-mode) and [APK_IMPORT.md](APK_IMPORT.md). |
 | `--assets DIR` | Use an explicit extracted assets directory (default: `gamedata/assets/`). Cannot be mixed with `--apk`, `--ipa`, or `--game-dir`. |
 | `--lib FILE` | Use an explicit matching `libDeadSpace.so` (default: `gamedata/libDeadSpace.so`). Cannot be mixed with `--apk`, `--ipa`, or `--game-dir`. |
-| `--data DIR` | Select the whole userdata root containing saves (`settings.sb`, `AchievementsSave.sb`, `NN_LevelSave.sb`, `NN_CheckpointSave.sb`) and `port_settings.ini`. Default: `userdata/` beside the executable. Do not point `--data` at a nested save subdirectory. |
+| `--data DIR` | Select the whole userdata root containing saves (`settings.sb`, `AchievementsSave.sb`, `NN_LevelSave.sb`, `NN_CheckpointSave.sb`) and `port_settings.ini`. Default: `userdata/` beside the executable, or [RecompLauncher's folder](INSTALL.md#saves-with-recomplauncher) when started by it. Do not point `--data` at a nested save subdirectory. |
 | `--no-save` | Run on a private temporary copy of the userdata root so original saves and `port_settings.ini` are never modified. Progress and settings changes are discarded on exit. See [Disposable sessions (`--no-save`)](#disposable-sessions---no-save). |
 | `--unlock-hard` | Unlock Hard (and Nightmare) difficulty in `settings.sb` via `Settings::unlockHard()` right after settings load (no-op if already unlocked; respects `--no-save`). |
 | `--unlock-ng-plus-difficulty` | Open the difficulty selector when starting New Game+ from a completed save slot so you can carry gear/upgrades into a different difficulty (backing out restores the slot's previous difficulty). Applies to this run only and is not saved. To keep it on, set `unlock_ng_plus_difficulty = 1` in `userdata/port_settings.ini` instead (created on first launch; add the line if an older file does not have it). The flag wins over a `0` in the file. |
@@ -70,7 +70,7 @@ Usage: deadspace [options]
 | `--msaa N` | Override the anti-aliasing sample count for this run (`0`, `2`, `4`, or `8`). Does not change the saved Anti-Aliasing setting; **Options > Graphics** shows the level in use, and changing it there saves it. |
 | `--native-prep MODE` | Select Native renderer CPU vertex/normal preparation mode: `optimized` (default) or `reference`. Startup-only; does not select the Native renderer or affect Legacy. Invalid modes exit with code `2`. Details: [NATIVE_PREPARATION.md](NATIVE_PREPARATION.md). |
 | `--atc-textures` | Force original-APK ATC texture decoding instead of ETC2. Normally auto-detected via `gamedata/atc_textures` during APK import; see [APK_IMPORT.md](APK_IMPORT.md#texture-format-notes). |
-| `--legacy-audio` | Fall back to the legacy guest `EAAudioCore` audio engine instead of the default host SDL2 mixer. Details: [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#host-audio-backend-default). |
+| `--legacy-audio` | Use the game's original audio player instead of the port's own. Details: [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#the-two-players). |
 | `--native-audio` | Explicitly request the default host SDL2 audio mixer (accepted as a no-op). |
 
 ---
@@ -94,8 +94,8 @@ These flags are intended for testing, diagnosis, and automation rather than ordi
 | Flag | Description |
 | --- | --- |
 | `--dev DIR` | Enable the file-based developer command interface (`DIR/cmd.txt` input, `DIR/out.txt` output). Full command reference and `tools/dev.py` workflow: [debug_menu.md](debug_menu.md#file-based-developer-interface-advanced). |
-| `--level MAP` | Override the next loaded map ID (e.g. `01_gov_02`; not a save editor). Playable map IDs are listed in [debug_menu.md](debug_menu.md#playable-level-ids). |
-| `--survival N` | Debug quick launch: go straight from the title screen into Endless Survival arena `N` (`1` Miner Threat, `2` Boom Room, `3` Waterworks, `4` No Pressure; needs imported iPad assets), with the starter loadout and no save slot. For normal play use **Play → Survival**; `/survival_N` in the console switches arenas. Campaign saves are protected. Invalid values exit with code `2`. |
+| `--level MAP` | Override the next loaded map ID (e.g. `01_gov_02`; not a save editor). Playable map IDs are listed in [debug_menu.md](debug_menu.md#playable-level-ids). An ID that is not in the game's level list is ignored with a warning. |
+| `--survival N` | Debug quick launch: go straight from the title screen into Endless Survival arena `N` (`1` Miner Threat, `2` Boom Room, `3` Waterworks, `4` No Pressure; needs imported iPad assets), with the starter loadout and no save slot (best results go to slot 1). For normal play use **Play → Survival**; `/survival_N` in the console switches arenas. Campaign saves are protected. Invalid values exit with code `2`. |
 | `--teleport CLASS[:x;y;z]` | Relocate near the first matching guest object class with an optional `;`-separated offset (default `0;0;1.5`). Quote the argument in shells, e.g. `--teleport "Store:0;0;1.5"`. |
 | `--give-weapons` | Grant weapons on the first gameplay frame. |
 | `--input SCRIPT` | Run a frame-driven keyboard/mouse input script. Enables test mode and bypasses window-focus checks — do not use for normal manual play. See [Scripted input & capture formats](#scripted-input--capture-formats). |
@@ -169,7 +169,7 @@ These flags are intended for testing, diagnosis, and automation rather than ordi
 | APK layouts, `--import-only` policy & `tools/prepare_apk_test.py` | [docs/APK_IMPORT.md](APK_IMPORT.md) |
 | `--dump-textures-png`, PNG/KTX1 packs & `--ipa` HD/specular precedence | [docs/TEXTURE_PACKS.md](TEXTURE_PACKS.md) |
 | `--native-prep` vertex/normal preparation & validation | [docs/NATIVE_PREPARATION.md](NATIVE_PREPARATION.md) |
-| `--legacy-audio` / host SDL2 mixer & subtitle formats | [docs/AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md) |
+| Audio players, sound formats, settings, troubleshooting & subtitles | [docs/AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md) |
 | Save/load reliability, profile locks & recovery | [docs/SAVE_LOAD_RELIABILITY.md](SAVE_LOAD_RELIABILITY.md) |
 | Renderers, graphics options & performance tuning | [docs/RENDERING.md](RENDERING.md) |
 | `port_settings.ini` options & input internals | [docs/CONTROLS.md](CONTROLS.md) |

@@ -23,6 +23,7 @@
 #include "config.h"
 #include "crash.h"
 #include "drop_in_import.h"
+#include "profile_folder.h"
 #include "settings.h"
 #include "temporary_profile.h"
 #include "save_io.h"
@@ -418,7 +419,8 @@ int main(int argc, char** argv) {
     case drop_in::Result::ok: break;
     case drop_in::Result::apk_failed:
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
-                                 "Could not import the APK. Existing game data was not overwritten.\nUse a fresh --game-dir for another APK.\nSee deadspace.log.", nullptr);
+                                 ("Could not import the APK: " + apk::last_error() +
+                                  ".\n\nExisting game data was not overwritten.\nUse a fresh --game-dir for another APK.\nSee deadspace.log.").c_str(), nullptr);
         return 1;
     case drop_in::Result::ipa_failed:
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
@@ -441,7 +443,13 @@ int main(int argc, char** argv) {
     if (lib.empty())
         lib = game_dir.empty() ? first_existing({gamedata + "/libDeadSpace.so", assets + "/guest_libs/libDeadSpace.so"})
                                : first_existing({gamedata + "/libDeadSpace.so"});
-    if (data.empty()) data = base + "userdata";
+    const profile_folder::Choice saves = profile_folder::choose(base, data, profile_folder::launcher_data());
+    data = saves.path;
+    if (saves.reason == profile_folder::Reason::launcher)
+        LOGI("saves: using RecompLauncher's folder %s", logging::display_path(data).c_str());
+    else if (saves.reason == profile_folder::Reason::kept_old)
+        LOGW("saves: using the ones next to the game, from before v1.4.1, not RecompLauncher's folder: %s. "
+             "RecompLauncher does not back them up; docs/INSTALL.md tells how to move them", logging::display_path(data).c_str());
     if (assets.empty() || lib.empty()) {
         LOGE("could not find the game files. Put your Dead Space Android APK (required) next to the executable, or run once "
              "with --apk <Dead Space APK>. An iPad IPA (optional, for Survival Mode and HD assets) can go next to it too");
@@ -495,6 +503,13 @@ int main(int argc, char** argv) {
         } else {
             LOGW("[survival] --survival %d requested, but iPad Survival maps are not staged; import an iPad IPA with --ipa first",
                  survival_arg);
+        }
+    }
+    if (const std::string level = patches::drop_unknown_level_override(); !level.empty()) {
+        LOGW("--level %s: the game data has no such level; starting without it", level.c_str());
+        if (dev_dir.empty()) {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Dead Space",
+                                     ("There is no level \"" + level + "\", so --level is ignored.").c_str(), nullptr);
         }
     }
     LOGI("assets: %s", logging::display_path(assets).c_str());
@@ -725,6 +740,10 @@ int main(int argc, char** argv) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             float gx, gy;
+#ifdef __APPLE__
+            if (e.type == SDL_MOUSEWHEEL)
+                e.wheel.y = input::vertical_wheel_ticks(e.wheel.x, e.wheel.y, (SDL_GetModState() & KMOD_SHIFT) != 0);
+#endif
             if (companion::event(e)) continue;
             // With a second window open, SDL sends no SDL_QUIT when this one is closed.
             if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE) g_quit = true;

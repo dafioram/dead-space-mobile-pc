@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <utility>
 
 #include <SDL.h>
 
@@ -20,11 +21,14 @@
 #include "floor_drop_fixes.h"
 #include "frustum_culling.h"
 #include "guest_util.h"
+#include "attack_range.h"
 #include "headless_damage.h"
 #include "high_fps_physics.h"
+#include "kinesis_hold.h"
 #include "hle/gles.h"
 #include "hle/hle.h"
 #include "input.h"
+#include "level_index.h"
 #include "log.h"
 #include "menu_geometry.h"
 #include "options_paging.h"
@@ -76,7 +80,7 @@ struct PortRow {
     std::string label;  // English label (all languages)
     bool slider;
     int bind;           // input binding index, or -1
-    int page;           // 4 = Graphics, 5 = Controls
+    int page;           // 1 = General, 4 = Graphics, 5 = Controls, 6 = Controller
     int row;            // position on that page, from the top
 };
 struct FpsChoice {
@@ -95,11 +99,13 @@ constexpr FpsChoice kFpsChoices[] = {
     {"PORT_FPS_OFF", "Unlimited", 0},
 };
 constexpr int kDefaultFpsChoice = 1;  // 60 FPS
-constexpr int kGamePages = 3, kPageGraphics = 4, kPageControls = 5, kPageController = 6;
+constexpr int kGamePages = 3, kPageGeneral = 1, kPageGraphics = 4, kPageControls = 5, kPageController = 6;
 constexpr float kRowPitch = 37.0f, kRowTop = 19.0f, kRowScale = 0.8f;  // layout units (the game spaces its rows 60 apart)
+constexpr float kGeneralPitch = 43.0f;  // four rows where the game has three
 const std::vector<PortRow>& port_rows() {
     static const std::vector<PortRow> rows = [] {
-        std::vector<PortRow> r = {{"RENDERER", "Renderer", false, -1, kPageGraphics, 0},
+        std::vector<PortRow> r = {{"VOICE_VOLUME", "Voices", true, -1, kPageGeneral, 0},  // (below Sound FX)
+                                  {"RENDERER", "Renderer", false, -1, kPageGraphics, 0},
                                   {"TEXFILTER", "Texture Filtering", false, -1, kPageGraphics, 0},
                                   {"BLOOM", "Bloom", false, -1, kPageGraphics, 0},
                                   {"SHARPEN", "Sharpening", false, -1, kPageGraphics, 0},
@@ -117,7 +123,9 @@ const std::vector<PortRow>& port_rows() {
                                   {"MOUSE_SENS", "Mouse Sensitivity", true, -1, kPageControls, 0},
                                   {"SMOOTHING", "Mouse Smoothing", false, -1, kPageControls, 0},
                                   {"FREE_LOOK", "Free Look (Standing)", false, -1, kPageControls, 0},
-                                  {"COMBINE_KINESIS", "Combine Kinesis/Interact", false, -1, kPageControls, 0}};
+                                  {"COMBINE_KINESIS", "Combine Kinesis/Interact", false, -1, kPageControls, 0},
+                                  {"MELEE_SOUND", "Melee/Stomp Sound", false, -1, kPageControls, 0},
+                                  {"MELEE_ARROW", "Melee/Stomp Arrow", false, -1, kPageControls, 0}};
         for (int i = 0; i < input::binding_count(); i++)
             r.push_back({"BIND_" + std::to_string(i), input::binding(i).label, false, i, kPageControls, 0});
         r.push_back({"RESET_BINDS", "Reset Controls", false, -1, kPageControls, 0});
@@ -128,6 +136,7 @@ const std::vector<PortRow>& port_rows() {
             r.push_back({"PADBIND_" + std::to_string(i), input::binding(input::kPadBindBase + i).label, false, input::kPadBindBase + i, kPageController, 0});
         r.push_back({"PAD_RESET", "Reset Controller", false, -1, kPageController, 0});
         int n[8] = {};
+        n[kPageGeneral] = 1;
         n[kPageGraphics] = 1;  // (the first Graphics row is Anti-Aliasing, a widget of its own)
         for (auto& x : r) x.row = n[x.page]++;
         return r;
@@ -222,21 +231,20 @@ bool patch_layouts(sbin::Database& db) {
     // 1. row layouts: copies of a template row with "SENSITIVITY" / "INVERT_Y" in its entity
     //    names replaced, and its label text id swapped
     auto make_row = [&](long tmpl, const std::string& old_key, const std::string& new_key, const std::string& label_id,
-                        const std::string& layout_id, float scale = 1.0f) -> s32 {
+                        const std::string& layout_id, float scale, bool is_slider_row) -> s32 {
         size_t ents = entities(size_t(tmpl));
         u32 n = db.array_count(ents);
         std::vector<u8> row(db.body(ents), db.body(ents) + size_t(n) * esize);
         for (u32 i = 0; i < n; i++) {
             u8* e = &row[i * esize];
             std::string name = db.string(get<u16>(e + o_name));
-            if (name == "HEADER_" + old_key) put<u16>(e + o_str, db.add_string(label_id));
+            if (name == "HEADER_" + old_key && !label_id.empty()) put<u16>(e + o_str, db.add_string(label_id));
             if (auto k = name.find(old_key); k != std::string::npos) name.replace(k, old_key.size(), new_key);
             put<u16>(e + o_name, db.add_string(name));
             s32 v = get<s32>(e + o_verts);
             // A scaled row shrinks toward its origin (the right end of a selector row, the left end of a
             // slider row): shift it so both kinds stay centred on the same column. The slider itself moves
             // a little further right, clear of its label (text does not shrink).
-            bool is_slider_row = old_key == "SENSITIVITY";
             float dx = scale == 1.0f ? 0.0f : (is_slider_row ? 1.0f : -1.0f) * 338.0f * (1.0f - scale) * 0.5f;
             if (scale != 1.0f && is_slider_row && db.string(get<u16>(e + o_name)) == "BTN_" + new_key) dx += 22.0f;
             if (v >= 0) put<s32>(e + o_verts, clone_array(size_t(v), dx, 0, scale));
@@ -248,10 +256,28 @@ bool patch_layouts(sbin::Database& db) {
         return s32(db.add_struct_object(u16(s_layout), lay));
     };
     std::vector<s32> new_layouts;
-    new_layouts.push_back(make_row(row9, "INVERT_Y", "ANTI_ALIASING", "OPTIONS_ANTI_ALIASING", "UI_HEADER_OPTIONS10", kRowScale));
+    new_layouts.push_back(make_row(row9, "INVERT_Y", "ANTI_ALIASING", "OPTIONS_ANTI_ALIASING", "UI_HEADER_OPTIONS10", kRowScale, false));
     for (auto& r : port_rows())
         new_layouts.push_back(make_row(r.slider ? row8 : row9, r.slider ? "SENSITIVITY" : "INVERT_Y", "PORT_" + r.key,
-                                       "OPTIONS_PORT_" + r.key, "UI_HEADER_PORT_" + r.key, kRowScale));
+                                       "OPTIONS_PORT_" + r.key, "UI_HEADER_PORT_" + r.key, kRowScale, r.slider));
+    // The General page's own rows, scaled down the same way to make room for Voices. The third is Language in the main
+    // menu and Brightness in the pause menu.
+    struct GeneralRow {
+        const char *key, *layout;
+        bool slider;
+        int row;
+        bool ready;
+    };
+    GeneralRow general_rows[] = {{"SFX", "UI_HEADER_OPTIONS1", true, 0, false},
+                                 {"MUSIC", "UI_HEADER_OPTIONS2", true, 2, false},
+                                 {"LANGUAGE", "UI_HEADER_OPTIONS3", false, 3, false},
+                                 {"BRIGHTNESS", "UI_HEADER_OPTIONS6", true, 3, false}};
+    for (GeneralRow& r : general_rows) {
+        const long original = find_layout(r.layout);
+        if (original < 0) continue;
+        new_layouts.push_back(make_row(original, r.key, r.key, "", std::string("UI_HEADER_PORT_") + r.key, kRowScale, r.slider));
+        r.ready = true;
+    }
 
     // Quit belongs in the bottom bar, using the same artwork and font as its neighbours.
     // The game creates widgets only for known menu entities, so Quit remains a port
@@ -431,6 +457,12 @@ bool patch_layouts(sbin::Database& db) {
         for (u32 i = 0; i < n; i++) {
             u8* e = &d[i * esize];
             std::string name = db.string(get<u16>(e + o_name));
+            for (const GeneralRow& r : general_rows) {
+                if (!r.ready || name != std::string("BTN_") + r.key) continue;
+                const float y = kRowTop + kGeneralPitch * float(r.row);
+                put<s32>(e + o_verts, clone_array(size_t(get<s32>(e + o_verts)), 0, y - first_vertex(e, o_y)));
+                put<u16>(e + o_lay, db.add_string(std::string("UI_HEADER_PORT_") + r.key));
+            }
             if (name != "BTN_SENSITIVITY" && name != "BTN_INVERT_Y") continue;
             put<s32>(e + o_verts, clone_array(size_t(get<s32>(e + o_verts)), 0, kShift));
             (name == "BTN_INVERT_Y" ? invert : slider) = long(i);
@@ -441,8 +473,8 @@ bool patch_layouts(sbin::Database& db) {
         // page 3 rows sit at y 19 / 79 / 139 after the shift
         auto add_row = [&](bool is_slider, const std::string& name, const std::string& layout_id, int page, int row) {
             std::vector<u8> e = is_slider ? tmpl_slider : tmpl_toggle;
-            float pitch = page > kGamePages ? kRowPitch : 60.0f;
-            float dx = 480.0f * float(page - 3), dy = kRowTop + pitch * float(row) - first_vertex(e.data(), o_y);
+            float pitch = page > kGamePages ? kRowPitch : page == kPageGeneral ? kGeneralPitch : 60.0f;
+            float dx = 480.0f * float(page - 3) + (page == kPageGeneral ? 2.0f : 0.0f), dy = kRowTop + pitch * float(row) - first_vertex(e.data(), o_y);
             put<u16>(&e[size_t(o_name)], db.add_string(name));
             put<u16>(&e[size_t(o_lay)], db.add_string(layout_id));
             put<s32>(&e[size_t(o_verts)], clone_array(size_t(get<s32>(&e[size_t(o_verts)])), dx, dy));
@@ -573,7 +605,34 @@ bool patch_strings(sbin::Database& db, const Lang& lang) {
     return false;
 }
 
+// The arrow that says a melee or stomp would land here. Objects that need one (stomp boxes, power switches, the last
+// boss) ask for it every frame, and so does every enemy in reach, through walls too. The Melee/Stomp Arrow option
+// turns off the enemies' one. Only the drawing: the game also goes by it to accept those swipes on a touchscreen.
+struct ObjectHintSite {
+    const char* sym;
+    u32 ret;  // where its GameWorld::addEnvFlag call returns to
+};
+constexpr ObjectHintSite kObjectHintSites[] = {
+    {"_ZN18GameObjectStompBox8onUpdateEi", 0xf4},
+    {"_ZN21GameObjectShootSwitch26updateSlashEnvironmentFlagEv", 0x1a4},
+    {"_ZN28GameObjectShootSwitchCovered26updateSlashEnvironmentFlagEv", 0x14c},
+    {"_ZN14GameObjectBoss22updateEnvironmentFlagsEv", 0x28c},
+    {"_ZN14GameObjectBoss22updateEnvironmentFlagsEv", 0x2d8},
+    {"_ZN20DementiaDoppleganger8onUpdateEi", 0x18c},
+};
+constexpr u32 kObjectHintMs = 250;  // still wanted this long after it was last asked for
+u32 g_object_hint_sites[std::size(kObjectHintSites)] = {};
+std::atomic<u32> g_object_hint_ms{0};
+void on_add_env_flag(cpu::Ctx& c) {
+    if (std::find(std::begin(g_object_hint_sites), std::end(g_object_hint_sites), c.lr()) != std::end(g_object_hint_sites))
+        g_object_hint_ms = SDL_GetTicks() | 1;
+}
+
 void on_render_stomp_slash_swipe(cpu::Ctx& c) {
+    if (!settings::get_int("melee_arrow", 0) && (!g_object_hint_ms || SDL_GetTicks() - g_object_hint_ms > kObjectHintMs)) {
+        cpu::skip_function(c, 0);
+        return;
+    }
     const u32 hud = c.reg(0);
     if (hud >= 0x10000 && mem::range_mapped(hud + input::kHudStompSlashModeOffset, 1)) {
         g_swipe_ctx.store(input::swipe_context_for_hud_mode(mem::r8(hud + input::kHudStompSlashModeOffset)),
@@ -674,6 +733,7 @@ struct PortWidget {
     u32 w = 0;
     int shown = -1;  // last seen selector index / slider percent
     int code = -1;   // last shown binding code (detects hotplug capability changes)
+    u32 layout = 0;  // the row's im::layout::Layout, which holds its opacity
 };
 std::vector<PortWidget> g_port;
 bool g_was_capturing = false;
@@ -755,9 +815,59 @@ bool g_panel_combine_kinesis = false;
 
 int mouse_sens() { return std::clamp(settings::get_int("mouse_sensitivity", 100), kSensMin, kSensMax); }
 
+void show_percent(u32 slider, int percent) {
+    const float v = float(percent) / 100.0f;
+    u32 bits;
+    std::memcpy(&bits, &v, 4);
+    cpu::call(fn_set_pct, {slider, bits});
+}
+
+// The Reset button puts the game's options back to their defaults; Voices sits among them.
+constexpr int kDefaultVoiceVolume = 75;  // as Sound FX
+void on_panel_reset(cpu::Ctx&) {
+    native_audio::set_voice_volume(kDefaultVoiceVolume);
+    for (size_t i = 0; i < port_rows().size() && i < g_port.size(); i++) {
+        if (port_rows()[i].key != "VOICE_VOLUME" || !g_port[i].w) continue;
+        show_percent(g_port[i].w, kDefaultVoiceVolume);
+        g_port[i].shown = kDefaultVoiceVolume;
+    }
+}
+
+// Leaving Options with Back undoes what was changed since it was opened, on the added pages as on the game's own.
+struct OptionsOnOpen {
+    std::vector<int> shown;  // of each port row
+    int msaa_index = 0;
+    std::vector<std::pair<std::string, std::string>> stored;  // setting and value; "" if it was not in the file
+};
+OptionsOnOpen g_on_open;
+bool g_options_backed_out = false;  // until the panel is gone: undo pending, then ignore its widgets
+bool g_undo_pending = false;
+
+void remember_options() {
+    g_on_open = {};
+    for (const PortWidget& pw : g_port) g_on_open.shown.push_back(pw.shown);
+    g_on_open.msaa_index = g_shown_index;
+    std::vector<std::string> keys = {
+        "msaa", "renderer", "anisotropy", "bloom", "sharpen", "ambient_occlusion", "dynamic_lights", "specular", "shadows",
+        "light_shadows", "light_contrast", "texture_packs", "vignette", "vsync", "fps_limit", "show_fps", "mouse_sensitivity",
+        "mouse_smoothing", "free_look", "combine_kinesis", "melee_sound", "melee_arrow", "pad_sensitivity", "voice_volume"};
+    for (const PortRow& r : port_rows())
+        if (r.bind >= 0) keys.push_back((r.bind >= input::kPadBindBase ? "padbind_" : "bind_") + std::string(input::binding(r.bind).key));
+    for (const std::string& key : keys) g_on_open.stored.emplace_back(key, settings::get_string(key, ""));
+}
+
+// The game starts by comparing Sound FX with its old value from here.
+u32 g_options_back_sites[2] = {};
+void on_get_sfx_volume(cpu::Ctx& c) {
+    if (!g_panel || (c.lr() != g_options_back_sites[0] && c.lr() != g_options_back_sites[1])) return;
+    input::begin_capture(-1);
+    g_undo_pending = g_options_backed_out = true;
+}
+
 void on_panel_init(cpu::Ctx& c) {
     u32 panel = c.reg(0);
     if (panel == g_panel) return;  // already augmented
+    g_options_backed_out = false;
     u32 sel = add_widget(panel, fn_add_toggle, "BTN_ANTI_ALIASING");
     if (!sel) return;
     // Anti-aliasing: replace the default No/Yes with Off/2x/4x/8x (option value = samples)
@@ -797,6 +907,11 @@ void on_panel_init(cpu::Ctx& c) {
             u32 bits;
             std::memcpy(&bits, &v, 4);
             cpu::call(fn_set_pct, {pw.w, bits});
+        } else if (r.key == "VOICE_VOLUME") {
+            // From now on it has a value of its own: the row above changes Sound FX alone.
+            pw.shown = native_audio::voice_volume();
+            native_audio::set_voice_volume(pw.shown);
+            show_percent(pw.w, pw.shown);
         } else if (r.key == "MOUSE_SENS") {
             pw.shown = mouse_sens();
             float v = float(pw.shown - kSensMin) / float(kSensMax - kSensMin);
@@ -837,6 +952,10 @@ void on_panel_init(cpu::Ctx& c) {
             set_options(pw.w, {"NO", "YES"});
             pw.shown = settings::get_int("show_fps", 0) ? 1 : 0;
             select(pw.w, pw.shown);
+        } else if (r.key == "MELEE_SOUND" || r.key == "MELEE_ARROW") {
+            set_options(pw.w, {"NO", "YES"});
+            pw.shown = settings::get_int(r.key == "MELEE_SOUND" ? "melee_sound" : "melee_arrow", 0) ? 1 : 0;
+            select(pw.w, pw.shown);
         } else if (r.key == "TEXFILTER") {
             // anisotropy levels up to what the GPU offers (native renderer only)
             std::vector<std::string> ids = {"AA_OFF"};
@@ -863,11 +982,71 @@ void on_panel_init(cpu::Ctx& c) {
             pw.shown = 0;
         }
     }
+    remember_options();
 }
 
 void refresh_bindings() {
     for (size_t i = 0; i < port_rows().size(); i++)
         if (port_rows()[i].bind >= 0 && g_port[i].w) show_binding(g_port[i], port_rows()[i].bind);
+}
+
+// Puts a row's value (selector index, or percent for a slider) into effect and saves it. Not for bindings and resets.
+void apply_row(const PortRow& r, int idx) {
+    if (r.key == "VOICE_VOLUME") {
+        native_audio::set_voice_volume(idx);
+    } else if (r.slider) {
+        settings::set_int(r.key == "PAD_SENS" ? "pad_sensitivity" : "mouse_sensitivity", idx);
+    } else if (r.key == "COMBINE_KINESIS" || r.key == "PAD_COMBINE_KINESIS") {
+        input::set_combine_kinesis(idx != 0);
+    } else if (r.key == "SMOOTHING") {
+        settings::set_int("mouse_smoothing", idx ? 1 : 0);
+    } else if (r.key == "FREE_LOOK") {
+        settings::set_int("free_look", idx ? 1 : 0);
+    } else if (r.key == "BLOOM") {
+        render::set_bloom(idx);
+        settings::set_int("bloom", render::bloom());
+    } else if (r.key == "SHARPEN") {
+        render::set_sharpen(idx);
+        settings::set_int("sharpen", render::sharpen());
+    } else if (r.key == "LIGHT_CONTRAST") {
+        render::set_env_light(idx);
+        settings::set_int("light_contrast", render::env_light());
+    } else if (r.key == "VSYNC") {
+        settings::set_int("vsync", idx ? 1 : 0);
+        SDL_GL_SetSwapInterval(idx ? 1 : 0);
+    } else if (r.key == "VIGNETTE") {
+        render::set_vignette(idx != 0);
+        settings::set_int("vignette", idx ? 1 : 0);
+    } else if (r.key == "TEXPACKS") {  // (textures are replaced as they load: takes effect at the next start)
+        settings::set_int("texture_packs", idx ? 1 : 0);
+    } else if (r.key == "LIGHT_SHADOWS") {
+        render::set_light_shadows(idx != 0);
+        settings::set_int("light_shadows", idx ? 1 : 0);
+    } else if (r.key == "SHADOWS") {
+        render::set_shadows(idx);
+        settings::set_int("shadows", render::shadows());
+    } else if (r.key == "SPECULAR") {
+        render::set_specular(idx);
+        settings::set_int("specular", render::specular());
+    } else if (r.key == "DLIGHTS") {
+        render::set_lights(idx);
+        settings::set_int("dynamic_lights", render::lights_level());
+    } else if (r.key == "AO") {
+        render::set_ao(idx);
+        settings::set_int("ambient_occlusion", render::ao());
+    } else if (r.key == "FPS_LIMIT") {
+        settings::set_int("fps_limit", kFpsChoices[std::clamp(idx, 0, int(std::size(kFpsChoices)) - 1)].limit);
+    } else if (r.key == "SHOW_FPS") {
+        settings::set_int("show_fps", idx ? 1 : 0);
+    } else if (r.key == "MELEE_SOUND" || r.key == "MELEE_ARROW") {
+        settings::set_int(r.key == "MELEE_SOUND" ? "melee_sound" : "melee_arrow", idx ? 1 : 0);
+    } else if (r.key == "TEXFILTER") {
+        render::set_anisotropy(1 << idx);
+        settings::set_int("anisotropy", render::anisotropy());
+    } else if (r.key == "RENDERER") {
+        if (render::available()) render::set_enabled(idx == 1);
+        settings::set_string("renderer", render::enabled() ? "native" : "legacy");
+    }
 }
 
 // Polls the port rows (main thread, once per frame).
@@ -896,69 +1075,34 @@ void poll_port_rows() {
             float v;
             u32 bits = mem::r32(pw.w + 0x88);
             std::memcpy(&v, &bits, 4);
+            if (r.key == "VOICE_VOLUME") {
+                const int voices = int(std::lround(std::clamp(v, 0.0f, 1.0f) * 100.0f));
+                if (voices != pw.shown) {
+                    pw.shown = voices;
+                    apply_row(r, voices);
+                }
+                continue;
+            }
             int pct = kSensMin + int(std::lround(std::clamp(v, 0.0f, 1.0f) * float(kSensMax - kSensMin)));
             if (pct != pw.shown) {
                 pw.shown = pct;
-                settings::set_int(r.key == "PAD_SENS" ? "pad_sensitivity" : "mouse_sensitivity", pct);
+                apply_row(r, pct);
             }
             continue;
         }
         int idx = selected(pw.w);
         if (idx == pw.shown) continue;
         pw.shown = idx;
-        if (r.key == "COMBINE_KINESIS" || r.key == "PAD_COMBINE_KINESIS") {
-            const bool next = idx != 0;
-            input::set_combine_kinesis(next);
-            g_panel_combine_kinesis = next;
-            sync_combine_kinesis_widgets();
-            refresh_tutorial_text();
-        } else if (r.key == "SMOOTHING") {
-            settings::set_int("mouse_smoothing", idx ? 1 : 0);
-        } else if (r.key == "FREE_LOOK") {
-            settings::set_int("free_look", idx ? 1 : 0);
-        } else if (r.key == "BLOOM") {
-            render::set_bloom(idx);
-            settings::set_int("bloom", render::bloom());
-        } else if (r.key == "SHARPEN") {
-            render::set_sharpen(idx);
-            settings::set_int("sharpen", render::sharpen());
-        } else if (r.key == "LIGHT_CONTRAST") {
-            render::set_env_light(idx);
-            settings::set_int("light_contrast", render::env_light());
-        } else if (r.key == "VSYNC") {
-            settings::set_int("vsync", idx ? 1 : 0);
-            SDL_GL_SetSwapInterval(idx ? 1 : 0);
-        } else if (r.key == "VIGNETTE") {
-            render::set_vignette(idx != 0);
-            settings::set_int("vignette", idx ? 1 : 0);
-        } else if (r.key == "TEXPACKS") {  // (textures are replaced as they load: takes effect at the next start)
-            settings::set_int("texture_packs", idx ? 1 : 0);
-        } else if (r.key == "LIGHT_SHADOWS") {
-            render::set_light_shadows(idx != 0);
-            settings::set_int("light_shadows", idx ? 1 : 0);
-        } else if (r.key == "SHADOWS") {
-            render::set_shadows(idx);
-            settings::set_int("shadows", render::shadows());
-        } else if (r.key == "SPECULAR") {
-            render::set_specular(idx);
-            settings::set_int("specular", render::specular());
-        } else if (r.key == "DLIGHTS") {
-            render::set_lights(idx);
-            settings::set_int("dynamic_lights", render::lights_level());
-        } else if (r.key == "AO") {
-            render::set_ao(idx);
-            settings::set_int("ambient_occlusion", render::ao());
-        } else if (r.key == "FPS_LIMIT") {
-            settings::set_int("fps_limit", kFpsChoices[std::clamp(idx, 0, int(std::size(kFpsChoices)) - 1)].limit);
-        } else if (r.key == "SHOW_FPS") {
-            settings::set_int("show_fps", idx ? 1 : 0);
-        } else if (r.key == "TEXFILTER") {
-            render::set_anisotropy(1 << idx);
-            settings::set_int("anisotropy", render::anisotropy());
-        } else if (r.key == "RENDERER") {
-            if (render::available()) render::set_enabled(idx == 1);
-            settings::set_string("renderer", render::enabled() ? "native" : "legacy");
-            if (!render::enabled() && idx == 1) { select(pw.w, 0); pw.shown = 0; }  // not available
+        if (r.bind < 0 && r.key != "PAD_RESET" && r.key != "RESET_BINDS") {
+            apply_row(r, idx);
+            if (r.key == "COMBINE_KINESIS" || r.key == "PAD_COMBINE_KINESIS") {
+                g_panel_combine_kinesis = idx != 0;
+                sync_combine_kinesis_widgets();
+                refresh_tutorial_text();
+            } else if (r.key == "RENDERER" && !render::enabled() && idx == 1) {  // not available
+                select(pw.w, 0);
+                pw.shown = 0;
+            }
         } else if (r.bind >= 0) {
             if (idx == 1 && !capturing) {
                 input::begin_capture(r.bind);
@@ -981,6 +1125,31 @@ void poll_port_rows() {
             LOGI("options: controls reset to defaults");
         }
     }
+}
+
+void undo_options() {
+    for (size_t i = 0; i < port_rows().size() && i < g_port.size() && i < g_on_open.shown.size(); i++) {
+        const PortRow& r = port_rows()[i];
+        if (r.bind >= 0 || r.key == "PAD_RESET" || r.key == "RESET_BINDS") continue;
+        const int now = r.key == "RENDERER" ? int(render::enabled()) : g_port[i].shown;  // (F8 switches it without the row)
+        if (now == g_on_open.shown[i]) continue;
+        apply_row(r, g_on_open.shown[i]);
+        g_port[i].shown = g_on_open.shown[i];
+    }
+    if (g_shown_index != g_on_open.msaa_index && g_on_open.msaa_index >= 0) {
+        hle::set_msaa(kAa[g_on_open.msaa_index].samples);
+        g_shown_index = g_on_open.msaa_index;
+    }
+    // Last, the settings exactly as they were: also values the rows cannot show, and those that were not in the file.
+    bool rebind = false;
+    for (const auto& [key, value] : g_on_open.stored) {
+        if (settings::get_string(key, "") == value) continue;
+        if (value.empty()) settings::erase_key(key);
+        else settings::set_string(key, value);
+        rebind |= key.starts_with("bind_") || key.starts_with("padbind_");
+    }
+    if (rebind) input::reload_bindings();
+    LOGI("options: changes undone");
 }
 
 // ---------------------------------------------------------------- options paging
@@ -1428,9 +1597,76 @@ void on_sector_found(cpu::Ctx& c) {
     if (best) c.set_reg(0, best);
 }
 
+// ---------------------------------------------------------------- fading the added rows
+// Opening and closing Options is animated by OptionsUIAnimator, which has the names of the game's own rows built in and
+// shares its time out between them. The added rows would be there before and after all the others. They are not given to
+// it, which would change the timing of the game's rows, but take their opacity from those each time the panel is drawn.
+constexpr u32 kPanelContentOffset = 0x38u, kSubLayoutLayoutOffset = 0x6cu, kLayoutAlphaOffset = 0x24u;
+constexpr const char* kFadeOrder[] = {"BTN_SFX", "BTN_MUSIC", "BTN_LANGUAGE", "BTN_BRIGHTNESS",  // (the pause menu has Brightness,
+                                      "BTN_SUBTITLES", "BTN_TUTORIALS", "BTN_AUTO_RELOAD"};      // the main menu Language)
+u32 fn_get_entity = 0, fn_entity_release = 0, fn_set_layout_alpha = 0;
+u32 g_faded_panel = 0;                // the panel the layouts below belong to
+std::vector<u32> g_game_row_layouts;  // in fade order
+u32 g_aa_layout = 0;
+
+u32 row_layout(u32 content, const std::string& name) {
+    static const u32 found = mem::data_alloc(12, 4), text = mem::data_alloc(128, 4);
+    if (name.size() >= 64) return 0;
+    for (size_t i = 0; i <= name.size(); i++) mem::w16(text + u32(2 * i), i < name.size() ? u16(u8(name[i])) : u16(0));
+    cpu::call(fn_get_entity, {found, content, text});
+    const u32 entity = mem::r32(found);
+    cpu::call(fn_entity_release, {found});  // (the layout keeps it)
+    return entity ? mem::r32(entity + kSubLayoutLayoutOffset) : 0;
+}
+
+void find_row_layouts(u32 panel) {
+    g_faded_panel = panel;
+    g_game_row_layouts.clear();
+    const u32 content = mem::r32(mem::r32(panel + kPanelContentOffset) + kSubLayoutLayoutOffset);
+    for (const char* name : kFadeOrder)
+        if (const u32 layout = row_layout(content, name)) g_game_row_layouts.push_back(layout);
+    g_aa_layout = row_layout(content, "BTN_ANTI_ALIASING");
+    for (size_t i = 0; i < g_port.size(); i++) g_port[i].layout = row_layout(content, "BTN_PORT_" + port_rows()[i].key);
+}
+
+void on_panel_draw(cpu::Ctx& c) {
+    if (!g_panel || c.reg(0) != g_panel) return;
+    if (g_faded_panel != g_panel) find_row_layouts(g_panel);
+    std::vector<float> game_rows;
+    for (const u32 layout : g_game_row_layouts) game_rows.push_back(*mem::ptr<float>(layout + kLayoutAlphaOffset));
+    const auto fade = [&](u32 layout, float position) {
+        if (!layout) return;
+        const float alpha = added_row_fade(position, game_rows);
+        if (*mem::ptr<float>(layout + kLayoutAlphaOffset) == alpha) return;
+        u32 bits;
+        std::memcpy(&bits, &alpha, 4);
+        cpu::call(fn_set_layout_alpha, {layout, bits});
+    };
+    // On a page of added rows, the first one in view goes with the game's first row, and so on. Voices is between two.
+    const float scrolled = g_window && g_cur_page > kGamePages ? -float(s32(mem::r32(g_window + 0xa0))) / kRowPitch : 0.0f;
+    fade(g_aa_layout, 0.0f - scrolled);
+    for (size_t i = 0; i < g_port.size() && i < port_rows().size(); i++) {
+        const PortRow& r = port_rows()[i];
+        fade(g_port[i].layout, r.page == kPageGeneral ? 0.5f : float(r.row) - scrolled);
+    }
+}
+
+void install_row_fade() {
+    const u32 draw = elf::find("_ZN12OptionsPanel4drawERN2im14SpriteGraphicsERN5eastl10shared_ptrINS0_11TexturePackENS3_"
+                               "9allocatorENS3_17smart_ptr_deleterIS5_EEEEffff");
+    fn_get_entity = elf::find("_ZN2im6layout6Layout9getEntityEPKw");
+    fn_entity_release = elf::find("_ZN5eastl10shared_ptrIN2im6layout6EntityENS_9allocatorENS_17smart_ptr_deleterIS3_EEED1Ev");
+    fn_set_layout_alpha = elf::find("_ZN2im6layout6Layout14setAlphaFactorEf");
+    if (!draw || !fn_get_entity || !fn_entity_release || !fn_set_layout_alpha ||
+        !cpu::hook_entry(draw, "OptionsPanel::draw", on_panel_draw))
+        LOGW("options: the added rows do not fade with the others");
+}
+
 void on_panel_delete(cpu::Ctx& c) {
     if (c.reg(0) != g_panel) return;
     g_panel = g_selector = 0;
+    g_faded_panel = g_aa_layout = 0;
+    g_game_row_layouts.clear();
     g_port.clear();
     input::begin_capture(-1);
 }
@@ -1438,6 +1674,21 @@ void on_panel_delete(cpu::Ctx& c) {
 }  // namespace
 
 void set_level_override(const std::string& id) { g_level_override = id; }
+
+bool level_exists(const std::string& id) {
+    // With iPad assets the game gets the iPad's list, so a level added to the Android one is not there.
+    static const std::vector<std::string> ids = [] {
+        const std::string path = "published/data/level_index.sb";
+        const auto ipad = survival::asset(path);
+        return level_index::level_ids(ipad ? *ipad : read_file(hle::g_assets_dir + "/" + path));
+    }();
+    return ids.empty() || std::find(ids.begin(), ids.end(), id) != ids.end();  // (no list: let the game decide)
+}
+
+std::string drop_unknown_level_override() {
+    if (g_level_override.empty() || level_exists(g_level_override)) return {};
+    return std::exchange(g_level_override, {});
+}
 
 void set_pause_options_arrow(int side, u32 button) {
     if (side < 0 || side > 1 || !button) return;
@@ -1554,6 +1805,8 @@ void append_asset_list(const std::string& dir, std::vector<std::string>& names) 
 void install() {
     solver::install_joint_row_clear();
     headless_damage::install();
+    attack_range::install();
+    kinesis_hold::install();
     if (!subtitle_defaults::install()) LOGW("subtitle defaults: unrecognized game code; defaults unchanged");
     if (native_audio::requested()) {
         if (!native_audio::install()) LOGW("native audio: unavailable; falling back to legacy audio");
@@ -1562,6 +1815,7 @@ void install() {
     }
     if (!native_audio::active()) {
         if (!audio_voices::install()) LOGW("audio voices: unrecognized game code; voice limit unchanged");
+        native_audio::install_voice_volume();
     }
     if (!unlock_hard::install()) LOGW("unlock-hard: unrecognized game code; Hard difficulty unchanged");
     if (!nightmare_mode::install()) LOGW("nightmare-mode: unrecognized game code; Nightmare difficulty unchanged");
@@ -1591,14 +1845,30 @@ void install() {
     }
     cpu::hook_entry(init, "OptionsPanel::init", on_panel_init);
     cpu::hook_entry(del, "OptionsPanel::~OptionsPanel", on_panel_delete);
+    if (u32 reset = elf::find("_ZN12OptionsPanel5resetEv")) cpu::hook_entry(reset, "OptionsPanel::reset", on_panel_reset);
+    const u32 hud_event = elf::find("_ZN3Hud15onStringIdEventERK13StringIdEvent"),
+              menu_event = elf::find("_ZN13LayerMainMenu15onStringIdEventERK13StringIdEvent"),
+              get_sfx = elf::find("_ZNK8Settings12getSFXVolumeEv");
+    if (hud_event && menu_event && get_sfx) {
+        g_options_back_sites[0] = hud_event + 0x124;
+        g_options_back_sites[1] = menu_event + 0x3e4;
+        cpu::hook_entry(get_sfx, "Settings::getSFXVolume", on_get_sfx_volume);
+    }
     if (del1) cpu::hook_entry(del1, "OptionsPanel::~OptionsPanel (complete)", on_panel_delete);
     install_paging();
+    install_row_fade();
     fn_set_tut = elf::find("_ZN12TutorialAnim15setTutorialTextERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEES6_");
     if (fn_set_tut) cpu::hook_entry(fn_set_tut, "TutorialAnim::setTutorialText", on_set_tutorial_text);
     fn_wstring_assign = elf::find("_ZN5eastl12basic_stringIwN2im20StringEASTLAllocatorEE6assignEPKwS5_");
     if (u32 f = elf::find("_ZN3Hud24renderHUDStompSlashSwipeERN2im14SpriteGraphicsE")) {
         if (!cpu::hook_entry(f, "Hud::renderHUDStompSlashSwipe", on_render_stomp_slash_swipe))
             LOGW("control prompts: cannot hook Hud::renderHUDStompSlashSwipe");
+    }
+    for (size_t i = 0; i < std::size(kObjectHintSites); i++)
+        if (u32 f = elf::find(kObjectHintSites[i].sym)) g_object_hint_sites[i] = f + kObjectHintSites[i].ret;
+    if (u32 f = elf::find("_ZN9GameWorld10addEnvFlagEi")) {
+        if (!cpu::hook_entry(f, "GameWorld::addEnvFlag", on_add_env_flag))
+            LOGW("control prompts: cannot hook GameWorld::addEnvFlag");
     }
     if (u32 f = elf::find("_ZN3Hud14renderHUDSwipeERN2im14SpriteGraphicsEffffia")) {
         if (!cpu::hook_entry(f, "Hud::renderHUDSwipe", on_render_hud_swipe))
@@ -1805,7 +2075,11 @@ void draw_scrollbar() {
 void frame() {
     refresh_tutorial_text();
     draw_scrollbar();
-    if (!g_selector) return;
+    if (g_undo_pending) {
+        g_undo_pending = false;
+        undo_options();
+    }
+    if (!g_selector || g_options_backed_out) return;
     if (!g_panel || !mem::range_mapped(g_panel, 4) || mem::r32(g_panel) != g_panel_vtable) {  // panel went away without us noticing
         g_panel = g_selector = 0;
         g_port.clear();

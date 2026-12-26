@@ -41,7 +41,8 @@ repeat) and never turn the page; on the bottom buttons they move between them. C
 the port and scroll vertically (mouse wheel, drag, or moving past the last visible row; a bar on the
 right shows scroll position):
 
-- **General**, **Game**, **Camera**: the game's own options.
+- **General**, **Game**, **Camera**: the game's own options, with a **Voices** volume added to **General** (see
+  [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#settings-and-options)).
 - **Graphics**: **Anti-Aliasing** (MSAA Off/2x/4x/8x), **Renderer** (Legacy / Native), Native
   renderer options (**Texture Filtering**, **Bloom**, **Sharpening**, **Ambient Occlusion**,
   **Dynamic Lights**, **Specular Highlights**, **Shadows**, **Light Shadows**, **Light Contrast**,
@@ -50,11 +51,16 @@ right shows scroll position):
   **Frame Rate Limit** (30 / 60 / 72 / 90 / 120 / 144 / 240 / Unlimited, default 60; rates above 60 are untested
   beyond walking speed) and **Show FPS** (No/Yes, off by default).
 - **Controls**: **Mouse Sensitivity** (10–300%), **Mouse Smoothing**, **Free Look (Standing)**,
-  **Combine Kinesis/Interact** (No/Yes, default No), remappable keyboard/mouse rows (`Esc` cancels;
-  picking a key already in use swaps bindings) and **Reset Controls**.
+  **Combine Kinesis/Interact** (No/Yes, default No), **Melee/Stomp Sound** and **Melee/Stomp Arrow**
+  (No/Yes, default No: the original's touch feedback, for the controller too; stomp boxes and power
+  switches always show the arrow), remappable keyboard/mouse
+  rows (`Esc` cancels; picking a key already in use swaps bindings) and **Reset Controls**.
 - **Controller**: **Stick Sensitivity** (10–300%), **Combine Kinesis/Interact** (No/Yes, mirrored
   with Controls), remappable controller rows (`Start`/`Options`/`Menu` cannot be bound; actions may
   share a button when split by aiming) and **Reset Controller**.
+
+Changes on every page apply at once. The check mark keeps them; **Back** (or `Esc`) undoes everything changed since
+Options was opened, key bindings and the two control resets included.
 
 Technical details:
 
@@ -79,7 +85,8 @@ Technical details:
   `renderer`, `anisotropy`, `reversed_depth`, `bloom`, `sharpen`, `ambient_occlusion`,
   `dynamic_lights`, `specular`, `shadows`, `light_shadows`, `light_contrast`, `vignette`,
   `texture_packs`, `vsync`, `show_fps`, `companion_*` (see
-  [COMPANION_WINDOW.md](COMPANION_WINDOW.md#settings)), `fps_limit`, `pad_sensitivity`, `unlock_ng_plus_difficulty` (see
+  [COMPANION_WINDOW.md](COMPANION_WINDOW.md#settings)), `fps_limit`, `pad_sensitivity`, `melee_sound`, `melee_arrow`,
+  `voice_volume`, `unlock_ng_plus_difficulty` (see
   [DIFFICULTY_AND_HEALTH.md](DIFFICULTY_AND_HEALTH.md#choosing-a-difficulty-for-new-game)), `bind_<control>` (SDL key
   names, e.g. `Left Shift`, `CapsLock`) and `padbind_<action>` (canonical button names such as `A`,
   `RB`, `Touchpad`, displayed using the active controller family's labels).
@@ -106,6 +113,11 @@ Any controller SDL recognises works and can be plugged in or swapped at any time
 
 ## Input state machine and port behaviour
 
+- **Kinesis hold:** a held object stays held while you turn, however fast, and also when a wall stops it. It is let go
+  of when it has been left behind for a second (behind a wall or a door, or caught on something while you went on),
+  when it breaks, or beyond 15 m. Near a wall it is held closer, so that it is not pushed through. The original game
+  checks in every frame whether the object could be picked up anew and drops it at the first "no", for example when
+  the point 2 m ahead where it is held turns into a wall (`src/kinesis_hold.cpp`).
 - **Kinesis release and throw priority:** releasing a held object calls
   `GameObjectPlayable::abortTelekinesis()` so it drops cleanly without an added launch impulse or
   immediate re-grab. Launching a held object takes priority over fire/stomp/melee/alt-fire and

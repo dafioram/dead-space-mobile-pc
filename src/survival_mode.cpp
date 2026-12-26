@@ -210,6 +210,15 @@ constexpr u32 kSaveGameCheatGameOffset = 0xe0u;
 constexpr u32 kSaveGameChapterReplayOffset = 0xe2u;
 constexpr u32 kGameWorldStateOffset = 0x16a0u;
 constexpr u32 kGameWorldFogOffset = 0x1754u;
+constexpr u32 kGameWorldHudOffset = 0x260u;
+constexpr u32 kGameWorldLayerFadeOffset = 0x18u;       // the layer's own fade to or from black (0: none)
+constexpr u32 kGameWorldEndScreenOffset = 0x16c0u;     // WidgetHandler of the dead / results page
+constexpr u32 kGameWorldEndScreenFadeOffset = 0x1740u; // how far that page has faded in, 0 to 1
+constexpr u32 kFogAlphaOffset = 0xa8u;
+constexpr u32 kHudStateOffset = 0x298u;
+constexpr u32 kPlayerStateOffset = 0x210u;
+constexpr u32 kPlayerDeathMethodOffset = 0x254u;  // argument of GameObjectPlayable::die
+constexpr u32 kDeathMethodLong = 2u;              // lost grabs and suffocation: the one long animation
 constexpr u32 kGameWorldStateTransGetLayoutOff = 0x144u;  // 0x0b42c0 - 0x0b417c
 constexpr u32 kGameWorldStateTransBtnNoOff = 0x3c8u;      // 0x0b4544 - 0x0b417c
 constexpr u32 kWidgetHandlerTexturePackOffset = 0x68u;
@@ -232,7 +241,7 @@ constexpr u32 kGuestWstringStructSize = 0x18u;
 constexpr u32 kSpriteGraphicsAlphaBlend = 0x40u;
 constexpr float kChapterLockIconSize = 42.0f;
 constexpr u32 kTimedLowClockWarningMs = 30000u;
-constexpr int kProfileSlotCount = 3;
+constexpr int kProfileSlotCount = survival_core::kSaveSlots;
 constexpr int kNoProfileSelected = -1;
 
 // Survival Mode runtime tuning & bounds.
@@ -276,6 +285,7 @@ bool g_gameplay_started = false;
 bool g_best_updated = false;
 bool g_credits_banked = false;
 int g_survival_credit_slot = kNoProfileSelected;
+int g_bests_slot = 0;  // of the current or last run
 survival_core::StoryCreditPayout g_story_payout;
 int g_story_credit_toast_amount = 0;
 int g_story_credit_toast_ms = 0;
@@ -299,6 +309,9 @@ std::string g_pending_chapter_level;
 std::string g_active_chapter_level;
 bool g_pending_results_replay = false;
 u32 g_layer_game_world = 0;
+survival_core::RunEndWatch g_run_end;  // (this and the next two: game thread only)
+u32 g_run_end_last_ticks = 0;
+bool g_run_end_page_forced = false;
 bool g_saved_update_range_valid = false;
 u32 g_saved_update_range_bits = 0;
 std::atomic<bool> g_pending_menu_back{false};
@@ -380,6 +393,8 @@ u32 fn_menu_set_layout_name = 0;
 u32 fn_menu_set_layout_title = 0;
 u32 fn_menu_set_camera_anim = 0;
 u32 fn_gw_state_transition = 0;
+u32 fn_wh_set_alpha = 0;
+u32 fn_hud_is_paused = 0;
 u32 g_gw_state_trans_get_layout_ret = 0;
 u32 g_gw_state_trans_btn_no_ret = 0;
 u32 fn_settings_inst = 0;
@@ -432,42 +447,32 @@ std::vector<u8> read_host_file(const std::string& path) {
     return out;
 }
 
-std::string best_key(const char* metric, int arena_num, bool timed = false) {
-    return std::string(timed ? "survival_timed_" : "survival_") + metric + "_0" + std::to_string(arena_num);
+int get_best(int slot, const char* metric, int arena_num, bool timed) {
+    return settings::get_int(survival_core::best_key(slot, metric, arena_num, timed), 0);
 }
-
-int get_best_time_sec(int arena_num) { return settings::get_int(best_key("best_time", arena_num, false), 0); }
-int get_best_kills(int arena_num, bool timed = false) {
-    return settings::get_int(best_key("best_kills", arena_num, timed), 0);
-}
-// The keys differ from the pre-release "best_score" and "best_combo", which used other rules and would not compare.
-int get_best_score(int arena_num, bool timed = false) {
-    return settings::get_int(best_key("best_total", arena_num, timed), 0);
-}
-int get_best_combo(int arena_num, bool timed = false) {
-    return settings::get_int(best_key("best_hit_combo", arena_num, timed), 0);
-}
+int get_best_time_sec(int slot, int arena_num) { return get_best(slot, "best_time", arena_num, false); }
+int get_best_score(int slot, int arena_num, bool timed) { return get_best(slot, "best_score", arena_num, timed); }
+int get_best_combo(int slot, int arena_num, bool timed) { return get_best(slot, "best_combo", arena_num, timed); }
 
 void save_personal_bests_locked() {
     if (g_best_updated || g_active_arena_num < 1 || g_active_arena_num > 4) return;
     g_best_updated = true;
     const bool timed = g_sched.is_timed();
-    const int sec = int(g_sched.elapsed_ms() / 1000u);
-    const int kills = g_sched.kills();
-    const int score = g_sched.score();
-    const int best_combo = g_sched.best_combo();
-    if (!timed && sec > get_best_time_sec(g_active_arena_num)) {
-        settings::set_int(best_key("best_time", g_active_arena_num, false), sec);
-    }
-    if (kills > get_best_kills(g_active_arena_num, timed)) {
-        settings::set_int(best_key("best_kills", g_active_arena_num, timed), kills);
-    }
-    if (score > get_best_score(g_active_arena_num, timed)) {
-        settings::set_int(best_key("best_total", g_active_arena_num, timed), score);
-    }
-    if (best_combo > get_best_combo(g_active_arena_num, timed)) {
-        settings::set_int(best_key("best_hit_combo", g_active_arena_num, timed), best_combo);
-    }
+    const auto keep_best = [&](const char* metric, int value) {
+        if (value <= get_best(g_bests_slot, metric, g_active_arena_num, timed)) return;
+        settings::set_int(survival_core::best_key(g_bests_slot, metric, g_active_arena_num, timed), value);
+    };
+    if (!timed) keep_best("best_time", int(g_sched.elapsed_ms() / 1000u));
+    keep_best("best_kills", g_sched.kills());
+    keep_best("best_score", g_sched.score());
+    keep_best("best_combo", g_sched.best_combo());
+}
+
+// The slot whose best results the menu shows: the one selected in it.
+int menu_slot() {
+    if (g_main_menu >= kMinValidGuestPtr && mem::range_mapped(g_main_menu + kMainMenuSelectedProfileOffset, 4))
+        return survival_core::slot_for_bests(int(mem::r32(g_main_menu + kMainMenuSelectedProfileOffset)));
+    return survival_core::slot_for_bests(g_selected_profile_slot);
 }
 
 std::string pending_credits_key(int slot) {
@@ -831,14 +836,14 @@ void refresh_select_screen(u32 menu) {
                 } else {
                     set_layout_entity_vis(sub_lay, "TEXT_HEADER_TIME_BEST", true);
                     set_layout_entity_vis(sub_lay, "TEXT_AMOUNT_TIME", true);
-                    const int bt = get_best_time_sec(a.number);
+                    const int bt = get_best_time_sec(menu_slot(), a.number);
                     set_layout_mutable_text(sub_lay, "TEXT_AMOUNT_TIME",
                                             survival_core::format_time(u64(bt) * 1000u));
                 }
                 set_layout_entity_vis(sub_lay, "TEXT_HEADER_TOTAL_BEST", true);
                 set_layout_entity_vis(sub_lay, "TEXT_AMOUNT_TOTAL", true);
                 set_layout_mutable_text(sub_lay, "TEXT_AMOUNT_TOTAL",
-                                        std::to_string(get_best_score(a.number, is_timed)));
+                                        std::to_string(get_best_score(menu_slot(), a.number, is_timed)));
             }
         }
     }
@@ -1269,6 +1274,8 @@ bool prepare_profile_carryover(int* slot_out) {
         slot = int(mem::r32(g_main_menu + kMainMenuSelectedProfileOffset));
     } else if (g_selected_profile_slot >= 0 && g_selected_profile_slot < kProfileSlotCount) {
         slot = g_selected_profile_slot;
+    } else if (g_active.load(std::memory_order_relaxed)) {
+        return false;  // Replay of a run without a slot: again without one
     } else if (fn_settings_get_profile_index) {
         slot = int(cpu::call(fn_settings_get_profile_index, {cpu::call(fn_settings_inst, {})}));
     }
@@ -1347,6 +1354,7 @@ void on_settings_clear_profile(cpu::Ctx& c) {
         if (pending > 0) {
             LOGI("[survival] cleared %d pending Survival credits for deleted profile slot %d", pending, slot);
         }
+        settings::erase_prefix(survival_core::best_prefix(slot));
     }
 }
 
@@ -1410,7 +1418,7 @@ void trigger_level_load_now(int arena_num, survival_core::Mode mode);
 void populate_survival_results_layout(u32 results_layout, bool is_timed) {
     if (results_layout < kMinValidGuestPtr) return;
     survival_core::KillBreakdown kb{};
-    int limbs = 0, run_combo = 0, run_score = 0, credits = 0, arena_num = 0;
+    int limbs = 0, run_combo = 0, run_score = 0, credits = 0, arena_num = 0, slot = 0;
     u64 elapsed_ms = 0;
     {
         std::lock_guard lk(g_mu);
@@ -1423,13 +1431,14 @@ void populate_survival_results_layout(u32 results_layout, bool is_timed) {
         credits = g_sched.credits_earned();
         elapsed_ms = g_sched.elapsed_ms();
         arena_num = g_active_arena_num;
+        slot = g_bests_slot;
     }
-    const int best_combo = (arena_num >= 1 && arena_num <= 4) ? std::max(run_combo, get_best_combo(arena_num, is_timed))
+    const int best_combo = (arena_num >= 1 && arena_num <= 4) ? std::max(run_combo, get_best_combo(slot, arena_num, is_timed))
                                                               : run_combo;
-    const int best_score = (arena_num >= 1 && arena_num <= 4) ? std::max(run_score, get_best_score(arena_num, is_timed))
+    const int best_score = (arena_num >= 1 && arena_num <= 4) ? std::max(run_score, get_best_score(slot, arena_num, is_timed))
                                                               : run_score;
     const int best_time_sec = (arena_num >= 1 && arena_num <= 4)
-                                  ? std::max(int(elapsed_ms / 1000u), get_best_time_sec(arena_num))
+                                  ? std::max(int(elapsed_ms / 1000u), get_best_time_sec(slot, arena_num))
                                   : int(elapsed_ms / 1000u);
 
     set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SLASHERS1", std::to_string(kb.slashers));
@@ -1486,8 +1495,13 @@ void on_game_world_state_transition(cpu::Ctx& c) {
         if (!g_sched.is_run_over()) g_sched.mark_dead();
     } else if (target == static_cast<u32>(GameWorldState::DeadScreen)) {
         // After BackgroundFog finishes fading in, enter Survival Results state (6) instead of
-        // Story Dead state (4).
+        // Story Dead state (4). The game starts the page's fade at 0 for state 4 but not for 6, and never sets
+        // it before: left alone, the page fades in from whatever the memory held (late, or with a NaN never).
         c.set_reg(1, static_cast<u32>(GameWorldState::SurvivalResults));
+        const u32 layer = c.reg(0);
+        if (layer >= kMinValidGuestPtr && mem::range_mapped(layer + kGameWorldEndScreenFadeOffset, 4)) {
+            mem::w32(layer + kGameWorldEndScreenFadeOffset, 0);
+        }
     }
 }
 
@@ -1703,14 +1717,13 @@ bool open_menu_on_select(u32 menu) {
     const auto target = static_cast<MainMenuState>(std::exchange(g_return_to_menu_state, 0u));
     const int arena_idx = std::exchange(g_return_to_arena_idx, 0);
     if (!is_select_state(static_cast<u32>(target)) || !fn_menu_set_camera_anim || !fn_menu_state_transition ||
-        !fn_settings_inst || !fn_settings_get_profile_index || !fn_settings_set_profile_index ||
+        !fn_settings_inst || !fn_settings_set_profile_index ||
         menu < kMinValidGuestPtr || !mem::range_mapped(menu + kMainMenuSelectedProfileOffset, 4)) {
         return false;
     }
     const u32 settings = cpu::call(fn_settings_inst, {});
     int slot = g_selected_profile_slot;  // none yet when the arena was started with /survival_N or --survival
-    if (slot < 0 || slot >= kProfileSlotCount) slot = int(cpu::call(fn_settings_get_profile_index, {settings}));
-    if (slot < 0 || slot >= kProfileSlotCount) return false;
+    if (slot < 0 || slot >= kProfileSlotCount) slot = g_bests_slot;
     // What passing through the profile screen does: the slot is selected and its save is in memory again.
     cpu::call(fn_settings_set_profile_index, {settings, u32(slot)});
     mem::w32(menu + kMainMenuSelectedProfileOffset, u32(slot));
@@ -2264,6 +2277,69 @@ void on_game_world_update(cpu::Ctx& c) {
 
 void on_layer_game_world_update(cpu::Ctx& c) {
     g_layer_game_world = c.reg(0);
+}
+
+// A safety net: a run that does not end, or a results page that does not show, is helped along after a while (see
+// RunEndWatch). One known way: the game stops fading the page in while it takes itself to be paused, so a pause that
+// falls into that half second leaves the page all but transparent for good.
+void watch_run_end(u32 player) {
+    const u32 now = SDL_GetTicks();
+    const int dt = g_run_end_last_ticks != 0 ? int(now - g_run_end_last_ticks) : 0;
+    g_run_end_last_ticks = now;
+
+    const u32 layer = g_layer_game_world;
+    if (layer < kMinValidGuestPtr || !fn_gw_state_transition || !fn_wh_set_alpha || !fn_hud_is_paused ||
+        !mem::range_mapped(layer, kGameWorldFogOffset + 4)) return;
+    const u32 state = mem::r32(layer + kGameWorldStateOffset);
+    const u32 hud = layer + kGameWorldHudOffset;
+    const bool paused = (cpu::call(fn_hud_is_paused, {hud}) & 0xffu) != 0u;
+
+    const bool run_ended = g_results_freeze.load(std::memory_order_relaxed);
+    const bool playing = state == static_cast<u32>(GameWorldState::Playing);
+    const bool fading = state == static_cast<u32>(GameWorldState::EndScreenFadeIn);
+    const bool on_page = state == static_cast<u32>(GameWorldState::SurvivalResults);
+    const bool dead = !run_ended && playing && player >= kMinValidGuestPtr &&
+                      (guest::vcall(player, kGameObjectVtblIsAliveSlot) & 0xffu) == 0u;
+    if (dead && paused) return;  // the pause menu was opened while falling: the run goes on when it is closed
+
+    const u32 layout = mem::r32(layer + kGameWorldEndScreenOffset + kWidgetHandlerLayoutOffset);
+    const float shown = on_page && layout >= kMinValidGuestPtr && mem::range_mapped(layout + kLayoutAlphaOffset, 4)
+                            ? objs::rf(layout + kLayoutAlphaOffset) : 0.0f;
+    // (any other state: the player has already left the page)
+    const bool page_visible = run_ended && !fading && (!on_page || shown >= 0.99f);
+
+    const int dead_ms = g_run_end.dead_ms();
+    if (run_ended && g_run_end.page_ms() == 0 && dead_ms > 0) {
+        LOGD("[survival] the run ended %d ms after the player's death", dead_ms);
+    }
+    if (!run_ended) g_run_end_page_forced = false;
+    const bool long_death = dead && mem::r32(player + kPlayerDeathMethodOffset) == kDeathMethodLong;
+    const auto step = g_run_end.tick(dt, dead, run_ended, page_visible, long_death);
+    if (step == survival_core::RunEndWatch::Step::EndRun) {
+        LOGW("[survival] the run did not end %.1f s after the player's death (player state=%d, HUD state=%d): ending it",
+             double(dead_ms + dt) / 1000.0, int(mem::r32(player + kPlayerStateOffset)),
+             int(mem::r32(hud + kHudStateOffset)));
+        cpu::call(fn_gw_state_transition, {layer, static_cast<u32>(GameWorldState::EndScreenFadeIn)});
+        return;
+    }
+    if (step != survival_core::RunEndWatch::Step::ShowPage) return;
+
+    const u32 fog = mem::r32(layer + kGameWorldFogOffset);
+    const bool fog_ok = fog >= kMinValidGuestPtr && mem::range_mapped(fog + kFogAlphaOffset, 4);
+    if (!std::exchange(g_run_end_page_forced, true)) {
+        LOGW("[survival] the results page was not visible %.1f s after the run ended: showing it "
+             "(screen state=%u, background=%.2f, page fade=%.2f shown=%.2f, HUD state=%u paused=%d, layer fade=%u)",
+             double(g_run_end.page_ms()) / 1000.0, state, fog_ok ? double(objs::rf(fog + kFogAlphaOffset)) : -1.0,
+             double(objs::rf(layer + kGameWorldEndScreenFadeOffset)), double(shown), mem::r32(hud + kHudStateOffset),
+             paused ? 1 : 0, mem::r32(layer + kGameWorldLayerFadeOffset));
+    }
+    constexpr u32 kOne = 0x3f800000u;  // 1.0f
+    if (fading) {
+        if (fog_ok) mem::w32(fog + kFogAlphaOffset, kOne);  // the game opens the page once this is full
+    } else {
+        mem::w32(layer + kGameWorldEndScreenFadeOffset, kOne);
+        cpu::call(fn_wh_set_alpha, {layer + kGameWorldEndScreenOffset, kOne});
+    }
 }
 
 void on_chase_can_use_direct_path(cpu::Ctx& c) {
@@ -2935,6 +3011,11 @@ void trigger_level_load_now(int arena_num, survival_core::Mode mode) {
     g_pending_chapter_replay.store(false, std::memory_order_relaxed);
     g_pending_survival.store(true, std::memory_order_relaxed);
 
+    // From the main menu, the slot selected there. With /survival_N none may be: forget the one played before.
+    if (g_main_menu >= kMinValidGuestPtr && mem::range_mapped(g_main_menu + kMainMenuSelectedProfileOffset, 4)) {
+        const int selected = int(mem::r32(g_main_menu + kMainMenuSelectedProfileOffset));
+        g_selected_profile_slot = selected >= 0 && selected < kProfileSlotCount ? selected : kNoProfileSelected;
+    }
     int slot = kNoProfileSelected;
     if (prepare_profile_carryover(&slot)) {
         {
@@ -3112,6 +3193,8 @@ void install() {
     fn_menu_set_layout_title =
         elf::find("_ZN13LayerMainMenu14setLayoutTitleERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEE");
     fn_gw_state_transition = elf::find("_ZN14LayerGameWorld15stateTransitionENS_5StateE");
+    fn_wh_set_alpha = elf::find("_ZN13WidgetHandler14setAlphaFactorEf");
+    fn_hud_is_paused = elf::find("_ZNK3Hud8isPausedEv");
     fn_settings_inst = elf::find("_ZN8Settings11getInstanceEv");
     fn_settings_profile_active = elf::find("_ZN8Settings15isProfileActiveEi");
     fn_settings_get_profile = elf::find("_ZNK8Settings10getProfileEi");
@@ -3602,15 +3685,10 @@ void on_level_load(const std::string& level_id) {
         return;
     }
 
-    int credit_slot = g_selected_profile_slot;
-    if ((credit_slot < 0 || credit_slot >= kProfileSlotCount) && g_startup_arena == 0 && fn_settings_inst &&
-        fn_settings_get_profile_index) {
-        const u32 settings_obj = cpu::call(fn_settings_inst, {});
-        if (settings_obj >= kMinValidGuestPtr) {
-            const int idx = int(cpu::call(fn_settings_get_profile_index, {settings_obj}));
-            if (idx >= 0 && idx < kProfileSlotCount) credit_slot = idx;
-        }
-    }
+    // --survival earns no Credits until a slot is picked.
+    const bool slot_picked = g_selected_profile_slot >= 0 && g_selected_profile_slot < kProfileSlotCount;
+    const int bests_slot = survival_core::slot_for_bests(g_selected_profile_slot);
+    const int credit_slot = slot_picked || g_startup_arena == 0 ? bests_slot : kNoProfileSelected;
 
     std::lock_guard lk(g_mu);
     if (g_active.load(std::memory_order_relaxed)) {
@@ -3626,6 +3704,7 @@ void on_level_load(const std::string& level_id) {
     g_best_updated = false;
     g_credits_banked = false;
     g_survival_credit_slot = credit_slot;
+    g_bests_slot = bests_slot;
     g_pending_heal_hp = 0;
     g_last_ticks = SDL_GetTicks();
     g_last_ai_diag_ticks = 0;
@@ -3708,12 +3787,14 @@ void game_frame(u32 world, u32 player) {
     }
 
     if (!g_active.load(std::memory_order_relaxed)) {
+        g_run_end.reset();
         if (!is_non_story_session() && world && player) {
             maybe_apply_story_survival_credits(player);
             tick_story_credit_toast();
         }
         return;
     }
+    watch_run_end(player);
     if (g_results_freeze.load(std::memory_order_relaxed)) return;
     if (!world || !player) return;
 
@@ -4098,7 +4179,7 @@ companion::SurvivalState companion_state() {
     out.combo_ms = g_sched.combo_ms_left();
     out.combo_window_ms = survival_core::Scheduler::kComboWindowMs;
     out.score = g_sched.score();
-    out.best_score = get_best_score(g_active_arena_num, out.timed);
+    out.best_score = get_best_score(g_bests_slot, g_active_arena_num, out.timed);
     out.kills = g_sched.kills();
     out.credits = g_sched.credits_earned();
     return out;
@@ -4106,13 +4187,14 @@ companion::SurvivalState companion_state() {
 
 std::string status_summary() {
     if (!available()) return "survival mode unavailable: import an iPad IPA with --ipa first";
-    std::string out = "Survival arenas (use /survival_1 .. /survival_4 or Play menu):";
+    std::string out = "Survival arenas (use /survival_1 .. /survival_4 or Play menu), best Endless runs of save slot " +
+                      std::to_string(menu_slot() + 1) + ":";
     for (int i = 0; i < 4; ++i) {
         const auto& a = survival_core::kArenas[std::size_t(i)];
         if (!g_arena_present[std::size_t(i)]) continue;
         out += " [" + std::to_string(a.number) + "] " + a.title;
-        const int bt = get_best_time_sec(a.number);
-        const int bs = get_best_score(a.number);
+        const int bt = get_best_time_sec(menu_slot(), a.number);
+        const int bs = get_best_score(menu_slot(), a.number, false);
         if (bt > 0 || bs > 0) {
             out += " (best " + survival_core::format_time(u64(bt) * 1000u) + " / " + std::to_string(bs) + ")";
         }

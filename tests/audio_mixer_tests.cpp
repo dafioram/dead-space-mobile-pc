@@ -278,6 +278,38 @@ void test_mixer_stats_and_reset() {
                "reset_stats zeroes all mixer counters");
 }
 
+// The Voices option: dialogue and sound effects each follow their own volume.
+void test_voice_volume_is_separate() {
+    const auto level = [](float sfx, float vo, bool dialogue) {
+        audio_mixer::Mixer mixer(44100);
+        mixer.set_sfx_volume(sfx);
+        mixer.set_vo_volume(vo);
+        const auto clip = make_dc_clip(4410, 0.5f, 44100, 1);
+        if (dialogue) mixer.play_vo("line", "", clip);
+        else mixer.play_sfx("step", clip, 0, {}, 5.0f, 30.0f);
+        std::vector<std::int16_t> out(1024 * 2);
+        mixer.mix_s16(out.data(), 1024);
+        return int(out[1023 * 2]);
+    };
+    require_ok(level(0.0f, 1.0f, true) == level(1.0f, 1.0f, true) && level(1.0f, 1.0f, true) > 10000,
+               "Sound FX does not change dialogue");
+    require_ok(level(1.0f, 0.0f, false) == level(1.0f, 1.0f, false) && level(1.0f, 1.0f, false) > 5000,
+               "Voices does not change sound effects");
+    require_ok(level(1.0f, 0.0f, true) == 0 && level(0.0f, 1.0f, false) == 0, "each can be silent alone");
+    require_ok(std::abs(level(1.0f, 0.5f, true) * 2 - level(1.0f, 1.0f, true)) <= 2, "half is half");
+
+    audio_mixer::Mixer mixer(44100);  // moving it during a line
+    mixer.play_vo("line", "", make_dc_clip(44100, 0.5f, 44100, 1));
+    std::vector<std::int16_t> out(2048 * 2);
+    mixer.mix_s16(out.data(), 2048);
+    mixer.set_vo_volume(0.0f);
+    mixer.mix_s16(out.data(), 2048);
+    require_ok(out[2047 * 2] == 0 && mixer.is_playing(-1, "line"), "a line goes on silently");
+    mixer.set_vo_volume(1.0f);
+    mixer.mix_s16(out.data(), 2048);
+    require_ok(out[2047 * 2] > 10000, "and can be heard again");
+}
+
 }  // namespace
 
 int main() {
@@ -287,6 +319,7 @@ int main() {
     test_output_rate_and_buffer_frames();
     test_fsb_library_and_playback();
     test_mixer_stats_and_reset();
+    test_voice_volume_is_separate();
     std::puts("audio_mixer_tests: PASS");
     return 0;
 }

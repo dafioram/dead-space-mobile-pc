@@ -13,14 +13,17 @@ import unittest
 import zipfile
 
 
-def arm_header():
+GAME_FUNCTIONS = b"\0_ZN18GameObjectPlayable7onEventERKN2im5EventE\0_ZN3Hud7onEventERKN2im5EventE\0"
+
+
+def arm_header(functions=GAME_FUNCTIONS):
     data = bytearray(64)
     data[:7] = b"\x7fELF\x01\x01\x01"
     struct.pack_into("<H", data, 16, 3)
     struct.pack_into("<H", data, 18, 40)
     struct.pack_into("<I", data, 20, 1)
     struct.pack_into("<H", data, 40, 52)
-    return bytes(data)
+    return bytes(data) + functions
 
 
 class ApkImportTests(unittest.TestCase):
@@ -101,6 +104,15 @@ class ApkImportTests(unittest.TestCase):
         self.write_archive(library=None)
         self.run_import(False)
         self.assertFalse(self.dest.exists())
+
+    def test_other_build_of_the_game(self):
+        for functions in (b"", b"\0_ZN3Hud7onEventERKN2im5EventE\0", GAME_FUNCTIONS.replace(b"\0", b"x")):
+            for library in ("lib/armeabi/libDeadSpace.so", "assets/game/libDeadSpace32.so"):
+                with self.subTest(functions=functions, library=library):
+                    self.write_archive(library, data=arm_header(functions))
+                    result = self.run_import(False)
+                    self.assertIn(b"version of Dead Space is not supported", result.stdout + result.stderr)
+                    self.assertFalse(self.dest.exists())
 
     def test_invalid_library(self):
         for data in (b"", b"not ELF", arm_header()[:20], arm_header().replace(b"\x7fELF\x01", b"\x7fELF\x02")):

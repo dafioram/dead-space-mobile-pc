@@ -102,6 +102,7 @@ constexpr u32 kGrappleGestureSwipeB = 0;
 u32 fn_player_event, fn_hud_event, fn_is_paused, fn_in_rig, fn_in_pause_menu, fn_is_alive;
 u32 fn_get_hud, fn_can_change_facing, fn_can_change_position;
 u32 fn_change_weapon, fn_can_change_weapon, fn_is_weapon_available, fn_can_slash, fn_can_stomp;
+u32 fn_start_slash, fn_start_stomp;
 u32 vt_vector2, vt_action;
 
 constexpr u32 kWeaponIndexStasis = 4;
@@ -639,6 +640,21 @@ bool stomp_allowed(u32 player) {
     return stomp_action_allowed(true, allowed);
 }
 
+// Native onEvent answers a melee or stomp swipe with the menus' swipe sound, then starts the move (which has sounds
+// of its own) and returns true. With that sound off, only the last two are done.
+bool start_without_swipe_sound(cpu::Ctx& c, u32 fn_start) {
+    if (!fn_start || settings::get_int("melee_sound", 0)) return false;
+    cpu::call(fn_start, {c.reg(0)});
+    cpu::skip_function(c, 1);
+    return true;
+}
+
+// Hud::triggerSlashSuccess / triggerStompSuccess: the arrow flashed as a melee or stomp starts. The one that shows
+// where to use them is separate (on_render_stomp_slash_swipe in game_patches.cpp).
+void on_swipe_arrow(cpu::Ctx& c) {
+    if (!settings::get_int("melee_arrow", 0)) cpu::skip_function(c, 0);
+}
+
 bool dialog_open();
 
 bool player_owns_input(u32 player) {
@@ -1056,6 +1072,12 @@ void on_player_event(cpu::Ctx& c) {
         cpu::skip_function(c, 1);  // recognized/consumed, as native ActionEventId::stomp returns
         return;
     }
+    if (type == u32(NativeEventType::action) && mem::r32(ev + 8) == u32(ActionEventId::slash) &&
+        start_without_swipe_sound(c, fn_start_slash))
+        return;
+    if (type == u32(NativeEventType::action) && mem::r32(ev + 8) == u32(ActionEventId::stomp) &&
+        start_without_swipe_sound(c, fn_start_stomp))
+        return;
     if (type == u32(NativeEventType::action) && mem::r32(ev + 8) == u32(ActionEventId::stasis) &&
         !stasis_allowed(c.reg(0))) {
         if (g_trace) LOGI("[input] stasis discarded before module is acquired");
@@ -1082,6 +1104,7 @@ void on_player_destroyed(cpu::Ctx& c) {
     g_movement_handoff.set_player(0);
     g_floor_snap_recovery.reset();
     g_grapple_start_recovery.reset();
+    g_grab_state = kGrabStateNone;
     g_player = 0;
     g_world = 0;
     g_hud = 0;
@@ -1327,6 +1350,7 @@ void set_binding(int i, int code) {
     for (const auto& [k, v] : to_save) settings::set_string(k, v);
     g_binding_gen.fetch_add(1, std::memory_order_relaxed);
 }
+void reload_bindings() { load_bindings(); }
 void reset_bindings() {
     settings::erase_prefix("bind_");
     {
@@ -1379,7 +1403,11 @@ void run_on_game_thread(std::function<void(unsigned)> fn) {
     g_jobs.push_back(std::move(fn));
 }
 unsigned world() { return g_world; }
-int grab() { return g_grab_state; }
+int grab() {
+    if (g_grab_state == kGrabStateNone) return kGrabStateNone;
+    const u32 current = player();
+    return live_grab_state(g_grab_state, current != 0, player_is_alive(current));
+}
 bool paused() {
     const u32 hud = g_hud;  // 0 once the level is gone
     return hud && hud_live() && fn_is_paused && fn_in_pause_menu &&
@@ -1432,6 +1460,8 @@ void install() {
     fn_is_weapon_available = elf::find("_ZNK18GameObjectPlayable17isWeaponAvailableENS_11WeaponIndexE");
     fn_can_slash = elf::find("_ZNK18GameObjectPlayable8canSlashEv");
     fn_can_stomp = elf::find("_ZNK18GameObjectPlayable8canStompEv");
+    fn_start_slash = elf::find("_ZN18GameObjectPlayable10startSlashEv");
+    fn_start_stomp = elf::find("_ZN18GameObjectPlayable10startStompEv");
     fn_cine_transition = elf::find("_ZN19GameObjectCinematic15stateTransitionENS_5StateE");
     vt_vector2 = elf::find("_ZTV12Vector2Event") + 8;
     vt_action = elf::find("_ZTV11ActionEvent") + 8;
@@ -1457,6 +1487,8 @@ void install() {
         {"_ZN11InputScheme5resetEv", "InputScheme::reset", on_input_reset},
         {"_ZN18GameObjectPlayableD0Ev", "GameObjectPlayable::~GameObjectPlayable (deleting)", on_player_destroyed},
         {"_ZN18GameObjectPlayableD1Ev", "GameObjectPlayable::~GameObjectPlayable (complete)", on_player_destroyed},
+        {"_ZN3Hud19triggerSlashSuccessEv", "Hud::triggerSlashSuccess", on_swipe_arrow},
+        {"_ZN3Hud19triggerStompSuccessEv", "Hud::triggerStompSuccess", on_swipe_arrow},
         {"_ZN3HudD0Ev", "Hud::~Hud (deleting)", on_hud_destroyed},
         {"_ZN3HudD1Ev", "Hud::~Hud (complete)", on_hud_destroyed},
         {"_ZN18GameObjectPlayable11revertPitchEff", "GameObjectPlayable::revertPitch", on_revert_pitch},

@@ -4,12 +4,14 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include "level_index.h"
 #include "sbin.h"
 #include "survival_mode_core.h"
 
@@ -119,6 +121,26 @@ void test_arena_metadata_and_helpers() {
     require(survival_core::format_time(600000) == "10:00", "format 10m");
 }
 
+void test_best_results_per_slot() {
+    using survival_core::best_key;
+    require(best_key(0, "best_score", 2, false) == "survival_slot_0_endless_best_score_02", "key of an Endless best");
+    std::set<std::string> keys;
+    for (int slot = 0; slot < survival_core::kSaveSlots; ++slot)
+        for (int arena = 1; arena <= 4; ++arena)
+            for (bool timed : {false, true}) {
+                const std::string key = best_key(slot, "best_score", arena, timed);
+                keys.insert(key);
+                require(key.starts_with(survival_core::best_prefix(slot)), "deleting a slot finds its keys");
+                for (int other = 0; other < survival_core::kSaveSlots; ++other)
+                    require(other == slot || !key.starts_with(survival_core::best_prefix(other)), "and no other slot's");
+            }
+    require(keys.size() == 24, "every slot, arena and mode has a best of its own");
+    for (const char* old : {"survival_best_total_02", "survival_timed_best_total_02", "survival_pending_credits_slot_0"})
+        require(!keys.contains(old) && !std::string(old).starts_with("survival_slot_"), "v1.4's bests and the Credits are left alone");
+    require(survival_core::slot_for_bests(2) == 2 && survival_core::slot_for_bests(-1) == 0 && survival_core::slot_for_bests(3) == 0,
+            "a run without a slot counts for the first");
+}
+
 void test_patch_level_index() {
     sbin::Database db = build_empty_db({
         {"Level", {{"Id", 13, 0}, {"Type", 13, 2}, {"Map", 13, 4}}},
@@ -173,6 +195,31 @@ void test_patch_level_index() {
     int count2 = 0;
     require(!survival_core::patch_level_index_for_survival(patched, patched_again, &count2) && count2 == 0,
             "second patch reports zero changes");
+}
+
+void test_level_ids() {
+    sbin::Database db = build_empty_db({
+        {"Level", {{"LevelId", 13, 0}, {"Map", 13, 2}}},
+        {"Chapter", {{"LevelId", 13, 0}}},
+    });
+    const int level = db.find_struct("Level"), chapter = db.find_struct("Chapter");
+    const auto rows = [&](int type, const std::vector<std::string>& ids) {
+        Bytes out;
+        for (const std::string& id : ids) {
+            Bytes row(size_t(db.struct_size(type)), 0);
+            put(row, 0, id.empty() ? uint16_t(0) : db.add_string(id));
+            out.insert(out.end(), row.begin(), row.end());
+        }
+        return out;
+    };
+    db.add_array(16, uint16_t(level), 3, rows(level, {"01_gov_01", "", "my_corridor"}));
+    db.add_array(16, uint16_t(chapter), 1, rows(chapter, {"only_in_a_chapter"}));
+    require(level_index::level_ids(db.serialize()) == std::vector<std::string>{"01_gov_01", "my_corridor"},
+            "the ids of the level records, and nothing else");
+    require(level_index::level_ids({}).empty(), "a missing list has no levels");
+    require(level_index::level_ids(Bytes(64, 0x5a)).empty(), "nor has an unreadable one");
+    require(level_index::level_ids(build_empty_db({{"Other", {{"LevelId", 13, 0}}}}).serialize()).empty(),
+            "nor has a file without level records");
 }
 
 void test_parse_survival_scene() {
@@ -860,6 +907,54 @@ void test_survival_ai_pathing_and_spawn_helpers() {
             "3m in narrow [0,5] stays InRange");
 }
 
+void test_run_end_watch() {
+    using Watch = survival_core::RunEndWatch;
+    using Step = Watch::Step;
+    // Runs one situation at 60 FPS and returns when (in ms) the watch first steps in, or -1.
+    const auto first_step = [](Watch& w, int ms, bool dead, bool ended, bool visible, Step want) {
+        for (int t = 16; t <= ms; t += 16) {
+            const Step s = w.tick(16, dead, ended, visible);
+            if (s == Step::None) continue;
+            require(s == want, "the watch takes the step the situation calls for");
+            return t;
+        }
+        return -1;
+    };
+
+    Watch w;
+    require(first_step(w, 60000, false, false, false, Step::None) == -1, "a living player is left alone");
+    require(first_step(w, 2500, true, false, false, Step::None) == -1, "a normal death is left alone");
+    require(w.dead_ms() > 2400, "the time from death to the end of the run is known");
+    require(first_step(w, 2500, true, true, false, Step::None) == -1, "a normal fade is left alone");
+    require(first_step(w, 60000, true, true, true, Step::None) == -1, "a visible page is left alone");
+    require(first_step(w, 60000, true, true, false, Step::None) == -1, "a page the player leaves is not forced again");
+
+    // The next run starts afresh, also when it ends with the clock and a living player.
+    require(w.tick(16, false, false, false) == Step::None, "the next run starts");
+    int at = first_step(w, 10000, false, true, false, Step::ShowPage);
+    require(at >= Watch::kPageLateMs && at < Watch::kPageLateMs + 20, "a page that does not show is forced");
+    require(w.tick(16, false, true, false) == Step::ShowPage, "forcing goes on until the page is visible");
+    require(w.tick(16, false, true, true) == Step::None && w.tick(16, false, true, false) == Step::None,
+            "and then stops");
+
+    w.reset();
+    at = first_step(w, 10000, true, false, false, Step::EndRun);
+    require(at >= Watch::kRunEndLateMs && at < Watch::kRunEndLateMs + 20, "a run that does not end is ended");
+    require(w.tick(16, true, false, false) == Step::None, "once, not on every frame");
+    require(first_step(w, 4000, true, false, false, Step::None) == -1 && w.tick(16, false, false, false) == Step::None &&
+                w.dead_ms() == 0, "a revived player starts over");
+
+    w.reset();
+    int waited = 0;
+    while (w.tick(16, true, false, false, true) == Step::None) waited += 16;
+    require(waited >= 9900 && waited <= Watch::kRunEndLateLongMs, "the long death animation is given its time");
+
+    w.reset();
+    require(w.tick(60000, true, false, false) == Step::None && w.dead_ms() == Watch::kMaxStepMs,
+            "one very long frame does not use up the wait");
+    require(w.tick(-5, true, false, false) == Step::None, "a clock that jumps back is harmless");
+}
+
 void test_retail_select_layouts_and_results_stats() {
     // 1. Arena & Chapter thumbnails and pagination helpers
     require(std::string(survival_core::kArenas[1].title) == "The Boom Room", "arena 2 retail title");
@@ -1134,7 +1229,9 @@ void test_android_select_art_fallback() {
 
 int main() {
     test_arena_metadata_and_helpers();
+    test_best_results_per_slot();
     test_patch_level_index();
+    test_level_ids();
     test_parse_survival_scene();
     test_scheduler_waves_caps_and_scoring();
     test_busy_single_zone_wave10_does_not_starve_earlier_waves();
@@ -1145,6 +1242,7 @@ int main() {
     test_story_credit_payout_survives_restarts();
     test_patch_android_play_layout();
     test_survival_ai_pathing_and_spawn_helpers();
+    test_run_end_watch();
     test_retail_select_layouts_and_results_stats();
     test_android_select_art_fallback();
     std::cout << "survival_mode_tests passed\n";

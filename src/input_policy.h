@@ -9,6 +9,12 @@ inline bool gameplay_input_allowed(bool current_player, bool alive, bool paused,
     return current_player && alive && !paused && !cinematic && !dialog;
 }
 
+// macOS turns a wheel tick into horizontal scrolling while Shift is held, which is also the default run key, and SDL
+// passes that on: up arrives as x = -1, down as x = 1. Returns the vertical ticks the player meant.
+inline int vertical_wheel_ticks(int x, int y, bool shift_swaps_axes) {
+    return y == 0 && shift_swaps_axes ? -x : y;
+}
+
 // Names describe the recovered behaviour, not original enum spellings.
 enum class HudInputRoute { player = 0, grapple = 1, object = 2, hidden = 3 };
 
@@ -49,6 +55,12 @@ enum class GrappleState : int {
 // kGrabStateSwarmAttached = swarms attached when no grapple phase is active.
 constexpr int kGrabStateNone = 0;
 constexpr int kGrabStateSwarmAttached = 100;
+
+// The last state seen outlives the player that was grabbed: nothing updates it once the player is dead, or gone
+// with the level.
+inline int live_grab_state(int last_seen, bool player_updating, bool alive) {
+    return player_updating && alive ? last_seen : kGrabStateNone;
+}
 
 inline bool grapple_phase_active(int grapple_state) {
     return grapple_state > int(GrappleState::slasher_intro) &&

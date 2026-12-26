@@ -569,6 +569,16 @@ struct FakeWidgetMemory {
     }
 };
 
+// Dying in a grab, or leaving the level in one, must not leave its button prompt on the screen.
+void test_grab_ends_with_the_player() {
+    for (int state = 0; state <= input::kGrabStateSwarmAttached; ++state) {
+        require(input::live_grab_state(state, true, true) == state, "a living player's grab is reported as it is");
+        require(input::live_grab_state(state, true, false) == input::kGrabStateNone, "a dead player is not grabbed");
+        require(input::live_grab_state(state, false, true) == input::kGrabStateNone, "nor one that has stopped updating");
+        require(input::live_grab_state(state, false, false) == input::kGrabStateNone, "nor one that is gone");
+    }
+}
+
 void test_menu_widget_safety() {
     // Entirely synthetic addresses/fields: no library, object dump or save is used.
     constexpr uint32_t button = 0x30000, sub = 0x50000, entity = 0x70000;
@@ -752,6 +762,26 @@ void test_menu_window_cache() {
         require(!patches::compute_options_turn(5 * kHalf, 5 * kHalf, false, kHalf, 6, +1).valid,
                 "cannot turn right past page 6");
     }
+
+    // Added rows fade with the game's
+    {
+        const float rows[] = {1.0f, 0.5f, 0.0f};  // opening: the first is there, the second on its way
+        require(patches::added_row_fade(0.0f, rows) == 1.0f && patches::added_row_fade(1.0f, rows) == 0.5f,
+                "a row in the place of one of the game's fades exactly with it");
+        require(patches::added_row_fade(0.5f, rows) == 0.75f, "a row between two of the game's fades between them");
+        require(patches::added_row_fade(-7.0f, rows) == 1.0f && patches::added_row_fade(40.0f, rows) == 0.0f,
+                "rows scrolled out of view follow the nearest one");
+        require(patches::added_row_fade(3.0f, {}) == 1.0f, "without the game's rows, added rows stay visible");
+    }
+}
+
+void test_vertical_wheel_ticks() {
+    require(input::vertical_wheel_ticks(0, 1, false) == 1 && input::vertical_wheel_ticks(0, -1, false) == -1,
+            "a plain wheel tick is unchanged");
+    require(input::vertical_wheel_ticks(-1, 0, true) == 1, "macOS Shift + wheel up is still up");
+    require(input::vertical_wheel_ticks(1, 0, true) == -1, "macOS Shift + wheel down is still down");
+    require(input::vertical_wheel_ticks(0, 1, true) == 1, "a vertical tick with Shift held is unchanged");
+    require(input::vertical_wheel_ticks(1, 0, false) == 0, "sideways scrolling without Shift does nothing");
 }
 
 void test_scripted_input_ownership() {
@@ -1216,6 +1246,7 @@ int main() {
         test_settings(temp.path);
         test_log_paths(temp.path);
         test_interaction_geometry();
+        test_vertical_wheel_ticks();
         test_interaction_frames();
         test_oriented_zones();
         test_surface_camera_orbit();
@@ -1227,6 +1258,7 @@ int main() {
         test_direct_locator();
         test_movement_handoff();
         test_noninteractive_scripted_input();
+        test_grab_ends_with_the_player();
         test_menu_widget_safety();
         test_menu_window_cache();
         std::cout << "Asset-file, settings, geometry, widget safety, input ownership and floor-snap policy checks passed.\n";

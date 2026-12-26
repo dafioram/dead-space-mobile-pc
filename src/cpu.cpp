@@ -88,8 +88,19 @@ public:
     size_t processor_id = 0;
     std::unique_ptr<Dynarmic::A32::Jit> jit;
     bool running = false;
+    bool guarded = false, faulted = false;  // cpu::try_call
+
+    void give_up() {
+        faulted = true;
+        running = false;
+        jit->HaltExecution();
+    }
 
     void fault(const char* what, u32 addr) {
+        if (guarded) {
+            if (!faulted) LOGW("guest %s fault at %08x in %s; call abandoned", what, addr, symbolize(jit->Regs()[15]).c_str());
+            return give_up();
+        }
         LOGE("guest %s fault at %08x (pc~%08x %s)", what, addr, jit->Regs()[15],
              symbolize(jit->Regs()[15]).c_str());
         Ctx c{this};
@@ -100,37 +111,37 @@ public:
     }
 
     std::uint8_t MemoryRead8(u32 a) override {
-        if (!mem::is_mapped(a)) fault("read8", a);
+        if (!mem::is_mapped(a)) return fault("read8", a), 0;
         return mem::r8(a);
     }
     std::uint16_t MemoryRead16(u32 a) override {
-        if (!mem::is_mapped(a) || !mem::is_mapped(a + 1)) fault("read16", a);
+        if (!mem::is_mapped(a) || !mem::is_mapped(a + 1)) return fault("read16", a), 0;
         return mem::r16(a);
     }
     std::uint32_t MemoryRead32(u32 a) override {
-        if (!mem::is_mapped(a) || !mem::is_mapped(a + 3)) fault("read32", a);
+        if (!mem::is_mapped(a) || !mem::is_mapped(a + 3)) return fault("read32", a), 0;
         return mem::r32(a);
     }
     std::uint64_t MemoryRead64(u32 a) override {
-        if (!mem::is_mapped(a) || !mem::is_mapped(a + 7)) fault("read64", a);
+        if (!mem::is_mapped(a) || !mem::is_mapped(a + 7)) return fault("read64", a), 0;
         u64 v;
         std::memcpy(&v, mem::host(a), 8);
         return v;
     }
     void MemoryWrite8(u32 a, std::uint8_t v) override {
-        if (!mem::is_mapped(a)) fault("write8", a);
+        if (!mem::is_mapped(a)) return fault("write8", a);
         mem::w8(a, v);
     }
     void MemoryWrite16(u32 a, std::uint16_t v) override {
-        if (!mem::is_mapped(a) || !mem::is_mapped(a + 1)) fault("write16", a);
+        if (!mem::is_mapped(a) || !mem::is_mapped(a + 1)) return fault("write16", a);
         mem::w16(a, v);
     }
     void MemoryWrite32(u32 a, std::uint32_t v) override {
-        if (!mem::is_mapped(a) || !mem::is_mapped(a + 3)) fault("write32", a);
+        if (!mem::is_mapped(a) || !mem::is_mapped(a + 3)) return fault("write32", a);
         mem::w32(a, v);
     }
     void MemoryWrite64(u32 a, std::uint64_t v) override {
-        if (!mem::is_mapped(a) || !mem::is_mapped(a + 7)) fault("write64", a);
+        if (!mem::is_mapped(a) || !mem::is_mapped(a + 7)) return fault("write64", a);
         std::memcpy(mem::host(a), &v, 8);
     }
     bool MemoryWriteExclusive8(u32 a, std::uint8_t v, std::uint8_t e) override {
@@ -205,6 +216,7 @@ public:
         default:
             break;
         }
+        if (guarded) return give_up();
         LOGE("guest exception %d at %08x %s", int(e), pc, symbolize(pc).c_str());
         Ctx c{this};
         dump_regs(c);
@@ -273,7 +285,7 @@ u32 current_pc() {
 }
 
 // ---------------------------------------------------------------- calls into the guest
-u32 call_v(u32 fn, const u32* args, int nargs, u32* r1_out) {
+static u32 run_call(u32 fn, const u32* args, int nargs, u32* r1_out, bool* faulted) {
     TState& t = t_state;
     if (!t.attached) thread_attach();
     int d = t.depth;
@@ -295,11 +307,23 @@ u32 call_v(u32 fn, const u32* args, int nargs, u32* r1_out) {
     c->jit->SetCpsr(0x10 | ((fn & 1) ? 0x20 : 0));
 
     t.depth++;
+    c->guarded = faulted != nullptr;
+    c->faulted = false;
     c->running = true;
     while (c->running) c->jit->Run();
     t.depth--;
+    c->guarded = false;
+    if (faulted) *faulted = c->faulted;
     if (r1_out) *r1_out = R[1];
     return R[0];
+}
+
+u32 call_v(u32 fn, const u32* args, int nargs, u32* r1_out) { return run_call(fn, args, nargs, r1_out, nullptr); }
+
+bool try_call(u32 fn, std::initializer_list<u32> args, u32& result) {
+    bool faulted = false;
+    result = run_call(fn, args.begin(), int(args.size()), nullptr, &faulted);
+    return !faulted;
 }
 
 u32 call(u32 fn, std::initializer_list<u32> args) { return call_v(fn, args.begin(), int(args.size())); }

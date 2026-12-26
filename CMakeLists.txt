@@ -46,6 +46,7 @@ add_executable(deadspace
     src/host_diagnostics.cpp
     src/apk.cpp
     src/drop_in_import.cpp
+    src/profile_folder.cpp
     src/apk_cli.cpp
     src/sha256.cpp
     src/asset_file.cpp
@@ -59,9 +60,12 @@ add_executable(deadspace
     src/floor_drop_fixes.cpp
     src/solver_init.cpp
     src/headless_damage.cpp
+    src/attack_range.cpp
+    src/kinesis_hold.cpp
     src/subtitle_defaults.cpp
     src/audio_voices.cpp
     src/native_audio.cpp
+    src/game_codecs.cpp
     src/sound_base_patch.cpp
     src/survival_mode.cpp
     src/unlock_hard.cpp

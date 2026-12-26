@@ -28,6 +28,11 @@ unknown ARM32 cores retain the older generic import behavior with an explicit
 not signature, authenticity, malware or license validation. Filenames, Android
 version numbers, signing-resource changes and whole-APK hashes do not gate import.
 
+The core must contain the game's function names, which the port uses to find what it
+hooks. Other builds of the game, such as 1.1.33 for the Xperia Play, come without them:
+they would start, but without keyboard, mouse or controller. They are refused before
+anything is written. Edited copies of 1.2.0 keep the names and are accepted.
+
 When an APK also contains Reanimated-style HD KTX1 textures under
 `assets/texture_hd/<16-hex>.ktx`, the importer stages them into
 `<game-dir>/texture_hd/` (bounded independently up to 1 GiB) and records

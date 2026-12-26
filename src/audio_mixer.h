@@ -144,9 +144,14 @@ public:
         for (auto& v : sfx_) {
             if (v.active && !v.stopping) update_sfx_voice_gains_locked(v, false);
         }
+    }
+
+    void set_vo_volume(float vol) {
+        std::lock_guard<std::mutex> lk(mu_);
+        vo_volume_ = std::clamp(vol, 0.0f, 1.0f);
         if (vo_.active && !vo_.stopping) {
-            vo_.target_l = sfx_volume_;
-            vo_.target_r = sfx_volume_;
+            vo_.target_l = vo_volume_;
+            vo_.target_r = vo_volume_;
         }
     }
 
@@ -270,7 +275,7 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         pending_vo_next_.clear();
         vo_chain_ready_ = false;
-        if (!clip || clip->frame_count == 0 || clip->channels == 0 || sfx_volume_ <= 0.0f) {
+        if (!clip || clip->frame_count == 0 || clip->channels == 0 || vo_volume_ <= 0.0f) {
             vo_ = Voice{};
             return;
         }
@@ -281,10 +286,10 @@ public:
         vo_.start_frame = mixed_frames_;
         vo_.event_name = event_name;
         vo_.clip = std::move(clip);
-        vo_.cur_l = sfx_volume_;
-        vo_.cur_r = sfx_volume_;
-        vo_.target_l = sfx_volume_;
-        vo_.target_r = sfx_volume_;
+        vo_.cur_l = vo_volume_;
+        vo_.cur_r = vo_volume_;
+        vo_.target_l = vo_volume_;
+        vo_.target_r = vo_volume_;
         pending_vo_next_ = next_event;
         ++stats_.vo_started;
     }
@@ -551,6 +556,7 @@ private:
     mutable std::mutex mu_;
     std::uint32_t output_rate_ = 44100;
     float sfx_volume_ = 1.0f;
+    float vo_volume_ = 1.0f;
     float music_volume_ = 1.0f;
     bool music_paused_ = false;
     Vec3 listener_pos_{};

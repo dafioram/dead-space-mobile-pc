@@ -393,6 +393,20 @@ void test_hook_entry_chaining() {
     require(ret_order == std::vector<int>({2, 1}), "post-return stubs executed inner-then-outer");
 }
 
+void test_try_call_abandons_faults() {
+    const u32 load = emit_arm({0xE5901000u, 0xE3A00007u, 0xE12FFF1Eu});   // ldr r1, [r0]; mov r0, #7; bx lr
+    const u32 store = emit_arm({0xE5800000u, 0xE3A00008u, 0xE12FFF1Eu});  // str r0, [r0]; mov r0, #8; bx lr
+    const u32 undefined = emit_arm({0xE7F000F0u, 0xE12FFF1Eu});           // udf; bx lr
+    const u32 unmapped = 0x10u;
+    u32 result = 0;
+    require(cpu::try_call(load, {kDataBase}, result) && result == 7u, "a good call returns its result");
+    require(!cpu::try_call(load, {unmapped}, result), "a bad read is reported");
+    require(!cpu::try_call(store, {unmapped}, result), "and a bad write");
+    require(!cpu::try_call(undefined, {0u}, result), "and an undefined instruction");
+    require(cpu::try_call(store, {kDataBase}, result) && result == 8u, "the next guarded call works");
+    require(cpu::call(g_sum_fn, {10}) == 55u, "and so does an ordinary one");
+}
+
 }  // namespace
 
 int main() {
@@ -410,6 +424,7 @@ int main() {
         test_exclusives_and_kuser();
         test_hook_entry_pc_relative_ldr();
         test_hook_entry_chaining();
+        test_try_call_abandons_faults();
         std::cout << "jit_execution_tests: ok\n";
         return 0;
     } catch (const std::exception& e) {

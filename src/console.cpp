@@ -29,6 +29,7 @@
 
 #include "cpu.h"
 #include "elf_loader.h"
+#include "game_patches.h"
 #include "guest_util.h"
 #include "hle/gles.h"
 #include "hle/hle.h"
@@ -152,7 +153,7 @@ void on_reduce_ammo(cpu::Ctx& c) {
     if (g_bandana) cpu::skip_function(c, 0);
 }
 
-// Playable level ids: the maps in published/maps (00_* and test maps excluded)
+// Playable level ids: the maps in published/maps that the game lists as levels (00_* and test maps excluded)
 const std::vector<std::string>& level_ids() {
     static std::vector<std::string> v = [] {
         std::vector<std::string> r;
@@ -161,7 +162,7 @@ const std::vector<std::string>& level_ids() {
             std::string n = host_file::utf8(e.path().filename());
             auto dot = n.find(".scene.sb");
             if (dot == std::string::npos || n.rfind("00_", 0) == 0 || n.find("test") != std::string::npos) continue;
-            r.push_back(n.substr(0, dot));
+            if (patches::level_exists(n.substr(0, dot))) r.push_back(n.substr(0, dot));
         }
         for (const auto& a : survival_core::kArenas) {
             if (survival::arena_available(a.number)) r.push_back(a.level_id);
