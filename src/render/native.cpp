@@ -3215,6 +3215,7 @@ void setup_frame_lights() {
         size_t known = fx.size();
         const u32 now_ms = SDL_GetTicks();
         for (const Lamp& lm : g_lamps) {
+            if (!g_light_shadows) break;  // (they are looked for only with it on, and must not stay when it is turned off)
             float p[3] = {lm.p[0] / float(lm.n), lm.p[1] / float(lm.n), lm.p[2] / float(lm.n)};
             float d2 = (p[0] - eye[0]) * (p[0] - eye[0]) + (p[1] - eye[1]) * (p[1] - eye[1]) + (p[2] - eye[2]) * (p[2] - eye[2]);
             if (d2 > 34.0f * 34.0f) continue;

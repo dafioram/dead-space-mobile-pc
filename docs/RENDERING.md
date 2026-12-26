@@ -127,7 +127,7 @@ with no lights: scene ambient x vertex colour. The native shader implements that
   the camera, on which lights are in view, or on how the player got there.
   `tools/hallwalk.sh` walks chapter 1's second hallway at maximum settings and records filmstrips;
   `tools/shadowrepeat.sh` measures wall brightness at three spots before and after a detour.
-- **Lamps everywhere**: every still level mesh is examined once by sampling its texture over its surface
+- **Lamps everywhere** (only with Light Shadows on): every still level mesh is examined once by sampling its texture over its surface
   (a point every 6 cm). Bright, near-white samples that the level's painted lighting also shows lit are
   gathered into fixtures by position; a fixture between 0.006 and 0.9 m2 gets a point light whose
   strength and reach grow with its size. A mesh that is more than a fifth bright is a white surface and
