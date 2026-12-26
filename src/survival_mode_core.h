@@ -1729,6 +1729,7 @@ public:
     int limb_dismemberments() const { return limb_dismemberments_; }
     int best_combo() const { return best_combo_; }
     int combo() const { return combo_; }
+    int combo_ms_left() const { return combo_timer_ms_; }
     // Combo and Brute Credits plus a tenth of the score.
     int credits_earned() const { return bonus_credits_ + score() / kScorePerCredit; }
     int last_credits_bonus() const { return credits_flash_ms_ > 0 ? last_credits_bonus_ : 0; }

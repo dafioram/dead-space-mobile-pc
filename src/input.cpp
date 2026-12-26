@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "companion.h"
 #include "config.h"
 #include "camera_geometry.h"
 #include "control_dispatch.h"
@@ -1407,6 +1408,11 @@ int grab() {
     const u32 current = player();
     return live_grab_state(g_grab_state, current != 0, player_is_alive(current));
 }
+bool paused() {
+    const u32 hud = g_hud;  // 0 once the level is gone
+    return hud && hud_live() && fn_is_paused && fn_in_pause_menu &&
+           ((cpu::call(fn_is_paused, {hud}) & 0xff) || (cpu::call(fn_in_pause_menu, {hud}) & 0xff));
+}
 unsigned player() { return g_frames_without_player > 2 ? 0u : unsigned(g_player); }
 unsigned context_epoch() { return g_input_epoch; }
 bool debug_mutation_allowed(unsigned player) {
@@ -1529,6 +1535,12 @@ void emit_dispatch(DispatchResult r) {
     }
 }
 
+// The RIG button while the RIG or the pause menu is open: like tapping the RIG icon, it closes the RIG, and goes to it
+// from the pause menu. There the companion window takes the RIG's place, as during play.
+void rig_button_in_menu(bool in_pause) {
+    if (!in_pause || !companion::switch_zoom()) hud_button(g_hud, "BTN_RIG");
+}
+
 // Press / release of a bound input during gameplay.
 void press_action(int b) {
     const ActionState st = current_action_state();
@@ -1568,7 +1580,9 @@ void press_action(int b) {
     case B_STOMP: emit_dispatch(resolve_keyboard_stomp(st)); break;
     case B_ALT_FIRE: emit_dispatch(resolve_mode_switch(st)); break;  // switch fire mode (raised only)
     case B_JUMP: action(ActionEventId::zero_g_jump); break;          // zero-G jump
-    case B_RIG: push({EV_HUD, 0, 0, 0, 0, "BTN_RIG"}); break;
+    case B_RIG:  // the companion window takes the RIG's place
+        if (!companion::switch_zoom()) push({EV_HUD, 0, 0, 0, 0, "BTN_RIG"});
+        break;
     case B_LOCATOR: push({EV_LOCATOR}); break;
     default: break;  // movement and run are polled each frame
     }
@@ -1694,7 +1708,7 @@ void pad_button(int code, bool down) {
             else back_key();
             break;
         default:
-            if (in_rig && code == active_pad_code(P_RIG)) hud_button(g_hud, "BTN_RIG");
+            if (in_rig && code == active_pad_code(P_RIG)) rig_button_in_menu(in_pause);
             else if (code == active_pad_code(P_LOCATOR)) activate_locator(true);
             break;
         }
@@ -1845,7 +1859,8 @@ bool event(const SDL_Event& e, SDL_Window* win) {
     if (g_mouse_captured && !gameplay_active()) set_gameplay_capture(false);
     if (e.type == SDL_WINDOWEVENT) {
         if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST || e.window.event == SDL_WINDOWEVENT_MINIMIZED) {
-            release_all();
+            // Touching the companion window must not let go of what is held on a controller.
+            if (!(g_pad_active && companion::has_focus())) release_all();
         } else if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
             g_keys[SDL_SCANCODE_LALT] = (SDL_GetModState() & KMOD_LALT) != 0;
         }
@@ -1916,10 +1931,10 @@ bool event(const SDL_Event& e, SDL_Window* win) {
     // RIG. Other menus/dialogs stay outside this narrow native-menu shortcut.
     if (e.type == SDL_KEYDOWN && !e.key.repeat && int(e.key.keysym.scancode) == g_bind[B_LOCATOR] &&
         activate_locator(true)) return true;
-    // the RIG key closes the RIG menu (it is a menu: gameplay keys are not handled while it is open)
+    // the RIG key in the RIG or the pause menu (gameplay keys are not handled there)
     if (e.type == SDL_KEYDOWN && !e.key.repeat && int(e.key.keysym.scancode) == g_bind[B_RIG] && hud_live() &&
         fn_in_rig && (cpu::call(fn_in_rig, {g_hud}) & 0xff)) {
-        hud_button(g_hud, "BTN_RIG");  // same as tapping the RIG icon again
+        rig_button_in_menu(fn_in_pause_menu && (cpu::call(fn_in_pause_menu, {g_hud}) & 0xff));
         return true;
     }
     // Esc always maps to the Android back button (pause in game, back in menus)
@@ -2010,7 +2025,8 @@ bool frame(SDL_Window* win) {
     }
     const bool* ks = g_keys;
     // holding Left Alt frees the cursor so it can be used as a touch pointer
-    const bool focused = (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    const bool focused = (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0 ||
+                         (g_pad_active && companion::has_focus());
     bool want = should_capture_gameplay(gameplay_active(), ks[SDL_SCANCODE_LALT], focused, g_test);
     set_gameplay_capture(want);
     // Cursor visibility: hidden during gameplay, controller use, and cutscenes;

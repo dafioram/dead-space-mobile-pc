@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "companion_state.h"
 #include "memory.h"
 
 union SDL_Event;
@@ -70,6 +71,9 @@ bool results_freeze_active();
 
 // Draws in-game Survival HUD bar, wave banner, and Story banked-credits toast.
 void draw(int screen_w, int screen_h);
+
+// The run in progress, for the companion window. Not active outside Survival.
+companion::SurvivalState companion_state();
 
 // Console summary text for /survival.
 std::string status_summary();

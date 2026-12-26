@@ -46,6 +46,11 @@ Display and graphics:
   --width W --height H       Game resolution (default: desktop resolution).
   --windowed                Start in a resizable window (default: borderless fullscreen).
   --fullscreen              Start in borderless fullscreen (default; kept for compatibility).
+  --companion               Experimental: a second window with a map and stats, on
+                             another display if there is one. The RIG button
+                             switches between them.
+  --companion-window        The same as an ordinary window.
+  --companion-display N     The same on display N (1-9).
   --fps N                   Frame cap for this run; 0 = unlimited.
   --native-prep MODE         optimized (default) or reference; Native CPU vertices/
                              normals only. Does not select or change Legacy renderer.

@@ -4165,6 +4165,26 @@ void draw(int screen_w, int screen_h) {
     }
 }
 
+companion::SurvivalState companion_state() {
+    companion::SurvivalState out;
+    if (!g_active.load(std::memory_order_relaxed)) return out;
+    std::lock_guard lk(g_mu);
+    const auto* arena = survival_core::find_arena_by_number(g_active_arena_num);
+    out.active = arena != nullptr;
+    out.arena = arena ? arena->title : "";
+    out.timed = g_sched.is_timed();
+    out.clock_ms = g_sched.display_clock_ms();
+    out.wave = g_sched.current_wave();
+    out.combo = g_sched.combo();
+    out.combo_ms = g_sched.combo_ms_left();
+    out.combo_window_ms = survival_core::Scheduler::kComboWindowMs;
+    out.score = g_sched.score();
+    out.best_score = get_best_score(g_bests_slot, g_active_arena_num, out.timed);
+    out.kills = g_sched.kills();
+    out.credits = g_sched.credits_earned();
+    return out;
+}
+
 std::string status_summary() {
     if (!available()) return "survival mode unavailable: import an iPad IPA with --ipa first";
     std::string out = "Survival arenas (use /survival_1 .. /survival_4 or Play menu), best Endless runs of save slot " +

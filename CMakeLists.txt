@@ -73,6 +73,8 @@ add_executable(deadspace
     src/ng_plus_difficulty.cpp
     src/rig_credits.cpp
     src/rig_credits_layout.cpp
+    src/rig_story.cpp
+    src/rig_story_layout.cpp
     src/input.cpp
     src/devmode.cpp
     src/objects.cpp
@@ -86,6 +88,15 @@ add_executable(deadspace
     src/texpack.cpp
     src/debugview.cpp
     src/door_lock.cpp
+    src/companion.cpp
+    src/companion_canvas.cpp
+    src/companion_font.cpp
+    src/companion_map.cpp
+    src/companion_map_page.cpp
+    src/companion_map_reader.cpp
+    src/companion_pages.cpp
+    src/companion_state.cpp
+    src/story_info.cpp
     src/console.cpp
     src/console_debug.cpp
     src/menu_nav.cpp
