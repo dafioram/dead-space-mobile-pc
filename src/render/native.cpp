@@ -17,6 +17,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "config.h"
@@ -432,7 +433,9 @@ Mat4 g_view;  // world -> eye (shadow_frame)
 std::vector<u16> g_idx;
 float g_up_eye[3] = {0, 1, 0};
 int g_caster_draws = 0;
-void shadow_pass(GLenum mode, GLsizei count, const void* idx_ptr);
+void keep_caster(GLenum mode, GLsizei count, size_t vertices, size_t indices, bool in_map, bool in_tiles);
+void draw_casters(bool in_scene);
+bool g_casters_kept = false;   // keep_caster has some that are not drawn yet
 void beacon_lights();
 void glow_frame_end();
 // ---- shadow maps of the lights fixed at the start of a frame (alarm spotlights, strip lights)
@@ -507,7 +510,7 @@ bool g_supload = false, g_mesh_cached = false;
 GLuint g_svao = 0, g_svbo = 0, g_sibo = 0, g_p_depth = 0, g_satlas = 0, g_satlas_fbo = 0;
 std::unordered_map<u64, std::array<float, 3>> g_facing;  // fixture -> the way it faces (decided once)
 GLuint g_atlas = 0, g_atlas_fbo = 0;
-bool g_atlas_ok = false, g_atlas_cleared = false;
+bool g_atlas_ok = false, g_tiles_ready = false;  // ready: this frame's live tiles are cleared
 int g_tile_draws = 0, g_tile_debug = 0;
 float g_glow_gain = 1.0f;               // brightness of panel glows (dev: glowgain N)
 int g_env_light = 2;  // environment light level: 0 = the game's painted lighting at full, 3 = darkest
@@ -521,7 +524,6 @@ float g_cam_target[3] = {0, 0, 0};
 void setup_frame_lights();
 void assign_tiles();
 unsigned long long light_id(const float* p, unsigned kind, float grid);
-void tile_pass(GLenum mode, GLsizei count, const void* idx_ptr);
 bool g_normals_cleared = false, g_normals_debug = false;
 PFNGLDRAWBUFFERSPROC p_glDrawBuffers;
 PFNGLCLEARBUFFERFVPROC p_glClearBufferfv;
@@ -602,6 +604,7 @@ void set_default_draw_buffers(int mode) {
 bool stream_upload(GLenum target, GLuint buf, stream_ring::Ring& ring, const void* data, size_t bytes, size_t& out_offset) {
     const stream_ring::Allocation alloc = ring.allocate(bytes);
     out_offset = alloc.offset;
+    if (alloc.orphan && g_casters_kept) draw_casters(true);  // (their data is about to go)
     p_glBindBuffer(target, buf);
     if (alloc.orphan) {
         p_glBufferData(target, GLsizeiptr(alloc.capacity), nullptr, GL_STREAM_DRAW);
@@ -620,6 +623,31 @@ bool stream_upload(GLenum target, GLuint buf, stream_ring::Ring& ring, const voi
     p_glBufferData(target, GLsizeiptr(bytes), data, GL_STREAM_DRAW);
     out_offset = 0;
     return true;
+}
+
+// How the shader is to read the texture of the current draw; 0: it has none.
+int texture_kind() {
+    if (!g_st.unit[0].enabled || g_st.unit[0].tex == 0 || !g_arr[A_TEX0].enabled) return 0;
+    auto it = g_tex_kind.find(g_st.unit[0].tex);
+    return it != g_tex_kind.end() ? it->second : 1;
+}
+
+// The alpha test of the current draw for the shader: how to compare (0: no test), and with what.
+std::array<float, 2> alpha_test() {
+    int am = 0;
+    if (g_st.alpha_test) {
+        switch (g_st.alpha_fn) {
+        case GL_GEQUAL: am = 1; break;
+        case GL_GREATER: am = 2; break;
+        case GL_LESS: am = 3; break;
+        case GL_LEQUAL: am = 4; break;
+        case GL_EQUAL: am = 5; break;
+        case GL_NOTEQUAL: am = 6; break;
+        case GL_NEVER: am = 2; break;  // GREATER than 1 never passes: ref forced below
+        default: am = 0; break;
+        }
+    }
+    return {float(am), g_st.alpha_fn == GL_NEVER ? 2.0f : g_st.alpha_ref};
 }
 
 void apply_state() {
@@ -705,13 +733,9 @@ void apply_state() {
         }
         p_glUniform1i(u_lit, lit);
     }
-    bool tex = g_st.unit[0].enabled && g_st.unit[0].tex != 0 && g_arr[A_TEX0].enabled;
-    int kind = 1;
-    if (tex) {
-        auto it = g_tex_kind.find(g_st.unit[0].tex);
-        if (it != g_tex_kind.end()) kind = it->second;
-    }
-    p_glUniform1i(u_use_tex0, tex ? kind : 0);
+    const int kind = texture_kind();
+    const bool tex = kind != 0;
+    p_glUniform1i(u_use_tex0, kind);
     p_glUniform1i(u_debug, g_debug_hud && !g_st.depth_test ? 1 : 0);
     if (tex) {
         p_glActiveTexture(GL_TEXTURE0);
@@ -747,20 +771,8 @@ void apply_state() {
     p_glUniform1i(u_fog, fog);
     p_glUniform4fv(u_fog_color, 1, g_st.fog_color);
     p_glUniform2f(u_fog_range, fog == 1 ? g_st.fog_start : g_st.fog_density, g_st.fog_end);
-    int am = 0;
-    if (g_st.alpha_test) {
-        switch (g_st.alpha_fn) {
-        case GL_GEQUAL: am = 1; break;
-        case GL_GREATER: am = 2; break;
-        case GL_LESS: am = 3; break;
-        case GL_LEQUAL: am = 4; break;
-        case GL_EQUAL: am = 5; break;
-        case GL_NOTEQUAL: am = 6; break;
-        case GL_NEVER: am = 2; break;  // GREATER than 1 never passes: ref forced below
-        default: am = 0; break;
-        }
-    }
-    p_glUniform2f(u_alpha, float(am), g_st.alpha_fn == GL_NEVER ? 2.0f : g_st.alpha_ref);
+    const auto alpha = alpha_test();
+    p_glUniform2f(u_alpha, alpha[0], alpha[1]);
 }
 
 void upload_and_draw(GLenum mode, const std::vector<u16>& idx) {
@@ -797,8 +809,9 @@ void upload_and_draw(GLenum mode, const std::vector<u16>& idx) {
     }
     const void* idx_ptr = reinterpret_cast<const void*>(ioff);
     glDrawElements(mode, GLsizei(idx.size()), GL_UNSIGNED_SHORT, idx_ptr);
-    if (g_shadow_draw) shadow_pass(mode, GLsizei(idx.size()), idx_ptr);
-    if (g_gbuf_draw && g_ntiles > 0 && mode == GL_TRIANGLES) tile_pass(mode, GLsizei(idx.size()), idx_ptr);
+    // into the shadow maps of the lights: only what moves, or what is not part of the kept still scene yet
+    const bool in_tiles = g_gbuf_draw && g_ntiles > 0 && mode == GL_TRIANGLES && (g_mesh_moves || !g_mesh_cached);
+    if (g_shadow_draw || in_tiles) keep_caster(mode, GLsizei(idx.size()), voff, ioff, g_shadow_draw, in_tiles);
     if (g_samplers_ok) {
         p_glBindSampler(0, 0);
         p_glBindSampler(4, 0);
@@ -1811,6 +1824,7 @@ void run_post() {
     if (GLuint(fb) != hle::g_default_fbo) return;  // the game is drawing into a target of its own
     GLint vp[4];
     glGetIntegerv(GL_VIEWPORT, vp);
+    draw_casters(false);
     bool ready = post_init();
     if (ready) {
         glDisable(GL_SCISSOR_TEST);
@@ -3502,18 +3516,11 @@ void assign_tiles() {
         }
     }
 
-    // Live tiles: cleared; a beacon's also takes the still scene (it turns), the others only what moves,
-    // which the game's own draws add as the frame goes on (tile_pass).
-    p_glBindFramebuffer(GL_FRAMEBUFFER, g_atlas_fbo);
+    // Live tiles are drawn after the scene (draw_casters).
     for (int i = 0; i < kTiles; i++) {
         Tile& t = g_tiles[i];
         if (!t.present) continue;
         if (owner[i] && owner[i]->bake >= 0) t.w2c = g_bakes[owner[i]->bake].w2c;  // (it may just have been turned)
-        const int vx = (i % 4) * g_tile_size, vy = (i / 4) * g_tile_size;
-        glViewport(vx, vy, g_tile_size, g_tile_size);
-        glScissor(vx, vy, g_tile_size, g_tile_size);
-        p_glClearBufferfv(GL_DEPTH, 0, &one);
-        if (t.rotating && !g_sidx.empty()) draw_still_scene(t);
         g_tile_from_eye[i] = t.w2c * g_view_inv;
     }
     glDisable(GL_SCISSOR_TEST);
@@ -3541,69 +3548,155 @@ void assign_tiles() {
     glViewport(vp[0], vp[1], vp[2], vp[3]);
 }
 
-// Draws the mesh that upload_and_draw has just drawn into the shadow maps of the lights it can block:
-// only what moves, or what is not part of the kept still scene yet.
-void tile_pass(GLenum mode, GLsizei count, const void* idx_ptr) {
-    if (!g_mesh_moves && g_mesh_cached) return;
-    GLint fb = 0, vp[4];
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
-    glGetIntegerv(GL_VIEWPORT, vp);
-    p_glBindFramebuffer(GL_FRAMEBUFFER, g_atlas_fbo);
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_BLEND);
-    glDisable(GL_CULL_FACE);
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LESS);
-    glDepthMask(GL_TRUE);
-    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-    set_clip_zero_to_one(false);
-    p_glUniform1i(u_revz, 0);
-    p_glUniform1i(u_gbuf, 0);
-    p_glUniform1i(u_fog, 0);
-    for (int t = 0; t < kTiles; t++) {
-        const Tile& tl = g_tiles[t];
-        if (!tl.present || !box_in_reach(g_mesh_lo, g_mesh_hi, tl.pos, tl.radius + 1.0f)) continue;
-        glViewport((t % 4) * g_tile_size, (t / 4) * g_tile_size, g_tile_size, g_tile_size);
-        Mat4 m = g_tile_from_eye[t] * g_mv.top();
-        p_glUniformMatrix4fv(u_mvp, 1, GL_FALSE, m.m);
-        glDrawElements(mode, count, GL_UNSIGNED_SHORT, idx_ptr);
-        g_tile_draws++;
+// What casts a shadow is drawn a second time into the shadow maps, but only after the scene. Going to a map and back
+// right after each mesh is slow on GPUs that draw in tiles (phones, small boards): every time, they put the whole
+// unfinished picture away and fetch it again. Until then, the vertices stay where upload_and_draw has put them.
+struct Caster {
+    GLenum mode;
+    GLsizei count;
+    size_t vertices, indices;  // offsets into the buffers
+    bool in_map, in_tiles;     // the shadow map of moving objects; the live tiles of the lights
+    float lo[3], hi[3];        // world bounds (in_tiles)
+    Mat4 to_eye;
+    bool plain;                // only its shape matters. If not, the texture cuts holes into it:
+    Mat4 texmat;
+    float color[4], alpha[2];
+    bool vertex_colors;
+    int texture_kind;
+    GLuint texture, sampler;
+};
+std::vector<Caster> g_kept;
+
+void keep_caster(GLenum mode, GLsizei count, size_t vertices, size_t indices, bool in_map, bool in_tiles) {
+    Caster c{};
+    c.mode = mode, c.count = count, c.vertices = vertices, c.indices = indices, c.in_map = in_map, c.in_tiles = in_tiles;
+    std::memcpy(c.lo, g_mesh_lo, 12), std::memcpy(c.hi, g_mesh_hi, 12);
+    c.to_eye = g_mv.top();
+    const auto alpha = alpha_test();
+    c.plain = alpha[0] == 0.0f && g_arr[A_VERTEX].size != 4;
+    if (!c.plain) {
+        c.texmat = g_tex[0].top();
+        std::memcpy(c.color, g_st.color, 16);
+        c.alpha[0] = alpha[0], c.alpha[1] = alpha[1];
+        c.vertex_colors = g_arr[A_COLOR].enabled;
+        if (g_st.lighting && !g_st.color_material) c.vertex_colors = false, c.color[3] = g_st.mat_diffuse[3];
+        c.texture_kind = texture_kind();
+        c.texture = g_st.unit[0].tex;
+        c.sampler = c.texture_kind && g_samplers_ok ? choose_sampler(c.texture) : 0;  // (it depends on the draw)
     }
-    p_glBindFramebuffer(GL_FRAMEBUFFER, GLuint(fb));
-    glViewport(vp[0], vp[1], vp[2], vp[3]);
-    apply_state();
+    g_kept.push_back(c);
+    g_casters_kept = true;
 }
 
-// Second draw of the mesh that upload_and_draw has just drawn, into the shadow map.
-void shadow_pass(GLenum mode, GLsizei count, const void* idx_ptr) {
+void draw_caster(const Caster& c, const Mat4& from_eye) {
+    static GLuint vao = 0;  // positions only
+    static GLint u_m = -1;
+    const Mat4 m = from_eye * c.to_eye;
+    const GLsizei st = kStride * sizeof(float);
+    if (c.plain && g_p_depth) {
+        if (!vao) p_glGenVertexArrays(1, &vao), u_m = p_glGetUniformLocation(g_p_depth, "u_m");
+        p_glUseProgram(g_p_depth);
+        p_glBindVertexArray(vao);
+        p_glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
+        p_glEnableVertexAttribArray(0);
+        p_glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(c.vertices));
+        p_glUniformMatrix4fv(u_m, 1, GL_FALSE, m.m);
+    } else {
+        p_glUseProgram(g_prog);
+        p_glBindVertexArray(g_vao);
+        p_glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
+        p_glVertexAttribPointer(AT_POS, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(c.vertices));
+        p_glVertexAttribPointer(AT_COLOR, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(c.vertices + 4 * sizeof(float)));
+        p_glVertexAttribPointer(AT_TEX0, 4, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(c.vertices + 8 * sizeof(float)));
+        p_glVertexAttribPointer(AT_NRM, 3, GL_FLOAT, GL_FALSE, st, reinterpret_cast<const void*>(c.vertices + 12 * sizeof(float)));
+        static const GLint u_lit = p_glGetUniformLocation(g_prog, "u_lit"), u_vc = p_glGetUniformLocation(g_prog, "u_vcdebug");
+        p_glUniformMatrix4fv(u_mvp, 1, GL_FALSE, m.m);
+        p_glUniformMatrix4fv(u_texmat0, 1, GL_FALSE, c.plain ? Mat4::identity().m : c.texmat.m);
+        p_glUniform4fv(u_color, 1, c.color);
+        p_glUniform2f(u_alpha, c.alpha[0], c.alpha[1]);
+        p_glUniform1i(u_use_vcolor, c.vertex_colors ? 1 : 0);
+        p_glUniform1i(u_use_tex0, c.texture_kind);
+        for (GLint u : {u_revz, u_gbuf, u_fog, u_debug, u_lit, u_vc}) p_glUniform1i(u, 0);
+        if (c.texture_kind) {
+            p_glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, c.texture);
+            p_glUniform1i(u_tex0, 0);
+            if (g_samplers_ok) p_glBindSampler(0, c.sampler);
+        }
+    }
+    p_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_ibo);
+    glDrawElements(c.mode, c.count, GL_UNSIGNED_SHORT, reinterpret_cast<const void*>(c.indices));
+}
+
+// Draws what keep_caster has collected into the shadow maps. `in_scene`: in the middle of a draw of the scene, whose
+// state is put back; otherwise at the start of the post-processing, which sets its own.
+void draw_casters(bool in_scene) {
+    const bool tiles = g_ntiles > 0 && (!g_tiles_ready || g_casters_kept);
+    if (!g_casters_kept && !tiles) return;
+    std::vector<Caster> all;
+    all.swap(g_kept);
+    g_casters_kept = false;
     GLint fb = 0, vp[4];
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
     glGetIntegerv(GL_VIEWPORT, vp);
-    p_glBindFramebuffer(GL_FRAMEBUFFER, g_shfbo);
-    glViewport(0, 0, g_shadow_size, g_shadow_size);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);
+    glDisable(GL_POLYGON_OFFSET_FILL);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
     glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
     set_clip_zero_to_one(false);
-    if (!g_shadow_cleared) {
-        g_shadow_cleared = true;
-        static const float one = 1.0f;
-        p_glClearBufferfv(GL_DEPTH, 0, &one);
+    static const float one = 1.0f;
+    if (std::any_of(all.begin(), all.end(), [](const Caster& c) { return c.in_map; })) {
+        p_glBindFramebuffer(GL_FRAMEBUFFER, g_shfbo);
+        glViewport(0, 0, g_shadow_size, g_shadow_size);
+        if (!std::exchange(g_shadow_cleared, true)) p_glClearBufferfv(GL_DEPTH, 0, &one);
+        for (const Caster& c : all)
+            if (c.in_map) draw_caster(c, g_light_from_eye), g_caster_draws++;
     }
-    Mat4 m = g_light_from_eye * g_mv.top();
-    p_glUniformMatrix4fv(u_mvp, 1, GL_FALSE, m.m);
-    p_glUniform1i(u_revz, 0);
-    p_glUniform1i(u_gbuf, 0);
-    p_glUniform1i(u_fog, 0);
-    glDrawElements(mode, count, GL_UNSIGNED_SHORT, idx_ptr);
-    g_caster_draws++;
+    if (tiles) {
+        // a beacon's tile also takes the still scene (it turns), the others only what moves
+        p_glBindFramebuffer(GL_FRAMEBUFFER, g_atlas_fbo);
+        for (int t = 0; t < kTiles; t++) {
+            const Tile& tl = g_tiles[t];
+            if (!tl.present) continue;
+            const int vx = (t % 4) * g_tile_size, vy = (t / 4) * g_tile_size;
+            glViewport(vx, vy, g_tile_size, g_tile_size);
+            if (!g_tiles_ready) {
+                glEnable(GL_SCISSOR_TEST);
+                glScissor(vx, vy, g_tile_size, g_tile_size);
+                p_glClearBufferfv(GL_DEPTH, 0, &one);
+                if (tl.rotating && !g_sidx.empty()) {
+                    p_glUseProgram(g_p_depth);
+                    p_glBindVertexArray(g_svao);
+                    draw_still_scene(tl);
+                }
+                glDisable(GL_SCISSOR_TEST);
+            }
+            for (const Caster& c : all) {
+                if (!c.in_tiles || !box_in_reach(c.lo, c.hi, tl.pos, tl.radius + 1.0f)) continue;
+                draw_caster(c, g_tile_from_eye[t]);
+                g_tile_draws++;
+            }
+        }
+        g_tiles_ready = true;
+    }
     p_glBindFramebuffer(GL_FRAMEBUFFER, GLuint(fb));
     glViewport(vp[0], vp[1], vp[2], vp[3]);
-    apply_state();
+    if (in_scene) {
+        const int specmaps = g_specmap_draws;  // (apply_state counts them)
+        p_glUseProgram(g_prog);
+        p_glBindVertexArray(g_vao);
+        apply_state();
+        g_specmap_draws = specmaps;
+    } else {
+        p_glBindVertexArray(0);
+        p_glBindBuffer(GL_ARRAY_BUFFER, 0);
+        if (!g_core_profile) p_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        p_glUseProgram(0);
+    }
 }
 
 // Called at the start of every native draw: the first pixel-space (HUD) draw after world geometry
@@ -4345,6 +4438,8 @@ void begin_frame() {
     static int logn = 0;
     if (g_shadow_debug && (logn++ % 120) == 0) LOGI("shadows: %d caster draws last frame, %zu meshes tracked", g_caster_draws, g_seen.size());
     g_shadow_cleared = false;
+    g_kept.clear();
+    g_casters_kept = false;
     g_tint_active = g_tint_seen;
     for (int k = 0; k < 3; k++) g_tint_color[k] = g_tint_seen ? g_tint_now[k] : 1.0f, g_tint_now[k] = 1.0f;
     g_tint_seen = false;
@@ -4380,7 +4475,7 @@ void begin_frame() {
     g_static_draws = g_static_redraws = 0;
     g_ntiles = 0;
     g_tile_draws = 0;
-    g_atlas_cleared = false;
+    g_tiles_ready = false;
     if (g_spin.size() > 20000) g_spin.clear();
     g_shadow_frame = 0;
     g_caster_draws = 0;
