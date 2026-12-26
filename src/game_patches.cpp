@@ -727,6 +727,7 @@ struct PortWidget {
     u32 w = 0;
     int shown = -1;  // last seen selector index / slider percent
     int code = -1;   // last shown binding code (detects hotplug capability changes)
+    u32 layout = 0;  // the row's im::layout::Layout, which holds its opacity
 };
 std::vector<PortWidget> g_port;
 bool g_was_capturing = false;
@@ -1588,9 +1589,76 @@ void on_sector_found(cpu::Ctx& c) {
     if (best) c.set_reg(0, best);
 }
 
+// ---------------------------------------------------------------- fading the added rows
+// Opening and closing Options is animated by OptionsUIAnimator, which has the names of the game's own rows built in and
+// shares its time out between them. The added rows would be there before and after all the others. They are not given to
+// it, which would change the timing of the game's rows, but take their opacity from those each time the panel is drawn.
+constexpr u32 kPanelContentOffset = 0x38u, kSubLayoutLayoutOffset = 0x6cu, kLayoutAlphaOffset = 0x24u;
+constexpr const char* kFadeOrder[] = {"BTN_SFX", "BTN_MUSIC", "BTN_LANGUAGE", "BTN_BRIGHTNESS",  // (the pause menu has Brightness,
+                                      "BTN_SUBTITLES", "BTN_TUTORIALS", "BTN_AUTO_RELOAD"};      // the main menu Language)
+u32 fn_get_entity = 0, fn_entity_release = 0, fn_set_layout_alpha = 0;
+u32 g_faded_panel = 0;                // the panel the layouts below belong to
+std::vector<u32> g_game_row_layouts;  // in fade order
+u32 g_aa_layout = 0;
+
+u32 row_layout(u32 content, const std::string& name) {
+    static const u32 found = mem::data_alloc(12, 4), text = mem::data_alloc(128, 4);
+    if (name.size() >= 64) return 0;
+    for (size_t i = 0; i <= name.size(); i++) mem::w16(text + u32(2 * i), i < name.size() ? u16(u8(name[i])) : u16(0));
+    cpu::call(fn_get_entity, {found, content, text});
+    const u32 entity = mem::r32(found);
+    cpu::call(fn_entity_release, {found});  // (the layout keeps it)
+    return entity ? mem::r32(entity + kSubLayoutLayoutOffset) : 0;
+}
+
+void find_row_layouts(u32 panel) {
+    g_faded_panel = panel;
+    g_game_row_layouts.clear();
+    const u32 content = mem::r32(mem::r32(panel + kPanelContentOffset) + kSubLayoutLayoutOffset);
+    for (const char* name : kFadeOrder)
+        if (const u32 layout = row_layout(content, name)) g_game_row_layouts.push_back(layout);
+    g_aa_layout = row_layout(content, "BTN_ANTI_ALIASING");
+    for (size_t i = 0; i < g_port.size(); i++) g_port[i].layout = row_layout(content, "BTN_PORT_" + port_rows()[i].key);
+}
+
+void on_panel_draw(cpu::Ctx& c) {
+    if (!g_panel || c.reg(0) != g_panel) return;
+    if (g_faded_panel != g_panel) find_row_layouts(g_panel);
+    std::vector<float> game_rows;
+    for (const u32 layout : g_game_row_layouts) game_rows.push_back(*mem::ptr<float>(layout + kLayoutAlphaOffset));
+    const auto fade = [&](u32 layout, float position) {
+        if (!layout) return;
+        const float alpha = added_row_fade(position, game_rows);
+        if (*mem::ptr<float>(layout + kLayoutAlphaOffset) == alpha) return;
+        u32 bits;
+        std::memcpy(&bits, &alpha, 4);
+        cpu::call(fn_set_layout_alpha, {layout, bits});
+    };
+    // On a page of added rows, the first one in view goes with the game's first row, and so on. Voices is between two.
+    const float scrolled = g_window && g_cur_page > kGamePages ? -float(s32(mem::r32(g_window + 0xa0))) / kRowPitch : 0.0f;
+    fade(g_aa_layout, 0.0f - scrolled);
+    for (size_t i = 0; i < g_port.size() && i < port_rows().size(); i++) {
+        const PortRow& r = port_rows()[i];
+        fade(g_port[i].layout, r.page == kPageGeneral ? 0.5f : float(r.row) - scrolled);
+    }
+}
+
+void install_row_fade() {
+    const u32 draw = elf::find("_ZN12OptionsPanel4drawERN2im14SpriteGraphicsERN5eastl10shared_ptrINS0_11TexturePackENS3_"
+                               "9allocatorENS3_17smart_ptr_deleterIS5_EEEEffff");
+    fn_get_entity = elf::find("_ZN2im6layout6Layout9getEntityEPKw");
+    fn_entity_release = elf::find("_ZN5eastl10shared_ptrIN2im6layout6EntityENS_9allocatorENS_17smart_ptr_deleterIS3_EEED1Ev");
+    fn_set_layout_alpha = elf::find("_ZN2im6layout6Layout14setAlphaFactorEf");
+    if (!draw || !fn_get_entity || !fn_entity_release || !fn_set_layout_alpha ||
+        !cpu::hook_entry(draw, "OptionsPanel::draw", on_panel_draw))
+        LOGW("options: the added rows do not fade with the others");
+}
+
 void on_panel_delete(cpu::Ctx& c) {
     if (c.reg(0) != g_panel) return;
     g_panel = g_selector = 0;
+    g_faded_panel = g_aa_layout = 0;
+    g_game_row_layouts.clear();
     g_port.clear();
     input::begin_capture(-1);
 }
@@ -1777,6 +1845,7 @@ void install() {
     }
     if (del1) cpu::hook_entry(del1, "OptionsPanel::~OptionsPanel (complete)", on_panel_delete);
     install_paging();
+    install_row_fade();
     fn_set_tut = elf::find("_ZN12TutorialAnim15setTutorialTextERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEES6_");
     if (fn_set_tut) cpu::hook_entry(fn_set_tut, "TutorialAnim::setTutorialText", on_set_tutorial_text);
     fn_wstring_assign = elf::find("_ZN5eastl12basic_stringIwN2im20StringEASTLAllocatorEE6assignEPKwS5_");

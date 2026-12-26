@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <span>
 
 namespace patches {
 
@@ -50,6 +52,15 @@ inline PageTurn compute_options_turn(int current_scroll, int active_target_scrol
     const int target_scroll = next_p * half;
     const unsigned mode = target_scroll < current_scroll ? 1u : target_scroll > current_scroll ? 2u : 0u;
     return {true, std::clamp(next_p + 1, 1, page_count), target_scroll, mode};
+}
+
+// Opening and closing Options fades the game's rows one after another. `game_rows` is how far each is faded in now, from
+// the top; this is the same for an added row at `position` (0: as the game's first row, 0.5: halfway to the second).
+inline float added_row_fade(float position, std::span<const float> game_rows) {
+    if (game_rows.empty()) return 1.0f;
+    const float p = std::clamp(position, 0.0f, float(game_rows.size() - 1));
+    const std::size_t row = std::size_t(p), next = std::min(row + 1, game_rows.size() - 1);
+    return game_rows[row] + (game_rows[next] - game_rows[row]) * (p - float(row));
 }
 
 }  // namespace patches

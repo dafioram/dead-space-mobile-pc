@@ -762,6 +762,17 @@ void test_menu_window_cache() {
         require(!patches::compute_options_turn(5 * kHalf, 5 * kHalf, false, kHalf, 6, +1).valid,
                 "cannot turn right past page 6");
     }
+
+    // Added rows fade with the game's
+    {
+        const float rows[] = {1.0f, 0.5f, 0.0f};  // opening: the first is there, the second on its way
+        require(patches::added_row_fade(0.0f, rows) == 1.0f && patches::added_row_fade(1.0f, rows) == 0.5f,
+                "a row in the place of one of the game's fades exactly with it");
+        require(patches::added_row_fade(0.5f, rows) == 0.75f, "a row between two of the game's fades between them");
+        require(patches::added_row_fade(-7.0f, rows) == 1.0f && patches::added_row_fade(40.0f, rows) == 0.0f,
+                "rows scrolled out of view follow the nearest one");
+        require(patches::added_row_fade(3.0f, {}) == 1.0f, "without the game's rows, added rows stay visible");
+    }
 }
 
 void test_vertical_wheel_ticks() {
