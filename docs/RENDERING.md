@@ -184,7 +184,8 @@ with no lights: scene ambient x vertex colour. The native shader implements that
   are read from the level's lockdown light meshes when a level starts (src/lights.cpp). Every fixture
   the camera can see is lit (within its 30 m view distance and inside the view frustum, up to 96), so
   lights do not switch on as the player approaches. Up to 128 lights at once in total; the shader
-  skips a light for every pixel outside its radius.
+  skips a light for every pixel outside its radius. A grid of 32 x 18 cells (`src/render/light_grid.h`) tells it
+  beforehand which lights can reach a pixel's part of the picture, so it does not even look at the others.
 - **Specular highlights** (`specular`, 0-3, default 2 = Medium): Blinn-Phong shine from the dynamic
   lights. The game has no material data, so brighter, less saturated surfaces (metal, armour plates)
   shine more than dark or strongly coloured ones. Needs Dynamic Lights on.

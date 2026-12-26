@@ -3,6 +3,7 @@
 #include "render/ao_math.h"
 #include "render/core_profile.h"
 #include "render/gl_caps.h"
+#include "render/light_grid.h"
 #include "render/lighting_math.h"
 #include "render/stream_ring.h"
 #include "render/vertex_prep.h"
@@ -1032,6 +1033,8 @@ uniform sampler2D u_scene, u_b1, u_b2, u_b3, u_ao, u_nrm, u_depth;
 uniform mat4 u_invp;
 uniform int u_revz;
 uniform int u_nl;           // dynamic lights this frame
+uniform usampler2D u_grid;   // which of them can reach each part of the picture, a bit for each (light_grid.h)
+uniform vec2 u_cells;        // pixel -> cell
 uniform vec4 u_lpos[128];    // eye-space position, radius
 uniform vec4 u_lcol[128];
 uniform vec4 u_ldir[128];
@@ -1230,8 +1233,12 @@ void main() {
                 }
             }
             float spec_exp = mix(48.0, 80.0, clamp(gloss, 0.0, 1.0));
+            uvec4 cell = texelFetch(u_grid, clamp(ivec2(gl_FragCoord.xy * u_cells), ivec2(0), ivec2(31, 17)), 0);
             int nl = clamp(u_nl, 0, 128);
-            for (int i = 0; i < nl; i++) {
+            for (int part = 0; part * 32 < nl; part++) {  // (32 lights at a time, as many as a value has bits)
+            uint bits = part == 0 ? cell.x : part == 1 ? cell.y : part == 2 ? cell.z : cell.w;
+            for (int i = part * 32; i < nl && bits != 0u; i++, bits >>= 1u) {
+                if ((bits & 1u) == 0u) continue;  // cannot reach this part of the picture
                 vec3 l = u_lpos[i].xyz - p;
                 float d2 = dot(l, l), r = u_lpos[i].w;
                 if (d2 >= r * r) continue;  // out of reach (most lights, for most pixels)
@@ -1320,6 +1327,7 @@ void main() {
                         if (nh > 0.0) spec += u_lcol[i].rgb * (att * att * pow(nh, spec_exp));
                     }
                 }
+            }
             }
             // Spotlights (alarm beacons) keep their own colour: the scene under an alarm is tinted red, and a
             // blue light multiplied by a red surface would all but vanish. They use the surface's brightness.
@@ -1632,7 +1640,7 @@ struct PostUniforms {
           ao_radius = -1, ao_gain = -1;
     GLint fin_tex[14] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     GLint fin_veilon = -1, fin_specmap_on = -1, fin_px = -1, fin_sharp = -1, fin_bloom = -1, fin_aos = -1,
-          fin_aodebug = -1, fin_nl = -1, fin_tint = -1, fin_env = -1, fin_shs = -1, fin_shmat = -1, fin_upe = -1,
+          fin_aodebug = -1, fin_nl = -1, fin_grid = -1, fin_cells = -1, fin_tint = -1, fin_env = -1, fin_shs = -1, fin_shmat = -1, fin_upe = -1,
           fin_shrange = -1, fin_shsoft = -1, fin_shdebug = -1, fin_invp = -1, fin_revz = -1, fin_lpos = -1,
           fin_lcol = -1, fin_ldir = -1, fin_lx = -1, fin_lg = -1, fin_gobo_range = -1, fin_fanshade = -1,
           fin_lshade = -1, fin_gobo_rect = -1, fin_waxis[3] = {-1, -1, -1}, fin_tdebug = -1, fin_tm = -1,
@@ -1675,6 +1683,8 @@ void cache_post_uniforms() {
     g_post_u.fin_aos = loc(g_p_final, "u_aos");
     g_post_u.fin_aodebug = loc(g_p_final, "u_aodebug");
     g_post_u.fin_nl = loc(g_p_final, "u_nl");
+    g_post_u.fin_grid = loc(g_p_final, "u_grid");
+    g_post_u.fin_cells = loc(g_p_final, "u_cells");
     g_post_u.fin_tint = loc(g_p_final, "u_tint");
     g_post_u.fin_env = loc(g_p_final, "u_env");
     g_post_u.fin_shs = loc(g_p_final, "u_shs");
@@ -1815,6 +1825,33 @@ void do_reload_shaders() {
     if (g_reload_done) g_reload_done("shaders: " + std::to_string(ok_count) + " of 8 post shaders reloaded" + result);
 }
 
+// Which lights each part of the picture has to look at (light_grid.h), as a texture for the final pass: a texel per cell.
+void bind_light_grid(GLenum unit) {
+    static_assert(light_grid::kColumns == 32 && light_grid::kRows == 18 && light_grid::kMaxLights == 128, "kFinalFS has these numbers in it");
+    static GLuint tex = 0;
+    static light_grid::Grid grid;
+    light_grid::Sphere spheres[light_grid::kMaxLights];
+    const int n = int(std::min(g_frame_lights.size(), size_t(light_grid::kMaxLights)));
+    for (int i = 0; i < n; i++) {
+        const Light& l = g_frame_lights[size_t(i)];
+        spheres[i] = {l.pos[0], l.pos[1], l.pos[2], l.radius};
+    }
+    light_grid::build(spheres, n, g_world_proj.m, grid);
+    constexpr GLenum k_RGBA32UI = 0x8D70, k_RGBA_INTEGER = 0x8D99;
+    p_glActiveTexture(unit);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    if (!tex) {
+        glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, k_RGBA32UI, light_grid::kColumns, light_grid::kRows, 0, k_RGBA_INTEGER, GL_UNSIGNED_INT, grid.data());
+        return;
+    }
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, light_grid::kColumns, light_grid::kRows, k_RGBA_INTEGER, GL_UNSIGNED_INT, grid.data());
+}
+
 void run_post() {
     if (g_context_lost) { g_post_done = true; return; }
     if (!g_reload_path.empty()) do_reload_shaders();
@@ -1841,7 +1878,7 @@ void run_post() {
         set_clip_zero_to_one(false);
         set_default_draw_buffers(1);
         if (g_samplers_ok)
-            for (int u = 0; u < 14; u++) p_glBindSampler(GLuint(u), 0);
+            for (int u = 0; u < 15; u++) p_glBindSampler(GLuint(u), 0);
         // scene copy (resolves MSAA)
         p_glBindFramebuffer(GL_READ_FRAMEBUFFER, hle::g_default_fbo);
         p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scene.fbo);
@@ -1989,6 +2026,9 @@ void run_post() {
                 p_glUniform1i(g_post_u.fin_revz, use_revz() ? 1 : 0);
             }
             if (nl) {
+                bind_light_grid(GL_TEXTURE0 + 14);
+                p_glUniform1i(g_post_u.fin_grid, 14);
+                p_glUniform2f(g_post_u.fin_cells, float(light_grid::kColumns) / float(g_scene.w), float(light_grid::kRows) / float(g_scene.h));
                 p_glUniform4fv(g_post_u.fin_lpos, nl, lp);
                 p_glUniform4fv(g_post_u.fin_lcol, nl, lc);
                 p_glUniform4fv(g_post_u.fin_ldir, nl, ld);
@@ -2022,7 +2062,7 @@ void run_post() {
     }
     // back to what the game and the GLES layer expect (draw state is re-applied by the next draw)
     p_glBindFramebuffer(GL_FRAMEBUFFER, hle::g_default_fbo);
-    for (int u = 13; u >= 0; u--) {
+    for (int u = 14; u >= 0; u--) {
         p_glActiveTexture(GL_TEXTURE0 + u);
         glBindTexture(GL_TEXTURE_2D, u < 2 ? g_st.unit[u].tex : 0);
     }
