@@ -24,6 +24,7 @@
 #include "attack_range.h"
 #include "headless_damage.h"
 #include "high_fps_physics.h"
+#include "kinesis_hold.h"
 #include "hle/gles.h"
 #include "hle/hle.h"
 #include "input.h"
@@ -1797,6 +1798,7 @@ void install() {
     solver::install_joint_row_clear();
     headless_damage::install();
     attack_range::install();
+    kinesis_hold::install();
     if (!subtitle_defaults::install()) LOGW("subtitle defaults: unrecognized game code; defaults unchanged");
     if (native_audio::requested()) {
         if (!native_audio::install()) LOGW("native audio: unavailable; falling back to legacy audio");
