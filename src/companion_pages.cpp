@@ -181,187 +181,194 @@ bool enemies_hidden(const State& s, const MapOptions& o) { return !s.survival.ac
 bool has_map(const State& s) { return s.map.floor && !s.map.floor->pieces().empty(); }
 constexpr const char* kNoMap = "There is no map of this area";
 
-// ---------------------------------------------------------------- 1600 x 1000
-
-constexpr float kBand = 822;       // where the bottom band begins
-constexpr float kRailX = 1472;     // the middle of the right column
-constexpr float kWeaponsX = 940;   // the right half of the band
-constexpr MapArea kStoryMap{60, 118, 1320, kBand - 128}, kSurvivalMap{470, 122, 890, kBand - 136};
-
-// The level goes on, dimmed, below what surrounds the map.
-void surround(Canvas& c, float left, float right) {
-    const Color shade = kBackground.faded(0.82f);
-    c.rect(-2000, -2000, 5600, 2112, shade);
-    c.rect(-2000, 112, 2000 + left, kBand - 112, shade);
-    c.rect(right, 112, 2000, kBand - 112, shade);
-    c.rect(-2000, kBand, 5600, 1500, kBackground);
-    c.rect(56, kBand, 1488, 1.6f, kLine);
-    c.rect(908, kBand + 18, 1.6f, 116, kLine);
+// The part of the map that nothing covers: between the columns, or for a whole level that is much wider than tall,
+// between the objective and the weapons.
+MapArea map_area(const State& s, int zoom, const Page& page) {
+    if (page.small) return {126, 6, page.width - 132, page.height - (s.survival.active ? 68.0f : 54.0f)};
+    if (s.survival.active) return {402, 54, page.width - 402 - 218, page.height - 108};
+    const MapArea tall{360, 54, page.width - 360 - 238, page.height - 108}, wide{56, 340, page.width - 56 - 218, page.height - 340 - 320};
+    const auto scale = [&](const MapArea& area) { return fit_scale(*s.map.floor, area.w, area.h); };
+    return zoom == 0 && scale(wide) > scale(tall) ? wide : tall;
 }
 
-void title(Canvas& c, const std::string& dim, const std::string& bright) {
-    c.text(72, 86, 27, dim, kDim);
-    c.text(72 + (dim.empty() ? 0.0f : c.text_width(27, dim) + 22), 86, 27, bright, kBright);
+// What lies behind text is dimmed. The map itself fills the window.
+void shade(Canvas& c, float x, float y, float w, float h) { c.rect(x, y, w, h, kBackground.faded(0.80f)); }
+// The size at which a text is no wider than `room`.
+float fitting(Canvas& c, float size, const std::string& text, float room, bool digits = false) {
+    return size * std::min(1.0f, room / std::max(1.0f, c.text_width(size, text, digits)));
 }
 
-void body(Canvas& c, const State& s) {
-    spine(c, kRailX, 138, 0.52f, s.health, s.health_max);
-    c.text(kRailX, 512, 50, number(s.health), number_color(s.health, s.health_max), Align::center);
-    c.text(kRailX, 541, 21, "Health", kDim, Align::center);
+// ---------------------------------------------------------------- the large page
+
+constexpr float kLeft = 64;          // the left column's text
+constexpr float kStoryLeftW = 264, kSurvivalLeftW = 306;
+constexpr float kRailInset = 128;    // the middle of the right column, from the right edge
+constexpr float kAmountInset = 70;   // Credits and Power Nodes end here
+
+void body(Canvas& c, const State& s, float x) {
+    shade(c, x - 82, 40, 164, s.oxygen_station_m >= 0 ? 666.0f : 642.0f);
+    spine(c, x, 64, 0.50f, s.health, s.health_max);
+    c.text(x, 424, 48, number(s.health), number_color(s.health, s.health_max), Align::center);
+    c.text(x, 452, 20, "Health", kDim, Align::center);
     if (s.stasis_max > 0) {
-        stasis_gauge(c, {kRailX, 612}, 40, 10, 38, s);
-        c.text(kRailX, 676, 21, "Stasis", kDim, Align::center);
+        stasis_gauge(c, {x, 520}, 38, 9, 36, s);
+        c.text(x, 580, 20, "Stasis", kDim, Align::center);
     }
-    oxygen(c, s, kRailX, 742, 42, Align::center);
-    c.text(kRailX, 771, 21, "Oxygen", oxygen_label(s), Align::center);
+    oxygen(c, s, x, 640, 40, Align::center);
+    c.text(x, 668, 20, "Oxygen", oxygen_label(s), Align::center);
     if (s.oxygen_station_m >= 0) {
-        c.text(kRailX, 800, 19, "Station " + std::to_string(int(std::lround(s.oxygen_station_m))) + " m", kText, Align::center);
+        c.text(x, 695, 19, "Station " + std::to_string(int(std::lround(s.oxygen_station_m))) + " m", kText, Align::center);
     }
 }
 
-// The weapon in hand, and below it all the ammo of each of the others.
-void weapons(Canvas& c, const State& s) {
+// The weapon in hand, and below it all the ammo of each of the others. It ends at the bottom of the page.
+void weapons(Canvas& c, const State& s, float bottom, float shaded_w) {
+    constexpr float kRow = 31, kInHand = 128;
+    int others = 0;
+    for (std::size_t i = 0; i < s.weapons.size(); ++i) others += s.weapons[i].owned && int(i) != s.current_weapon;
+    const float rows = others ? 16 + kRow * float(others) : 0, right = kLeft + kStoryLeftW;
+    float y = bottom - 50 - rows - (s.current_weapon >= 0 ? kInHand : 0);
+    shade(c, kLeft - 24, y - 10, shaded_w, bottom - 40 - (y - 10));
     if (s.current_weapon >= 0) {
         const WeaponState& w = s.weapons[std::size_t(s.current_weapon)];
-        c.text(kWeaponsX, kBand + 38, 24, weapon_name(s), kText);
-        c.text(kWeaponsX - 2, kBand + 95, 58, std::to_string(w.clip), clip_colors(w).number);
-        clip_bar(c, kWeaponsX + 108, kBand + 62, 330, 28, w);
-        c.text(1486, kBand + 92, 34, extra_text(w.reserve), extra_color(w), Align::right);
-        extra_bar(c, 1504, kBand + 34, 12, 60, w);
+        c.text(kLeft, y + 24, 25, weapon_name(s), kText);
+        c.text(kLeft - 2, y + 88, 64, std::to_string(w.clip), clip_colors(w).number);
+        c.text(right - 26, y + 86, 32, extra_text(w.reserve), extra_color(w), Align::right);
+        extra_bar(c, right - 12, y + 32, 12, 58, w);
+        clip_bar(c, kLeft, y + 106, kStoryLeftW, 22, w);
+        y += kInHand;
     }
-    float x = kWeaponsX;
+    y += 38;
     for (std::size_t i = 0; i < s.weapons.size(); ++i) {
         const WeaponState& w = s.weapons[i];
         if (!w.owned || int(i) == s.current_weapon) continue;
         const Level level = ammo_level(w);
-        const std::string rounds = with_thousands(w.clip + w.reserve);
-        c.text(x, kBand + 127, 23, kWeaponNames[i], kDim);
-        x += c.text_width(23, kWeaponNames[i]) + 9;
-        c.text(x, kBand + 127, 23, rounds, level == Level::good ? kText : level_color(level));
-        x += c.text_width(23, rounds) + 30;
+        c.text(kLeft, y, 22, kWeaponNames[i], kDim);
+        c.text(right, y, 22, with_thousands(w.clip + w.reserve), level == Level::good ? kText : level_color(level), Align::right);
+        y += kRow;
     }
 }
 
-void story_wide(Canvas& c, const State& s, const MapOptions& o) {
-    if (has_map(s)) draw_map(c, s, o, kStoryMap, 1.0f);
-    else c.text(720, 480, 32, kNoMap, kDim, Align::center);
-    surround(c, 44, 1392);
-    if (has_map(s) && enemies_hidden(s, o)) {
-        c.rect(60, kBand - 42, c.text_width(21, kEnemiesHidden) + 24, 41, kBackground.faded(0.86f));
-        c.text(72, kBand - 14, 21, kEnemiesHidden, kDim);
-    }
-    title(c, s.chapter, s.title);
-    float x = 1528;
-    const auto amount = [&](int value, const char* label) {
-        c.text(x, 86, 24, label, kDim, Align::right);
-        x -= c.text_width(24, label) + 10;
-        c.text(x, 86, 27, with_thousands(value), kBright, Align::right);
-        x -= c.text_width(27, with_thousands(value)) + 40;
+void story_large(Canvas& c, const State& s, const MapOptions& o, const Page& page) {
+    const float right = page.width - kAmountInset;
+    if (has_map(s)) draw_map(c, s, o, map_area(s, o.zoom(s), page), 1.0f);
+    else c.text(page.width * 0.5f, page.height * 0.5f, 32, kNoMap, kDim, Align::center);
+
+    // Four lines are enough for the longest objective in any of the game's languages.
+    const auto lines = c.wrap(27, s.objective, kStoryLeftW, 4);
+    const std::string distance = distance_text(s.map);
+    shade(c, kLeft - 24, 40, kStoryLeftW + 48, 100 + float(lines.size()) * 35 + (distance.empty() ? 0.0f : 44.0f));
+    c.text(kLeft, 82, 23, s.chapter, kDim);
+    c.text(kLeft, 114, fitting(c, 27, s.title, kStoryLeftW), s.title, kBright);
+    float y = 164;
+    for (const std::string& line : lines) c.text(kLeft, y, 27, line, kBright), y += 35;
+    c.text(kLeft, y + 8, 32, distance, kAmber);
+
+    weapons(c, s, page.height, kStoryLeftW + 48);
+    body(c, s, page.width - kRailInset);
+
+    const bool hidden = has_map(s) && enemies_hidden(s, o);
+    shade(c, right - 168, page.height - (hidden ? 214.0f : 160.0f), 192, hidden ? 174.0f : 120.0f);
+    if (hidden) c.text(right, page.height - 188, 19, kEnemiesHidden, kDim, Align::right);
+    const auto amount = [&](float up, int value, const char* label) {
+        c.text(right, page.height - up, 27, with_thousands(value), kBright, Align::right);
+        c.text(right, page.height - up + 22, 18, label, kDim, Align::right);
     };
-    amount(s.nodes, "Power Nodes");
-    amount(s.credits, "Credits");
-    body(c, s);
-    weapons(c, s);
-
-    const float middle = kBand + 83;
-    float right = 876;
-    if (const std::string text = distance_text(s.map); !text.empty()) {
-        c.text(right, middle, 32, text, kAmber, Align::right);
-        right -= std::max(c.text_width(32, text), c.text_width(32, "888 m")) + 30;
-    }
-    // Two lines, or three smaller ones for the longest translations.
-    const bool longer = c.wrap(30, s.objective, right - 76, 3).size() > 2;
-    const float size = longer ? 25.0f : 30.0f, step = longer ? 33.0f : 38.0f;
-    const auto lines = c.wrap(size, s.objective, right - 76, longer ? 3 : 2);
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        c.text(76, middle + (float(i) - float(lines.size() - 1) * 0.5f) * step, size, lines[i], kBright);
-    }
+    amount(126, s.credits, "Credits");
+    amount(70, s.nodes, "Power Nodes");
 }
 
-void survival_wide(Canvas& c, const State& s, const MapOptions& o) {
+void survival_large(Canvas& c, const State& s, const MapOptions& o, const Page& page) {
     const SurvivalState& v = s.survival;
-    if (has_map(s)) draw_map(c, s, o, kSurvivalMap, 1.0f);
-    else c.text(915, 480, 32, kNoMap, kDim, Align::center);
-    surround(c, 440, 1392);
-    title(c, v.timed ? "5 Minutes to Kill" : "Endless", v.arena);
-    const std::string wave = std::to_string(v.wave);
-    c.text(1528, 86, 27, wave, kBright, Align::right);
-    c.text(1528 - c.text_width(27, wave) - 12, 86, 27, "Wave", kDim, Align::right);
-    body(c, s);
-    weapons(c, s);
+    constexpr float kWidth = kSurvivalLeftW, kSecond = kLeft + 176;
+    if (has_map(s)) draw_map(c, s, o, map_area(s, o.zoom(s), page), 1.0f);
+    else c.text(page.width * 0.5f + 90, page.height * 0.5f, 32, kNoMap, kDim, Align::center);
 
-    constexpr float kLeft = 76, kWidth = 330, kSecond = 270;
-    c.text(kLeft - 6, 242, v.clock_ms < 600000 ? 122.0f : 108.0f, clock_text(v.clock_ms), clock_color(v), Align::left, true);
-    const std::string combo = std::to_string(v.combo);
-    c.text(kLeft - 4, 378, 92, combo, v.combo ? kBright : kEmpty, Align::left, true);
-    c.text(kLeft + 14 + c.text_width(92, combo, true), 376, 28, "hit combo", v.combo ? kBright : kDim);
-    c.rect(kLeft, 402, kWidth, 5, kEmpty);  // time left to land the next hit
-    c.rect(kLeft, 402, kWidth * std::clamp(float(v.combo_ms) / float(std::max(1, v.combo_window_ms)), 0.0f, 1.0f), 5, kBright);
-    combo_bar(c, kLeft, 430, kWidth, 20, v);
-    const std::string bonus = bonus_text(v);
-    c.text(kLeft, 492, 23 * std::min(1.0f, 352 / c.text_width(23, bonus)), bonus, v.combo ? kText : kDim);
+    shade(c, kLeft - 24, 40, kWidth + 48, 588);
+    c.text(kLeft, 82, 23, v.timed ? "5 Minutes to Kill" : "Endless", kDim);
+    c.text(kLeft + kWidth, 82, 23, "Wave " + std::to_string(v.wave), kText, Align::right);
+    c.text(kLeft, 114, 27, v.arena, kBright);
+    const std::string clock = clock_text(v.clock_ms), combo = std::to_string(v.combo), bonus = bonus_text(v);
+    c.text(kLeft - 5, 212, fitting(c, 104, clock, kWidth, true), clock, clock_color(v), Align::left, true);
+    c.text(kLeft - 4, 312, 78, combo, v.combo ? kBright : kEmpty, Align::left, true);
+    c.text(kLeft + 12 + c.text_width(78, combo, true), 310, 26, "hit combo", v.combo ? kBright : kDim);
+    c.rect(kLeft, 332, kWidth, 5, kEmpty);  // time left to land the next hit
+    c.rect(kLeft, 332, kWidth * std::clamp(float(v.combo_ms) / float(std::max(1, v.combo_window_ms)), 0.0f, 1.0f), 5, kBright);
+    combo_bar(c, kLeft, 356, kWidth, 18, v);
+    c.text(kLeft, 412, fitting(c, 22, bonus, kWidth), bonus, v.combo ? kText : kDim);
     const auto value = [&](float x, float y, const char* label, int amount, Color color) {
-        c.text(x, y, 22, label, kDim);
         const std::string text = with_thousands(amount);
-        const float size = std::min(38.0f, 38 * 172 / c.text_width(38, text, true));
-        c.text(x, y + 44, size, text, color, Align::left, true);  // the score counts up all the time in Endless
+        c.text(x, y, 20, label, kDim);
+        // The score counts up all the time in Endless.
+        c.text(x, y + 38, fitting(c, 34, text, x == kLeft ? 154.0f : kLeft + kWidth - kSecond, true), text, color, Align::left, true);
     };
-    value(kLeft, 578, "Score", v.score, kBright);
-    value(kSecond, 578, "Best", v.best_score, kDim);
-    value(kLeft, 682, "Kills", v.kills, kBright);
-    value(kSecond, 682, "Credits", v.credits, kBright);
-    draw_legend(c, s.map, kLeft, kBand + 83, 806, 22);
+    value(kLeft, 478, "Score", v.score, kBright);
+    value(kSecond, 478, "Best", v.best_score, kDim);
+    value(kLeft, 564, "Kills", v.kills, kBright);
+    value(kSecond, 564, "Credits", v.credits, kBright);
+
+    weapons(c, s, page.height, kWidth + 48);
+    const float x = page.width - kRailInset;
+    body(c, s, x);
+    shade(c, x - 82, page.height - 270, 164, 230);
+    draw_legend(c, s.map, x - 60, page.height - 236, 20, 34);
 }
 
-// ---------------------------------------------------------------- 540 x 360
+// ---------------------------------------------------------------- the small page
 
-constexpr float kStripH = 62, kFootY = 320;
-constexpr MapArea kSmallMap{10, kStripH + 8, 520, kFootY - kStripH - 14};
+constexpr float kSmallLeftW = 118;
+// How much of the bottom the objective takes, or the numbers of Survival.
+constexpr float kFootStory = 40, kFootSurvival = 56, kFootLine = 24;
 
-void small_page(Canvas& c, const State& s, const MapOptions& o) {
+void small_page(Canvas& c, const State& s, const MapOptions& o, const Page& page) {
     const SurvivalState& v = s.survival;
+    const float w = page.width, right = w - 14;
     // At least three digits wide, so that the line breaks stay the same on the way there.
     const std::string distance = v.active ? "" : distance_text(s.map);
-    const float room = 512 - (distance.empty() ? 0.0f : std::max(c.text_width(21, distance), c.text_width(21, "888 m")) + 16);
+    const float room = w - 28 - (distance.empty() ? 0.0f : std::max(c.text_width(21, distance), c.text_width(21, "888 m")) + 16);
     const auto lines = v.active ? std::vector<std::string>{} : c.wrap(20, s.objective, room, 2);
-    const float extra = lines.size() > 1 ? 24.0f : 0.0f, foot = kFootY - extra;  // a second line comes off the map
-    MapArea area = kSmallMap;
+    const float extra = lines.size() > 1 ? kFootLine : 0.0f;  // a second line comes off the map
+    const float foot = page.height - (v.active ? kFootSurvival : kFootStory) - extra;
+    MapArea area = map_area(s, o.zoom(s), page);
     area.h -= extra;
     if (has_map(s)) draw_map(c, s, o, area, 0.62f);
-    else c.text(270, 196, 23, kNoMap, kDim, Align::center);
-    c.rect(-1000, -1000, 2600, 1000 + kStripH, kBackground);
-    c.rect(-1000, foot, 2600, 900, kBackground);
-    c.rect(0, kStripH, 540, 1.2f, kLine);
-    c.rect(0, foot, 540, 1.2f, kLine);
-    if (has_map(s) && enemies_hidden(s, o)) c.text(526, foot - 8, 15, kEnemiesHidden, kDim, Align::right);
+    else c.text(area.x + area.w * 0.5f, foot * 0.5f, 21, kNoMap, kDim, Align::center);
+    shade(c, 0, 0, kSmallLeftW, foot);
+    c.rect(0, foot, w, page.height - foot, kBackground);
+    c.rect(0, foot, w, 1.2f, kLine);
+    if (has_map(s) && enemies_hidden(s, o)) c.text(right, foot - 8, 15, kEnemiesHidden, kDim, Align::right);
 
-    const auto value = [&](float x, const std::string& text, const char* label, Color color, bool digits = false) {
-        c.text(x, 35, 32, text, color, Align::left, digits);
-        c.text(x, 54, 16, label, kDim);
-    };
-    value(14, number(s.health), "Health", number_color(s.health, s.health_max));
-    value(100, std::to_string(s.stasis), "Stasis", s.stasis ? kBright : kAmber);
-    stasis_line(c, 126, 31, 26, s);
-    oxygen(c, s, 174, 35, 32, Align::left);
-    c.text(174, 54, 16, "Oxygen", oxygen_label(s));
-    if (v.active) value(270, clock_text(v.clock_ms), "Time", clock_color(v), true);
+    c.text(12, 38, 32, number(s.health), number_color(s.health, s.health_max));
+    c.text(12, 57, 16, "Health", kDim);
+    c.text(12, 100, 32, std::to_string(s.stasis), s.stasis ? kBright : kAmber);
+    stasis_line(c, 40, 96, 40, s);
+    c.text(12, 119, 16, "Stasis", kDim);
+    oxygen(c, s, 12, 162, 32, Align::left);
+    c.text(12, 181, 16, "Oxygen", oxygen_label(s));
     if (s.current_weapon >= 0) {
-        const WeaponState& w = s.weapons[std::size_t(s.current_weapon)];
-        const std::string more = extra_text(w.reserve);
-        extra_bar(c, 518, 10, 8, 44, w);
-        c.text(508, 35, 21, more, extra_color(w), Align::right);
-        c.text(500 - c.text_width(21, more), 35, 34, std::to_string(w.clip), clip_colors(w).number, Align::right);
-        c.text(508, 54, 16, weapon_name(s), kDim, Align::right);
+        const WeaponState& weapon = s.weapons[std::size_t(s.current_weapon)];
+        const std::string clip = std::to_string(weapon.clip), more = extra_text(weapon.reserve);
+        const float after = 18 + c.text_width(36, clip);
+        c.text(12, foot - 38, 36, clip, clip_colors(weapon).number);
+        c.text(after, foot - 38, fitting(c, 21, more, 94 - after), more, extra_color(weapon));
+        extra_bar(c, 100, foot - 66, 7, 44, weapon);
+        c.text(12, foot - 18, fitting(c, 15, weapon_name(s), 82), weapon_name(s), kDim);
     }
     if (v.active) {
-        c.text(14, 347, 19, "Wave " + std::to_string(v.wave), kText);
-        c.text(160, 347, 19, "Combo " + std::to_string(v.combo), v.combo ? kText : kDim, Align::center);
-        c.text(300, 347, 19, "Kills " + std::to_string(v.kills), kText, Align::center);
-        c.text(526, 347, 19, "Score " + with_thousands(v.score), kText, Align::right);
+        const float step = (w - 28) * 0.2f;
+        const auto value = [&](float x, const std::string& text, const char* label, Color color, Align align = Align::left) {
+            c.text(x, page.height - 26, fitting(c, 26, text, step * (align == Align::right ? 1.25f : 0.9f), true), text, color, align, true);
+            c.text(x, page.height - 9, 15, label, kDim, align);
+        };
+        value(12, clock_text(v.clock_ms), "Time", clock_color(v));
+        value(12 + step, std::to_string(v.wave), "Wave", kText);
+        value(12 + step * 2, std::to_string(v.combo), "Combo", v.combo ? kBright : kDim);
+        value(12 + step * 3, std::to_string(v.kills), "Kills", kText);
+        value(right, with_thousands(v.score), "Score", kText, Align::right);
         return;
     }
-    c.text(526, 347 - extra * 0.5f, 21, distance, kAmber, Align::right);
-    for (std::size_t i = 0; i < lines.size(); ++i) c.text(14, 347 - extra + float(i) * 24, 20, lines[i], kBright);
+    c.text(right, page.height - 13 - extra * 0.5f, 21, distance, kAmber, Align::right);
+    for (std::size_t i = 0; i < lines.size(); ++i) c.text(12, page.height - 13 - extra + float(i) * kFootLine, 20, lines[i], kBright);
 }
 
 // ---------------------------------------------------------------- the window around the page
@@ -378,8 +385,8 @@ void window_frame(Canvas& c, float w, float h, float u) {
 }  // namespace
 
 namespace {
-float whole_level_scale(const State& s, bool small) {
-    const MapArea& area = small ? kSmallMap : s.survival.active ? kSurvivalMap : kStoryMap;
+float whole_level_scale(const State& s, const Page& page) {
+    const MapArea area = map_area(s, 0, page);
     return fit_scale(*s.map.floor, area.w, area.h);
 }
 bool set_zoom(MapOptions& options, const State& s, int wanted) {
@@ -391,24 +398,23 @@ bool set_zoom(MapOptions& options, const State& s, int wanted) {
 }
 }  // namespace
 
-bool zoom_map(MapOptions& options, const State& s, int step, bool small) {
-    return has_map(s) && set_zoom(options, s, next_zoom(options.zoom(s), step, whole_level_scale(s, small)));
+bool zoom_map(MapOptions& options, const State& s, int step, const Page& page) {
+    return has_map(s) && set_zoom(options, s, next_zoom(options.zoom(s), step, whole_level_scale(s, page)));
 }
 
-bool toggle_whole_level(MapOptions& options, const State& s, bool small) {
-    return has_map(s) && set_zoom(options, s, other_zoom(options.zoom(s), options.close_zoom(s), whole_level_scale(s, small)));
+bool toggle_whole_level(MapOptions& options, const State& s, const Page& page) {
+    return has_map(s) && set_zoom(options, s, other_zoom(options.zoom(s), options.close_zoom(s), whole_level_scale(s, page)));
 }
 
-void draw_page(Canvas& c, const State& s, const MapOptions& options, bool small) {
+void draw_page(Canvas& c, const State& s, const MapOptions& options, const Page& page) {
     c.begin(kBackground);
-    const Vec size = small ? Vec{540, 360} : Vec{1600, 1000};
-    const float u = std::min(c.width() / size.x, c.height() / size.y);
-    c.set_view({(c.width() - size.x * u) * 0.5f, (c.height() - size.y * u) * 0.5f}, u);
-    if (!s.playing) c.text(size.x * 0.5f, size.y * 0.52f, small ? 23 : 32, "Load a game to see the map", kDim, Align::center);
-    else if (small) small_page(c, s, options);
-    else if (s.survival.active) survival_wide(c, s, options);
-    else story_wide(c, s, options);
-    if (!small) {
+    const float u = c.width() / page.width;
+    c.set_view({}, u);
+    if (!s.playing) c.text(page.width * 0.5f, page.height * 0.52f, page.small ? 23 : 32, "Load a game to see the map", kDim, Align::center);
+    else if (page.small) small_page(c, s, options, page);
+    else if (s.survival.active) survival_large(c, s, options, page);
+    else story_large(c, s, options, page);
+    if (!page.small) {
         c.set_view({}, 1.0f);
         window_frame(c, c.width(), c.height(), u);
     }

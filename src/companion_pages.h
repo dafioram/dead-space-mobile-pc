@@ -1,4 +1,4 @@
-// The companion window's page: the map, with what the player needs around it.
+// The companion window's page: the map, with what the player needs in the corners.
 #pragma once
 
 #include "companion_canvas.h"
@@ -21,10 +21,10 @@ struct MapOptions {
 };
 
 // False if there is nothing further in that direction.
-bool zoom_map(MapOptions& options, const State& state, int step, bool small);
+bool zoom_map(MapOptions& options, const State& state, int step, const Page& page);
 // Between the whole level and the last zoom level that was closer. False if there is no map or nothing closer.
-bool toggle_whole_level(MapOptions& options, const State& state, bool small);
+bool toggle_whole_level(MapOptions& options, const State& state, const Page& page);
 
-void draw_page(Canvas& canvas, const State& state, const MapOptions& options, bool small);
+void draw_page(Canvas& canvas, const State& state, const MapOptions& options, const Page& page);
 
 }  // namespace companion

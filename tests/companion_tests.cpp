@@ -123,8 +123,14 @@ void test_state_text_and_levels() {
                 with_thousands(564589) == "564,589" && with_thousands(-1234567) == "-1,234,567", "thousands separators");
     require(clock_text(0) == "0:00" && clock_text(59999) == "0:59" && clock_text(198000) == "3:18" &&
                 clock_text(3600000) == "60:00", "clocks count whole seconds");
-    require(!use_small_layout(1120, 700, 1.0f) && !use_small_layout(1920, 1080, 1.5f), "a monitor gets the full page");
-    require(use_small_layout(960, 640, 1.0f) && use_small_layout(1920, 1080, 2.5f), "a small or very dense screen does not");
+    require(!page_for(1120, 700, 1.0f).small && !page_for(1920, 1080, 1.5f).small, "a monitor gets the full page");
+    require(!page_for(960, 1040, 1.0f).small, "so does half of one");
+    require(page_for(810, 540, 1.0f).small && page_for(1920, 1080, 2.5f).small, "a small or very dense screen does not");
+    for (const auto& [w, h] : {std::pair{1600, 1000}, {2560, 1080}, {960, 1040}, {480, 300}, {500, 900}}) {
+        const Page page = page_for(w, h, 1.0f);
+        require(std::fabs(page.width / page.height - float(w) / float(h)) < 0.001f, "the page has the window's shape");
+        require(page.width >= (page.small ? 539.9f : 1199.9f) && page.height >= (page.small ? 359.9f : 999.9f), "and room for everything");
+    }
 }
 
 // A font with three characters: A is a square, B the same square moved by a composite glyph, C an octagon-like
@@ -389,6 +395,8 @@ void test_map_view() {
     require(other_zoom(0, 1, 2) == 1 && other_zoom(0, 5, 27) == 0, "from the first level to the last, or nowhere");
     const FloorPlan plan(rooms());
     require(std::fabs(fit_scale(plan, 300, 400) - 10) < 0.01f, "the whole level fits");
+    const FloorPlan longest({{Point3{0, 0, 0}, {1145, 0, 0}, {0, 0, 97}}});  // Chapter 10's, on the small page
+    require(fit_scale(longest, 370, 270) * 1145 < 370.1f, "even the longest one");
 }
 
 }  // namespace

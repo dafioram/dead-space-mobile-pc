@@ -408,7 +408,7 @@ std::pair<float, float> MapView::place(Point3 p) const {
 
 float fit_scale(const FloorPlan& plan, float width, float height) {
     const float w = std::max(1.0f, plan.high().x - plan.low().x), h = std::max(1.0f, plan.high().z - plan.low().z);
-    return std::clamp(std::min(width / w, height / h), 0.5f, kZoomScales.back());
+    return std::clamp(std::min(width / w, height / h), 0.1f, kZoomScales.back());
 }
 
 int next_zoom(int level, int step, float whole_level_scale) {

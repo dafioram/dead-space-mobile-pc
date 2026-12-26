@@ -103,10 +103,18 @@ inline float recharged_part(float level, int charges, int max) {
     return part > 0.0f ? (part < 1.0f ? part : 1.0f) : 0.0f;
 }
 
-// Small windows and small high-density screens get fewer, larger values. `scale` is the display's text scale.
-inline bool use_small_layout(int window_w, int window_h, float scale) {
-    const float s = scale > 0 ? scale : 1.0f;
-    return float(window_w) / s < 1000.0f || float(window_h) / s < 600.0f;
+// The page always fills the window: its corners are the window's. Sizes are in drawing units.
+struct Page {
+    bool small = false;  // fewer, larger values
+    float width = 0, height = 0;
+};
+// `text_scale` is the display's. The large page is at least 1200 x 1000; below 0.6 of that, its text is too small.
+inline Page page_for(int window_w, int window_h, float text_scale) {
+    const float w = float(window_w > 0 ? window_w : 1), h = float(window_h > 0 ? window_h : 1);
+    const auto scale = [&](float least_w, float least_h) { return w / least_w < h / least_h ? w / least_w : h / least_h; };
+    const bool small = scale(1200, 1000) < 0.6f * (text_scale > 0 ? text_scale : 1.0f);
+    const float unit = small ? scale(540, 360) : scale(1200, 1000);
+    return {small, w / unit, h / unit};
 }
 
 inline std::string with_thousands(int value) {

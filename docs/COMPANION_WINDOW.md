@@ -27,7 +27,7 @@ change them while the game is closed.
 | `companion.*`, `companion_policy.h` | The window: opening, placement, events, focus |
 | `companion_state.*` | A read-only copy of what is shown, taken for every update |
 | `story_info.*` | The chapter and the objective, shared with the RIG (`rig_story.*`) |
-| `companion_pages.*` | The [page](#page): 1600x1000 for Story and Survival, and 540x360 for small or dense screens |
+| `companion_pages.*` | The [page](#page), large and small, for Story and Survival |
 | `companion_map.*` | The floor plan, what has been seen of it, the route and the zoom levels. No game access, so tests cover it |
 | `companion_map_reader.*` | Copies the floor, doors, objects and enemies out of the game |
 | `companion_map_page.*` | Draws the map and its symbols |
@@ -73,20 +73,27 @@ What a second window changes, and how it is handled:
 
 ## Page
 
-There is one page: the map, with everything else around it.
+There is one page: the map fills the window, and everything else is in its corners. What lies behind text is dimmed.
 
-| Place | Story | Survival |
+| Corner | Story | Survival |
 |---|---|---|
-| Top | Chapter, Credits, Power Nodes | Mode, arena, wave |
-| Left | (the map) | Clock, combo and the next bonus, score, best total, kills, Credits earned |
-| Right | Health, Stasis, oxygen | The same |
-| Bottom left | Objective and distance | The enemies' symbols, dimmed for those that are not there |
-| Bottom right | The weapon in hand, and all the ammo of each other one | The same |
+| Top left | Chapter, objective, distance | Mode, wave, arena, clock, combo and the next bonus, score, best total, kills, Credits earned |
+| Bottom left | The weapon in hand, and all the ammo of each other one | The same |
+| Top right | Health, Stasis, oxygen | The same |
+| Bottom right | Credits, Power Nodes | The enemies' symbols, dimmed for those that are not there |
+
+- **Size:** the corners are always the window's (`page_for` in `companion_state.h`). The large page is at least 1200x1000
+  units, the small one 540x360.
+- **The small page** is used in windows less than 720 pixels wide or 600 high, times the display's text size (150% is
+  1080x900). It has the numbers in a column on the left, and below the map the objective, or Survival's time, wave,
+  combo, kills and score.
+- **The map's place** is between the columns. A whole Story level that is much wider than high goes between the
+  objective and the weapons instead, over nearly the full width.
 
 - **Oxygen** is a grey infinity sign while there is air. While it is used up or refills, it is the time left, with the
   distance to the nearest station.
 - **Other weapons** have one number, clip and extra ammo together: amber below half a clip, red at zero.
-- **The small layout** has only the weapon in hand, and neither Credits, Power Nodes, the best total nor the next bonus.
+- **Left out of the small page:** the weapons that are not in hand, Credits, Power Nodes, the best total and the next bonus.
 
 ## RIG button
 

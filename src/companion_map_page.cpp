@@ -282,21 +282,18 @@ void draw_map(Canvas& c, const State& s, const MapOptions& options, const MapAre
     else c.polygon(regular(at, 12 * m, 20, 0), kBright);
 }
 
-void draw_legend(Canvas& c, const MapState& map, float x, float y, float width, float size) {
+void draw_legend(Canvas& c, const MapState& map, float x, float y, float size, float row) {
     struct Entry {
         const char* name;
         EnemyKind kind;
     };
-    const Entry entries[] = {{"Slasher", EnemyKind::slasher},   {"Exploder", EnemyKind::exploder}, {"Lurker", EnemyKind::lurker},
-                             {"Pregnant", EnemyKind::pregnant}, {"Swarm", EnemyKind::swarm},       {"Brute", EnemyKind::brute}};
-    float used = 0;
-    for (const Entry& e : entries) used += c.text_width(size, e.name) + 36;
-    const float gap = std::max(8.0f, (width - used) / float(std::size(entries) - 1));
+    const Entry entries[] = {{"Slasher", EnemyKind::slasher},   {"Lurker", EnemyKind::lurker}, {"Exploder", EnemyKind::exploder},
+                             {"Pregnant", EnemyKind::pregnant}, {"Swarm", EnemyKind::swarm},   {"Brute", EnemyKind::brute}};
     for (const Entry& e : entries) {
         const bool here = std::any_of(map.enemies.begin(), map.enemies.end(), [&](const EnemyMark& one) { return one.kind == e.kind; });
-        enemy(c, e.kind, {x + 14, y - size * 0.36f}, {0, -1}, e.kind == EnemyKind::brute ? 0.62f : 0.8f, here ? 1.0f : 0.35f, false);
+        enemy(c, e.kind, {x + 14, y - size * 0.36f}, {0, -1}, e.kind == EnemyKind::brute ? 0.55f : 0.72f, here ? 1.0f : 0.35f, false);
         c.text(x + 36, y, size, e.name, here ? kText : kDim.faded(0.7f));
-        x += c.text_width(size, e.name) + 36 + gap;
+        y += row;
     }
 }
 

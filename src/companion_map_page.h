@@ -18,7 +18,7 @@ struct MapArea {
 };
 void draw_map(Canvas& canvas, const State& state, const MapOptions& options, const MapArea& area, float marker);
 
-// What the enemies' symbols mean, in Survival. Those that are not there now are dimmed.
-void draw_legend(Canvas& canvas, const MapState& map, float x, float y, float width, float size);
+// What the enemies' symbols mean, one below the other, in Survival. Those that are not there now are dimmed.
+void draw_legend(Canvas& canvas, const MapState& map, float x, float y, float size, float row);
 
 }  // namespace companion

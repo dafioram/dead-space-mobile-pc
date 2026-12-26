@@ -182,9 +182,9 @@ float display_scale() {
 #endif
 }
 
-bool small_layout() {
+Page current_page() {
     const Rect r = rect_of(g_win);
-    return use_small_layout(r.w, r.h, display_scale());
+    return page_for(r.w, r.h, display_scale());
 }
 
 // While paused and on Survival's results, there is no live player to read: what was shown stays.
@@ -193,7 +193,7 @@ void update_state() {
     if (now.playing || !(input::paused() || survival::results_freeze_active())) g_state = std::move(now);
 }
 
-void draw_content() { draw_page(g_canvas, g_state, g_map, small_layout()); }
+void draw_content() { draw_page(g_canvas, g_state, g_map, current_page()); }
 
 // ---------------------------------------------------------------- events
 
@@ -289,7 +289,7 @@ bool event(const SDL_Event& e) {
     if (!g_win || id != SDL_GetWindowID(g_win)) return true;  // left over from a closed companion
     if (e.type == SDL_WINDOWEVENT) window_event(e.window);
     else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) g_return_focus = true;
-    else if (e.type == SDL_MOUSEWHEEL && e.wheel.y && zoom_map(g_map, g_state, e.wheel.y > 0 ? 1 : -1, small_layout())) zoom_changed();
+    else if (e.type == SDL_MOUSEWHEEL && e.wheel.y && zoom_map(g_map, g_state, e.wheel.y > 0 ? 1 : -1, current_page())) zoom_changed();
     return true;
 }
 
@@ -329,7 +329,7 @@ bool has_focus() { return focused(g_win); }
 
 bool switch_zoom() {
     if (!g_win || !in_view(rect_of(g_win), rect_of(g_game), hidden(g_win), focused(g_win))) return false;
-    if (!toggle_whole_level(g_map, g_state, small_layout())) return false;
+    if (!toggle_whole_level(g_map, g_state, current_page())) return false;
     zoom_changed();
     return true;
 }
