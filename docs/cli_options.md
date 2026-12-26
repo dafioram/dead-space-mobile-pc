@@ -63,7 +63,7 @@ Usage: deadspace [options]
 | `--height H` | Render/window height in pixels (positive integer; invalid values exit with code `2`). Default: desktop height. |
 | `--windowed` | Start in a resizable window instead of borderless fullscreen. |
 | `--fullscreen` | Start in borderless fullscreen. This is now the default; kept for compatibility (logs an informational note). |
-| `--companion` | Experimental: open a second window with a map and stats, filling another display if there is one, otherwise as an ordinary window. While it is in view, the RIG button switches between its pages. Details and settings: [COMPANION_WINDOW.md](COMPANION_WINDOW.md). |
+| `--companion` | Experimental: open a second window with a map and stats, filling another display if there is one, otherwise as an ordinary window. While it is in view, the RIG button switches its map between close up and the whole level. Details and settings: [COMPANION_WINDOW.md](COMPANION_WINDOW.md). |
 | `--companion-window` | The same, always as an ordinary window. |
 | `--companion-display N` | The same on display `N` (`1`-`9`; anything else exits with code `2`). If the game is on that display, or it is not connected, the companion is an ordinary window. |
 | `--fps N` | Override the frame rate cap for this run (`0` = unlimited). Does not change the saved Frame Rate Limit setting. |
