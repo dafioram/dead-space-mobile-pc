@@ -34,6 +34,7 @@
 #include "options_paging.h"
 #include "render/native.h"
 #include "rig_credits.h"
+#include "rig_story.h"
 #include "sbin.h"
 #include "settings.h"
 #include "solver_init.h"
@@ -191,7 +192,7 @@ template <class T> void put(u8* p, T v) { std::memcpy(p, &v, sizeof v); }
 //   - "Anti-Aliasing" under "Invert Y Axis" on page 3
 //   - the port rows on pages 4+ (pages are 480 units apart, rows 60 apart)
 bool g_main_menu_quit_added = false;
-bool g_rig_credits_ready = false;
+bool g_rig_credits_ready = false, g_rig_story_ready = false;
 
 bool patch_layouts(sbin::Database& db) {
     int s_layout = db.find_struct("Layout"), s_entity = db.find_struct("Entity"), s_vertex = db.find_struct("Vertex");
@@ -490,6 +491,10 @@ bool patch_layouts(sbin::Database& db) {
     if (g_rig_credits_ready && rig_credits::patch_layout(db)) {
         rig_credits::layout_added();
         LOGI("menu patch: read-only RIG credits counter added beside power nodes");
+    }
+    if (g_rig_story_ready && rig_story::patch_layout(db, float(g_config.screen_w) / menu_nav::ui_scale(g_config.screen_h))) {
+        rig_story::layout_added();
+        LOGI("menu patch: chapter and objective added to the RIG");
     }
     if (!survival::available() && survival_core::patch_android_play_layout(db)) {
         LOGI("menu patch: Android-only UI_PLAY configured for Story and Chapter Select");
@@ -1442,6 +1447,7 @@ void install_paging() {
 // also the world a new game continues in)
 std::string g_level_override;
 bool g_titan_station_level = false;  // 06_titan_01 is loaded
+std::string g_current_level;
 void on_load_level(cpu::Ctx& c) {
     std::string id;
     for (u32 p = mem::r32(c.reg(1)), e = mem::r32(c.reg(1) + 4); p && p < e && id.size() < 64; p += 2) id += char(mem::r16(p));
@@ -1454,6 +1460,7 @@ void on_load_level(cpu::Ctx& c) {
         c.set_reg(1, guest::wstring(g_level_override));
         g_level_override.clear();
     }
+    g_current_level = effective_id;
     g_titan_station_level = effective_id == frustum_culling::titan_station::kLevelId;
     survival::on_level_load(effective_id);
 }
@@ -1692,6 +1699,7 @@ void play_page_sound() {
     static u32 swipe = guest::wstring("deadspace/ui/swipe");
     if (fn_play_sound) cpu::call(fn_play_sound, {swipe});
 }
+std::string current_level() { return g_current_level; }
 bool options_page(int dir) { return window_open() && turn_page(g_window, dir); }
 bool options_open() { return window_open(); }
 // `button` is the left arrow of an options row that waits for a key or resets (it has no value to change).
@@ -1814,6 +1822,7 @@ void install() {
     if (!ng_plus_difficulty::install())
         LOGW("ng-plus-difficulty: unrecognized game code; New Game+ difficulty selector unchanged");
     g_rig_credits_ready = rig_credits::install();
+    g_rig_story_ready = rig_story::install();
     // GameObjectPlayable::onUpdate shows the navigation line by itself after the player has been idle for
     // a while (which also tilts the camera down). Skip that: the line only appears when asked for.
     if (!patch_insn(0x19b9b0, 0xda000014, 0xea000014)) LOGW("idle navigation line: not patched");

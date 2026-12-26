@@ -29,6 +29,7 @@ void run_on_game_thread(std::function<void(unsigned player)> fn);
 unsigned world();
 int grab();  // kGrabStateNone = free; active GrappleState (1..9); kGrabStateSwarmAttached = swarms attached
 unsigned player();  // the live player object, or 0
+bool paused();      // the pause menu or a page opened from it, during a level
 unsigned context_epoch();  // invalidates queued debug requests across native input/player resets
 // Game-thread only: current living player owns ordinary input, with no grapple/swarm takeover.
 bool debug_mutation_allowed(unsigned player);

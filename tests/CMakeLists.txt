@@ -198,6 +198,11 @@ target_include_directories(rig_credits_tests PRIVATE ../src)
 add_test(NAME rig_credits COMMAND rig_credits_tests)
 set_tests_properties(rig_credits PROPERTIES TIMEOUT 60)
 
+add_executable(rig_story_tests rig_story_tests.cpp ../src/rig_story_layout.cpp ../src/sbin.cpp)
+target_include_directories(rig_story_tests PRIVATE ../src)
+add_test(NAME rig_story COMMAND rig_story_tests)
+set_tests_properties(rig_story PROPERTIES TIMEOUT 60)
+
 add_executable(runtime_bounds_tests runtime_bounds_tests.cpp ../src/memory.cpp ../src/hle/libc.cpp ../src/hle/files.cpp ../src/hle/timing.cpp ../src/jni/jni.cpp)
 target_include_directories(runtime_bounds_tests PRIVATE ../src)
 target_link_libraries(runtime_bounds_tests PRIVATE profile_io Threads::Threads)
@@ -243,6 +248,11 @@ add_executable(survival_mode_tests survival_mode_tests.cpp ../src/sbin.cpp)
 target_include_directories(survival_mode_tests PRIVATE ../src)
 add_test(NAME survival_mode COMMAND survival_mode_tests)
 set_tests_properties(survival_mode PROPERTIES TIMEOUT 60)
+
+add_executable(companion_tests companion_tests.cpp ../src/companion_font.cpp ../src/companion_map.cpp)
+target_include_directories(companion_tests PRIVATE ../src)
+add_test(NAME companion COMMAND companion_tests)
+set_tests_properties(companion PROPERTIES TIMEOUT 60)
 
 add_executable(high_fps_physics_tests high_fps_physics_tests.cpp)
 target_include_directories(high_fps_physics_tests PRIVATE ../src)

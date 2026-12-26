@@ -26,6 +26,7 @@ bool options_row_is_action(u32 button);  // that left arrow's row waits for a ke
 void set_pause_options_arrow(int side, u32 button);  // the pause menu's side arrow (0 left, 1 right) was created
 void play_page_sound();  // the menus' page-turn swipe
 bool options_turning();  // the open options window is mid-page-slide animation
+std::string current_level();  // ID of the level loaded last, e.g. "02_mines_02"
 bool loading_wait();     // the loading screen that waits for a tap is up
 bool options_wheel(int dy);  // scrolls a category page by rows (mouse wheel, keyboard); false if it did not move
 // A tap at game screen pixels: true (consumed) if it hit the page arrows in the options header.
