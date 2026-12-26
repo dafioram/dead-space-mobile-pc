@@ -117,7 +117,9 @@ Choice choose(const std::string& base, const std::string& data, const std::strin
     if (launcher_data.empty()) return data.empty() ? Choice{beside, Reason::beside_game} : Choice{data, Reason::given};
     const fs::path launcher = save_io::utf8_path(launcher_data) / "userdata", old = save_io::utf8_path(beside);
     if (!data.empty() && !same_folder(save_io::utf8_path(data), launcher)) return {data, Reason::given};  // the player's own
-    if (!same_folder(launcher, old) && never_played(launcher) && has_game(old)) return {beside, Reason::kept_old};
+    // Without --data (Easy Setup skipped), v1.4 used the old folder even if the launcher's had a game too: keep to it, or
+    // an update would seem to lose the player's progress.
+    if (!same_folder(launcher, old) && (data.empty() || never_played(launcher)) && has_game(old)) return {beside, Reason::kept_old};
     return {data.empty() ? save_io::path_utf8(launcher) : data, Reason::launcher};
 }
 

@@ -77,7 +77,7 @@ struct Install {
         CHECK(save_io::utf8_path(c.path).lexically_normal() == want.lexically_normal());
         return c.reason;
     }
-    // Both ways of starting must lead to the same saves.
+    // Both ways of starting lead to the same saves.
     bool uses(Reason want) const { return start(true) == want && start(false) == want; }
 };
 
@@ -117,12 +117,18 @@ void test_old_saves_are_kept() {
     }
 }
 
-void test_launcher_saves_come_first() {
+// Each way of starting keeps the saves it opened in v1.4.
+void test_games_in_both_folders() {
     for (const Flags& flags : {kSlot1, kSlot3, kDeleted}) {  // (deleting a slot must not bring old saves back)
         Install g("both");
         Install::write(g.old_saves(), settings(kSlot1));
         Install::write(g.launcher_saves(), settings(flags));
-        CHECK(g.uses(Reason::launcher));
+        CHECK(g.start(true) == Reason::launcher);
+        CHECK(g.start(false) == Reason::kept_old);
+        for (const Flags& old : {kMenuOnly, kDeleted}) {  // no game left in the old one
+            Install::write(g.old_saves(), settings(old));
+            CHECK(g.uses(Reason::launcher));
+        }
     }
 }
 
@@ -134,12 +140,13 @@ void test_damaged_files() {
     CHECK(g.uses(Reason::launcher));  // unreadable old saves are no reason to leave the launcher's folder
     Install::write(g.old_saves(), settings(kSlot1));
     Install::write(g.launcher_saves(), cut);
-    CHECK(g.uses(Reason::launcher));  // something was there: the game reports it, nothing is hidden
+    CHECK(g.start(true) == Reason::launcher);  // something was there: the game reports it, nothing is hidden
+    CHECK(g.start(false) == Reason::kept_old);
 
     Install h("no-settings");
     Install::write(h.old_saves(), settings(kSlot1));
     Install::write(h.launcher_saves(), settings(kSlot1), "00_CheckpointSave.sb");
-    CHECK(h.uses(Reason::launcher));
+    CHECK(h.start(true) == Reason::launcher);
 }
 
 void test_nothing_is_written() {
@@ -156,7 +163,7 @@ int main() {
     test_the_players_own_folder_wins();
     test_launcher_folder_is_the_default();
     test_old_saves_are_kept();
-    test_launcher_saves_come_first();
+    test_games_in_both_folders();
     test_damaged_files();
     test_nothing_is_written();
     std::puts("profile_folder_tests passed");

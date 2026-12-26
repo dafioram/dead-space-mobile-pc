@@ -2,8 +2,9 @@
 //
 // RecompLauncher gives every game one data folder in RECOMPLAUNCHER_DATA. Its Easy Setup starts the game with
 // "--data {data}/userdata" (recomplauncher.json); with Easy Setup skipped there are no arguments, only the variable.
-// Both must lead to the same saves. Before v1.4.1 the variable was not read, so players who skipped Easy Setup have
-// their saves in userdata/ beside the executable: that folder is kept while the launcher's has never had a game in it.
+// Both lead to the launcher's folder. Before v1.4.1 the variable was not read, so players who skipped Easy Setup have
+// their saves in userdata/ beside the executable. While that folder has a game, it is kept: without Easy Setup always, with
+// it for as long as the launcher's folder has never had a game. So an update never hides the saves in use.
 #pragma once
 #include <string>
 

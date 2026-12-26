@@ -149,14 +149,15 @@ Or pass the files on the command line (nothing next to the executable is picked 
 RecompLauncher keeps the game's saves in `recompdata/userdata/` inside the game's folder, with or without Easy Setup.
 
 Up to v1.4, starting with Easy Setup skipped saved to `userdata/` beside the executable instead. Turning Easy Setup on
-later then showed an empty game, although the old saves were still there. Now the game uses the old folder for as long
-as no game was started in the launcher's. RecompLauncher does not back up the old folder, so it is best to move it:
+later then showed an empty game, although the old saves were still there. Now the game keeps using the old folder while it
+has a game in it, with or without Easy Setup. RecompLauncher does not back up the old folder, so it is best to move it:
 
 1. Close the game. Copy both folders somewhere safe.
 2. Replace `recompdata/userdata/` with `userdata/`, then rename the old `userdata/`.
 
-If you already started a new game in the launcher's folder, that one is used. Do the same steps to go back to the old
-saves; the two cannot be merged. A `--data` folder of your own always wins.
+If you already started a game with Easy Setup too, there are two sets of saves: with Easy Setup the game uses the
+launcher's folder, without it the old one, as in v1.4. The steps above make both use the old saves; the two cannot be
+merged. A `--data` folder of your own always wins.
 
 ## Saves and backups
 

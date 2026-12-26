@@ -437,7 +437,7 @@ int main(int argc, char** argv) {
     if (saves.reason == profile_folder::Reason::launcher)
         LOGI("saves: using RecompLauncher's folder %s", logging::display_path(data).c_str());
     else if (saves.reason == profile_folder::Reason::kept_old)
-        LOGW("saves: no game was started yet in RecompLauncher's folder, but there are saves next to the game, so those are used: %s. "
+        LOGW("saves: using the ones next to the game, from before v1.4.1, not RecompLauncher's folder: %s. "
              "RecompLauncher does not back them up; docs/INSTALL.md tells how to move them", logging::display_path(data).c_str());
     if (assets.empty() || lib.empty()) {
         LOGE("could not find the game files. Put your Dead Space Android APK (required) next to the executable, or run once "
