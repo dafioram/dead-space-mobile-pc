@@ -567,6 +567,16 @@ inline std::string format_time(std::uint64_t elapsed_ms) {
     return buf;
 }
 
+// Best results are kept in port_settings.ini for each save slot (0 to 2), as the iPad keeps them in the slot's
+// NN_SurvivalSave.sb. v1.4 had one set for all slots, under keys without a slot; those are no longer read.
+constexpr int kSaveSlots = 3;
+inline std::string best_prefix(int slot) { return "survival_slot_" + std::to_string(slot) + "_"; }
+inline std::string best_key(int slot, const char* metric, int arena, bool timed) {
+    return best_prefix(slot) + (timed ? "timed_" : "endless_") + metric + "_0" + std::to_string(arena);
+}
+// An arena started without a slot, with --survival or /survival_N, counts for the first one.
+constexpr int slot_for_bests(int slot) { return slot >= 0 && slot < kSaveSlots ? slot : 0; }
+
 struct SpawnZoneSpec {
     std::string actor_name;
     std::string team_name;

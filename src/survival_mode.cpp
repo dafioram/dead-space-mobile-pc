@@ -241,7 +241,7 @@ constexpr u32 kGuestWstringStructSize = 0x18u;
 constexpr u32 kSpriteGraphicsAlphaBlend = 0x40u;
 constexpr float kChapterLockIconSize = 42.0f;
 constexpr u32 kTimedLowClockWarningMs = 30000u;
-constexpr int kProfileSlotCount = 3;
+constexpr int kProfileSlotCount = survival_core::kSaveSlots;
 constexpr int kNoProfileSelected = -1;
 
 // Survival Mode runtime tuning & bounds.
@@ -285,6 +285,7 @@ bool g_gameplay_started = false;
 bool g_best_updated = false;
 bool g_credits_banked = false;
 int g_survival_credit_slot = kNoProfileSelected;
+int g_bests_slot = 0;  // of the current or last run
 survival_core::StoryCreditPayout g_story_payout;
 int g_story_credit_toast_amount = 0;
 int g_story_credit_toast_ms = 0;
@@ -446,42 +447,32 @@ std::vector<u8> read_host_file(const std::string& path) {
     return out;
 }
 
-std::string best_key(const char* metric, int arena_num, bool timed = false) {
-    return std::string(timed ? "survival_timed_" : "survival_") + metric + "_0" + std::to_string(arena_num);
+int get_best(int slot, const char* metric, int arena_num, bool timed) {
+    return settings::get_int(survival_core::best_key(slot, metric, arena_num, timed), 0);
 }
-
-int get_best_time_sec(int arena_num) { return settings::get_int(best_key("best_time", arena_num, false), 0); }
-int get_best_kills(int arena_num, bool timed = false) {
-    return settings::get_int(best_key("best_kills", arena_num, timed), 0);
-}
-// The keys differ from the pre-release "best_score" and "best_combo", which used other rules and would not compare.
-int get_best_score(int arena_num, bool timed = false) {
-    return settings::get_int(best_key("best_total", arena_num, timed), 0);
-}
-int get_best_combo(int arena_num, bool timed = false) {
-    return settings::get_int(best_key("best_hit_combo", arena_num, timed), 0);
-}
+int get_best_time_sec(int slot, int arena_num) { return get_best(slot, "best_time", arena_num, false); }
+int get_best_score(int slot, int arena_num, bool timed) { return get_best(slot, "best_score", arena_num, timed); }
+int get_best_combo(int slot, int arena_num, bool timed) { return get_best(slot, "best_combo", arena_num, timed); }
 
 void save_personal_bests_locked() {
     if (g_best_updated || g_active_arena_num < 1 || g_active_arena_num > 4) return;
     g_best_updated = true;
     const bool timed = g_sched.is_timed();
-    const int sec = int(g_sched.elapsed_ms() / 1000u);
-    const int kills = g_sched.kills();
-    const int score = g_sched.score();
-    const int best_combo = g_sched.best_combo();
-    if (!timed && sec > get_best_time_sec(g_active_arena_num)) {
-        settings::set_int(best_key("best_time", g_active_arena_num, false), sec);
-    }
-    if (kills > get_best_kills(g_active_arena_num, timed)) {
-        settings::set_int(best_key("best_kills", g_active_arena_num, timed), kills);
-    }
-    if (score > get_best_score(g_active_arena_num, timed)) {
-        settings::set_int(best_key("best_total", g_active_arena_num, timed), score);
-    }
-    if (best_combo > get_best_combo(g_active_arena_num, timed)) {
-        settings::set_int(best_key("best_hit_combo", g_active_arena_num, timed), best_combo);
-    }
+    const auto keep_best = [&](const char* metric, int value) {
+        if (value <= get_best(g_bests_slot, metric, g_active_arena_num, timed)) return;
+        settings::set_int(survival_core::best_key(g_bests_slot, metric, g_active_arena_num, timed), value);
+    };
+    if (!timed) keep_best("best_time", int(g_sched.elapsed_ms() / 1000u));
+    keep_best("best_kills", g_sched.kills());
+    keep_best("best_score", g_sched.score());
+    keep_best("best_combo", g_sched.best_combo());
+}
+
+// The slot whose best results the menu shows: the one selected in it.
+int menu_slot() {
+    if (g_main_menu >= kMinValidGuestPtr && mem::range_mapped(g_main_menu + kMainMenuSelectedProfileOffset, 4))
+        return survival_core::slot_for_bests(int(mem::r32(g_main_menu + kMainMenuSelectedProfileOffset)));
+    return survival_core::slot_for_bests(g_selected_profile_slot);
 }
 
 std::string pending_credits_key(int slot) {
@@ -845,14 +836,14 @@ void refresh_select_screen(u32 menu) {
                 } else {
                     set_layout_entity_vis(sub_lay, "TEXT_HEADER_TIME_BEST", true);
                     set_layout_entity_vis(sub_lay, "TEXT_AMOUNT_TIME", true);
-                    const int bt = get_best_time_sec(a.number);
+                    const int bt = get_best_time_sec(menu_slot(), a.number);
                     set_layout_mutable_text(sub_lay, "TEXT_AMOUNT_TIME",
                                             survival_core::format_time(u64(bt) * 1000u));
                 }
                 set_layout_entity_vis(sub_lay, "TEXT_HEADER_TOTAL_BEST", true);
                 set_layout_entity_vis(sub_lay, "TEXT_AMOUNT_TOTAL", true);
                 set_layout_mutable_text(sub_lay, "TEXT_AMOUNT_TOTAL",
-                                        std::to_string(get_best_score(a.number, is_timed)));
+                                        std::to_string(get_best_score(menu_slot(), a.number, is_timed)));
             }
         }
     }
@@ -1283,6 +1274,8 @@ bool prepare_profile_carryover(int* slot_out) {
         slot = int(mem::r32(g_main_menu + kMainMenuSelectedProfileOffset));
     } else if (g_selected_profile_slot >= 0 && g_selected_profile_slot < kProfileSlotCount) {
         slot = g_selected_profile_slot;
+    } else if (g_active.load(std::memory_order_relaxed)) {
+        return false;  // Replay of a run without a slot: again without one
     } else if (fn_settings_get_profile_index) {
         slot = int(cpu::call(fn_settings_get_profile_index, {cpu::call(fn_settings_inst, {})}));
     }
@@ -1361,6 +1354,7 @@ void on_settings_clear_profile(cpu::Ctx& c) {
         if (pending > 0) {
             LOGI("[survival] cleared %d pending Survival credits for deleted profile slot %d", pending, slot);
         }
+        settings::erase_prefix(survival_core::best_prefix(slot));
     }
 }
 
@@ -1424,7 +1418,7 @@ void trigger_level_load_now(int arena_num, survival_core::Mode mode);
 void populate_survival_results_layout(u32 results_layout, bool is_timed) {
     if (results_layout < kMinValidGuestPtr) return;
     survival_core::KillBreakdown kb{};
-    int limbs = 0, run_combo = 0, run_score = 0, credits = 0, arena_num = 0;
+    int limbs = 0, run_combo = 0, run_score = 0, credits = 0, arena_num = 0, slot = 0;
     u64 elapsed_ms = 0;
     {
         std::lock_guard lk(g_mu);
@@ -1437,13 +1431,14 @@ void populate_survival_results_layout(u32 results_layout, bool is_timed) {
         credits = g_sched.credits_earned();
         elapsed_ms = g_sched.elapsed_ms();
         arena_num = g_active_arena_num;
+        slot = g_bests_slot;
     }
-    const int best_combo = (arena_num >= 1 && arena_num <= 4) ? std::max(run_combo, get_best_combo(arena_num, is_timed))
+    const int best_combo = (arena_num >= 1 && arena_num <= 4) ? std::max(run_combo, get_best_combo(slot, arena_num, is_timed))
                                                               : run_combo;
-    const int best_score = (arena_num >= 1 && arena_num <= 4) ? std::max(run_score, get_best_score(arena_num, is_timed))
+    const int best_score = (arena_num >= 1 && arena_num <= 4) ? std::max(run_score, get_best_score(slot, arena_num, is_timed))
                                                               : run_score;
     const int best_time_sec = (arena_num >= 1 && arena_num <= 4)
-                                  ? std::max(int(elapsed_ms / 1000u), get_best_time_sec(arena_num))
+                                  ? std::max(int(elapsed_ms / 1000u), get_best_time_sec(slot, arena_num))
                                   : int(elapsed_ms / 1000u);
 
     set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SLASHERS1", std::to_string(kb.slashers));
@@ -1722,14 +1717,13 @@ bool open_menu_on_select(u32 menu) {
     const auto target = static_cast<MainMenuState>(std::exchange(g_return_to_menu_state, 0u));
     const int arena_idx = std::exchange(g_return_to_arena_idx, 0);
     if (!is_select_state(static_cast<u32>(target)) || !fn_menu_set_camera_anim || !fn_menu_state_transition ||
-        !fn_settings_inst || !fn_settings_get_profile_index || !fn_settings_set_profile_index ||
+        !fn_settings_inst || !fn_settings_set_profile_index ||
         menu < kMinValidGuestPtr || !mem::range_mapped(menu + kMainMenuSelectedProfileOffset, 4)) {
         return false;
     }
     const u32 settings = cpu::call(fn_settings_inst, {});
     int slot = g_selected_profile_slot;  // none yet when the arena was started with /survival_N or --survival
-    if (slot < 0 || slot >= kProfileSlotCount) slot = int(cpu::call(fn_settings_get_profile_index, {settings}));
-    if (slot < 0 || slot >= kProfileSlotCount) return false;
+    if (slot < 0 || slot >= kProfileSlotCount) slot = g_bests_slot;
     // What passing through the profile screen does: the slot is selected and its save is in memory again.
     cpu::call(fn_settings_set_profile_index, {settings, u32(slot)});
     mem::w32(menu + kMainMenuSelectedProfileOffset, u32(slot));
@@ -3017,6 +3011,11 @@ void trigger_level_load_now(int arena_num, survival_core::Mode mode) {
     g_pending_chapter_replay.store(false, std::memory_order_relaxed);
     g_pending_survival.store(true, std::memory_order_relaxed);
 
+    // From the main menu, the slot selected there. With /survival_N none may be: forget the one played before.
+    if (g_main_menu >= kMinValidGuestPtr && mem::range_mapped(g_main_menu + kMainMenuSelectedProfileOffset, 4)) {
+        const int selected = int(mem::r32(g_main_menu + kMainMenuSelectedProfileOffset));
+        g_selected_profile_slot = selected >= 0 && selected < kProfileSlotCount ? selected : kNoProfileSelected;
+    }
     int slot = kNoProfileSelected;
     if (prepare_profile_carryover(&slot)) {
         {
@@ -3686,15 +3685,10 @@ void on_level_load(const std::string& level_id) {
         return;
     }
 
-    int credit_slot = g_selected_profile_slot;
-    if ((credit_slot < 0 || credit_slot >= kProfileSlotCount) && g_startup_arena == 0 && fn_settings_inst &&
-        fn_settings_get_profile_index) {
-        const u32 settings_obj = cpu::call(fn_settings_inst, {});
-        if (settings_obj >= kMinValidGuestPtr) {
-            const int idx = int(cpu::call(fn_settings_get_profile_index, {settings_obj}));
-            if (idx >= 0 && idx < kProfileSlotCount) credit_slot = idx;
-        }
-    }
+    // --survival earns no Credits until a slot is picked.
+    const bool slot_picked = g_selected_profile_slot >= 0 && g_selected_profile_slot < kProfileSlotCount;
+    const int bests_slot = survival_core::slot_for_bests(g_selected_profile_slot);
+    const int credit_slot = slot_picked || g_startup_arena == 0 ? bests_slot : kNoProfileSelected;
 
     std::lock_guard lk(g_mu);
     if (g_active.load(std::memory_order_relaxed)) {
@@ -3710,6 +3704,7 @@ void on_level_load(const std::string& level_id) {
     g_best_updated = false;
     g_credits_banked = false;
     g_survival_credit_slot = credit_slot;
+    g_bests_slot = bests_slot;
     g_pending_heal_hp = 0;
     g_last_ticks = SDL_GetTicks();
     g_last_ai_diag_ticks = 0;
@@ -4172,13 +4167,14 @@ void draw(int screen_w, int screen_h) {
 
 std::string status_summary() {
     if (!available()) return "survival mode unavailable: import an iPad IPA with --ipa first";
-    std::string out = "Survival arenas (use /survival_1 .. /survival_4 or Play menu):";
+    std::string out = "Survival arenas (use /survival_1 .. /survival_4 or Play menu), best Endless runs of save slot " +
+                      std::to_string(menu_slot() + 1) + ":";
     for (int i = 0; i < 4; ++i) {
         const auto& a = survival_core::kArenas[std::size_t(i)];
         if (!g_arena_present[std::size_t(i)]) continue;
         out += " [" + std::to_string(a.number) + "] " + a.title;
-        const int bt = get_best_time_sec(a.number);
-        const int bs = get_best_score(a.number);
+        const int bt = get_best_time_sec(menu_slot(), a.number);
+        const int bs = get_best_score(menu_slot(), a.number, false);
         if (bt > 0 || bs > 0) {
             out += " (best " + survival_core::format_time(u64(bt) * 1000u) + " / " + std::to_string(bs) + ")";
         }
