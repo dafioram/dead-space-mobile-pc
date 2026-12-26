@@ -1,0 +1,129 @@
+#include "kinesis_hold.h"
+
+#include <cstring>
+
+#include "cpu.h"
+#include "elf_loader.h"
+#include "input.h"
+#include "kinesis_hold_policy.h"
+#include "log.h"
+#include "memory.h"
+#include "objects.h"
+
+// GameObjectTelekinesable::onUpdate works out in every frame whether the object could be picked up (+0x21b): within
+// 15 m, not behind the player, and four clear lines between the player, the hand, the point 2 m ahead where an object
+// is held, and the object. GameObjectTelekinesisBeam::onUpdate asks the same of an object it already holds and lets go
+// at the first "no". Turning past a wall puts the hold point into the wall, and a fast turn leaves the object behind
+// the player for a moment: both drop an object that is in plain view.
+//
+// Here the answer is worked out again for a held object, just before the beam asks: it stays held unless it can no
+// longer be held at all, is out of range, or has been left behind a wall or a door for a while. The object itself still
+// moves as a solid body, so it stops at walls. Severed limbs have a flag of their own that turning
+// never clears; they are left alone.
+namespace kinesis_hold {
+namespace {
+
+constexpr u32 kObjectType = 0x28u, kObjectBody = 0x58u, kObjectCanPickUp = 0x21bu, kObjectUsable = 0x21cu, kObjectRangeSq = 0x224u;
+constexpr u32 kTypePowerCell = 0x48u, kTypeRemovablePowerCell = 0x49u, kPowerCellDocked = 0x234u;
+constexpr u32 kVtblIsTelekinesisable = 0x5cu;
+constexpr u32 kBeamTarget = 0x174u, kBeamState = 0x1a8u, kBeamObjectSize = 0x1c0u;
+constexpr u32 kBeamReaching = 1u, kBeamHolding = 3u;  // 2: pulling
+// Collision groups that hide an object: the level (1, 2, 4) and doors, lockers and other fixtures (0x10). The game
+// also counts enemies (0x80) and loose objects (0x800).
+constexpr u32 kHidingGroups = 0x17u;
+constexpr float kHeadHeight = 0.7f;  // above the middle of the body
+// An object is held about 1 m plus its size from the player. Up to here it is where it belongs, even if something thin,
+// such as a railing, is in between; further away it is stuck behind what hides it.
+constexpr float kHoldReach = 1.5f;
+
+u32 g_checks[3] = {};  // the isTelekinesisable functions that read kObjectCanPickUp
+u32 g_is_visible = 0, g_points = 0;
+HoldPolicy g_hold;
+
+bool uses_pick_up_check(u32 object) {
+    const u32 vtable = mem::r32(object);
+    if (vtable < 0x10000u || !mem::range_mapped(vtable + kVtblIsTelekinesisable, 4)) return false;
+    const u32 check = mem::r32(vtable + kVtblIsTelekinesisable);
+    for (u32 known : g_checks)
+        if (check == known) return true;
+    return false;
+}
+
+// A removable power cell stays held when it slots into its dock, and is pulled out again once the hold point leaves the
+// dock. The game's own check, which soon lets go of it there, is what makes it stay in.
+bool docked(u32 object) {
+    const u32 type = mem::r32(object + kObjectType);
+    return (type == kTypePowerCell || type == kTypeRemovablePowerCell) &&
+           mem::range_mapped(object + kPowerCellDocked, 1) && mem::r8(object + kPowerCellDocked) != 0;
+}
+
+bool clear_line(const objs::Vec3& from, const objs::Vec3& to, u32 object) {
+    const float points[8] = {from.x, from.y, from.z, 0, to.x, to.y, to.z, 0};
+    std::memcpy(mem::host(g_points), points, sizeof points);
+    return (cpu::call(g_is_visible, {input::world(), g_points, g_points + 16, 0, kHidingGroups, object}) & 0xffu) != 0;
+}
+
+// Seen from the middle of the body, as the game does it, or from the head: a console or a railing hides nothing that is
+// held above it.
+bool in_view(u32 player, const objs::Vec3& from, const objs::Vec3& to, u32 object) {
+    if (clear_line(from, to, object)) return true;
+    const objs::Vec3 up = objs::up(player);
+    return clear_line({from.x + up.x * kHeadHeight, from.y + up.y * kHeadHeight, from.z + up.z * kHeadHeight}, to, object);
+}
+
+void on_beam_update(cpu::Ctx& c) {
+    const u32 beam = c.reg(0), object = mem::r32(beam + kBeamTarget), state = mem::r32(beam + kBeamState);
+    const u32 player = input::player();
+    // (kObjectUsable is 0 once the object is broken: the game's own answer stands)
+    if (state < kBeamReaching || state > kBeamHolding || !object || !player || !input::world() ||
+        !mem::range_mapped(object, kObjectRangeSq + 4) || !uses_pick_up_check(object) ||
+        !mem::r8(object + kObjectUsable) || docked(object) || !mem::r32(object + kObjectBody) || !mem::r32(player + kObjectBody)) {
+        g_hold.reset();
+        return;
+    }
+    const objs::Vec3 from = objs::pos(player), to = objs::pos(object);
+    const float dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+    const float distance_sq = dx * dx + dy * dy + dz * dz, reach = kHoldReach + objs::rf(beam + kBeamObjectSize);
+    const bool in_range = distance_sq <= objs::rf(object + kObjectRangeSq);
+    const bool with_player = distance_sq <= reach * reach || (in_range && in_view(player, from, to, object));
+    const bool keep = g_hold.keep(object, int(c.reg(1)), in_range, with_player);
+    mem::w8(object + kObjectCanPickUp, keep ? 1 : 0);
+}
+
+}  // namespace
+
+bool install() {
+    const u32 update = elf::find("_ZN25GameObjectTelekinesisBeam8onUpdateEi");
+    g_is_visible = elf::find("_ZNK9GameWorld14isPointVisibleERK9btVector3S2_PfsP10GameObject");
+    g_checks[0] = elf::find("_ZNK23GameObjectTelekinesable17isTelekinesisableEv");
+    g_checks[1] = elf::find("_ZNK19GameObjectExplosive17isTelekinesisableEv");
+    g_checks[2] = elf::find("_ZNK18GameObjectStompBox17isTelekinesisableEv");
+    const struct {
+        u32 address, offset, word;
+    } guards[] = {
+        {update, 0x1a0ba0, 0xe92d40f0},      // PUSH
+        {update, 0x1a0be0, 0xe59431a8},      // LDR r3, [r4, #0x1a8]   beam state
+        {update, 0x1a0c1c, 0xe5943174},      // LDR r3, [r4, #0x174]   object
+        {update, 0x1a0c2c, 0xe593f05c},      // LDR pc, [r3, #0x5c]    isTelekinesisable
+        {g_checks[0], 0x130500, 0xe5d0021b},  // LDRB r0, [r0, #0x21b]
+        {g_checks[1], 0x1255d4, 0xe5d0021b},
+        {g_checks[2], 0x133bb0, 0xe5d0021b},
+        {g_is_visible, 0x21c7d4, 0xe92d47f0},  // PUSH
+    };
+    for (const auto& g : guards) {
+        const u32 at = mem::ELF_BASE + g.offset;
+        if (!g.address || !mem::range_mapped(at, 4) || mem::r32(at) != g.word) {
+            LOGW("kinesis hold: unsupported library (+%x); objects are dropped as in the original game", g.offset);
+            return false;
+        }
+    }
+    g_points = mem::heap_alloc(32, 16);
+    if (!cpu::hook_entry(update, "GameObjectTelekinesisBeam::onUpdate", on_beam_update)) {
+        LOGW("kinesis hold: could not hook the beam");
+        return false;
+    }
+    LOGI("kinesis hold: held objects stay held while turning");
+    return true;
+}
+
+}  // namespace kinesis_hold

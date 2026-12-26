@@ -111,6 +111,10 @@ Any controller SDL recognises works and can be plugged in or swapped at any time
 
 ## Input state machine and port behaviour
 
+- **Kinesis hold:** a held object stays held while you turn, however fast, and also when a wall stops it. It is let go
+  of when it has been stuck behind a wall or a door for a second, when it breaks, or beyond 15 m. The original game
+  checks in every frame whether the object could be picked up anew and drops it at the first "no", for example when
+  the point 2 m ahead where it is held turns into a wall (`src/kinesis_hold.cpp`).
 - **Kinesis release and throw priority:** releasing a held object calls
   `GameObjectPlayable::abortTelekinesis()` so it drops cleanly without an added launch impulse or
   immediate re-grab. Launching a held object takes priority over fire/stomp/melee/alt-fire and
