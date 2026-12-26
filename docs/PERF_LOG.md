@@ -17,8 +17,11 @@ measured without it.
 ## The test of the settings (F3)
 
 Load a save, go to a place that is slow, make sure nothing can attack, press `F3` and leave the controls alone until the
-text at the bottom says it is done. It goes through 26 combinations, with VSync and the frame rate limit off, and then puts
+text at the bottom says it is done. It goes through 30 combinations, with VSync and the frame rate limit off, and then puts
 your settings back. Some of them look wrong on purpose. Nothing is saved.
+
+"The old way" is how it was up to v1.4.1, to see what the changes since then bring: every shadow drawn right after its
+mesh, and all lights looked at for every pixel. "With lists" is another way to skip lights, slower on desktop GPUs.
 
 Next to the ordinary settings it tries things that tell causes apart:
 
@@ -26,7 +29,6 @@ Next to the ordinary settings it tries things that tell causes apart:
 |---|---|
 | Three picture layers written (against all effects off) | Writing the layers the lighting needs is slow: memory bandwidth |
 | Vignette only | The full-screen copies and the final pass are slow, whatever the effect |
-| Shadows, all drawn together after the scene | Going back and forth between the picture and the shadow map is slow. GPUs of phones and boards like it have to put away and fetch the whole picture each time |
 | Shadows, not drawn into the shadow map | Drawing the shadow map is slow |
 | Shadows, drawn but not looked up | The 16 samples per pixel are slow |
 | Dynamic Lights, 32, 8, none | The loop over the lights in the final pass is slow |

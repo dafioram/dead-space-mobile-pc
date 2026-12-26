@@ -163,7 +163,8 @@ void trace_next_frame();    // debug: log every native draw of the next frame
 // Parts of the picture left out or cut down, to measure what each one costs (perf_probe.cpp). Never saved.
 struct Experiment {
     bool no_draws = false;           // nothing is drawn: what is left is the main thread's work
-    bool shadows_together = false;   // drawn into the shadow map after the scene, not each right after its mesh
+    bool shadows_each = false;       // drawn into the shadow maps right after each mesh, as before v1.4.2, not after the scene
+    int light_loop = 0;              // the final pass's way through the lights: 0 a bit each, 1 all (before v1.4.2), 2 lists
     bool no_shadow_draws = false;    // the shadow map is looked up but not drawn
     bool no_shadow_look_up = false;  // drawn but not looked up
     bool write_normals = false;      // the scene also writes the lighting's layers, with no effect using them

@@ -76,6 +76,8 @@ with no lights: scene ambient x vertex colour. The native shader implements that
   caster is above. That light follows the real ones: each strip light or alarm spotlight near the
   player pushes the shadow away from itself and adds to its strength (eased over ~120 ms); with no
   light near, a faint shadow falls almost straight down. The option level scales the strength. Only with the gameplay camera.
+  Casters are collected while the scene is drawn and go into this map, and into the lights' live tiles, only after it
+  (`draw_casters`): changing the render target in the middle of the scene is very slow on GPUs that draw in tiles.
   Dev: `shadows N debug` tints shadowed pixels red and logs the caster count.
 - **Light shadows** (`light_shadows`, default 0): every light that stays in the world (fixtures, lamps,
   panel glows, fans, beacons) has an identity, a fixed position and a fixed facing. A lamp looks out
@@ -182,7 +184,8 @@ with no lights: scene ambient x vertex colour. The native shader implements that
   are read from the level's lockdown light meshes when a level starts (src/lights.cpp). Every fixture
   the camera can see is lit (within its 30 m view distance and inside the view frustum, up to 96), so
   lights do not switch on as the player approaches. Up to 128 lights at once in total; the shader
-  skips a light for every pixel outside its radius.
+  skips a light for every pixel outside its radius. A grid of 32 x 18 cells (`src/render/light_grid.h`) tells it
+  beforehand which lights can reach a pixel's part of the picture, so it does not even look at the others.
 - **Specular highlights** (`specular`, 0-3, default 2 = Medium): Blinn-Phong shine from the dynamic
   lights. The game has no material data, so brighter, less saturated surfaces (metal, armour plates)
   shine more than dark or strongly coloured ones. Needs Dynamic Lights on.
