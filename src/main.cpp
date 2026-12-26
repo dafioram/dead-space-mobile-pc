@@ -35,6 +35,7 @@
 #include "native_audio.h"
 #include "ng_plus_difficulty.h"
 #include "survival_mode.h"
+#include "survival_save.h"
 #include "unlock_hard.h"
 #include "companion.h"
 #include "console.h"
@@ -489,6 +490,7 @@ int main(int argc, char** argv) {
     }
     save_io::set_profile_root(save_io::utf8_path(data));
     settings::load(data + "/port_settings.ini");
+    survival_save::load(data + "/data/data/com.ea.deadspace/files/var");
     ng_plus_difficulty::set_requested(ng_plus_difficulty::resolve_requested(
         ng_plus_arg, settings::get_or_seed_int(ng_plus_difficulty::kSettingKey, ng_plus_difficulty::kSettingDefault)));
     const auto game_root = save_io::utf8_path(assets).parent_path();

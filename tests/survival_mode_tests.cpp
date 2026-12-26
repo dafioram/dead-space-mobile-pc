@@ -123,20 +123,11 @@ void test_arena_metadata_and_helpers() {
 
 void test_best_results_per_slot() {
     using survival_core::best_key;
-    require(best_key(0, "best_score", 2, false) == "survival_slot_0_endless_best_score_02", "key of an Endless best");
+    require(best_key("best_score", 2, false) == "endless_best_score_02", "key of an Endless best");
     std::set<std::string> keys;
-    for (int slot = 0; slot < survival_core::kSaveSlots; ++slot)
-        for (int arena = 1; arena <= 4; ++arena)
-            for (bool timed : {false, true}) {
-                const std::string key = best_key(slot, "best_score", arena, timed);
-                keys.insert(key);
-                require(key.starts_with(survival_core::best_prefix(slot)), "deleting a slot finds its keys");
-                for (int other = 0; other < survival_core::kSaveSlots; ++other)
-                    require(other == slot || !key.starts_with(survival_core::best_prefix(other)), "and no other slot's");
-            }
-    require(keys.size() == 24, "every slot, arena and mode has a best of its own");
-    for (const char* old : {"survival_best_total_02", "survival_timed_best_total_02", "survival_pending_credits_slot_0"})
-        require(!keys.contains(old) && !std::string(old).starts_with("survival_slot_"), "v1.4's bests and the Credits are left alone");
+    for (int arena = 1; arena <= 4; ++arena)
+        for (bool timed : {false, true}) keys.insert(best_key("best_score", arena, timed));
+    require(keys.size() == 8, "every arena and mode has a best of its own");
     require(survival_core::slot_for_bests(2) == 2 && survival_core::slot_for_bests(-1) == 0 && survival_core::slot_for_bests(3) == 0,
             "a run without a slot counts for the first");
 }

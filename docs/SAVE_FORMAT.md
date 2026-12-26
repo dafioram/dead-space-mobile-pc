@@ -14,11 +14,17 @@ build their own databases.
 | `AchievementsSave.sb` | Lifetime statistics, 40 achievement flags and one record per level (22, or 26 with the iPad Survival arenas). No slot number: profile-wide. |
 | `NN_LevelSave.sb` | The state at the start of a level (`savetype` is `new_level`). `NN` is the slot, 00..02. |
 | `NN_CheckpointSave.sb` | The state at the last checkpoint (`savetype` is `checkpoint`); adds the actor and objective records. |
+| `NN_SurvivalSave.ini` | Written by the port, as text: the slot's best Survival results and the Credits waiting for its Story. |
 
 `settings.sb` has `profile_index`, `profile_active` and `profile00_active`, `profile01_active`, `profile02_active`;
 the game library has matching `Settings::setProfileActive`, `isProfileActive`, `setProfileIndex`, `clearProfile`.
 Slots 01 and 02 have not been seen yet. The port writes `NAME.bak` (the previous version) before replacing a file, which makes
 a free before/after pair: `python tools/sbin.py diff NN_LevelSave.sb`.
+
+`NN_SurvivalSave.ini` stands in for the iPad's `NN_SurvivalSave.sb`, which the Android library has no code for. Only
+`src/survival_save.cpp` knows the file, so that is the place to change when the port writes the iPad's format. Up to v1.4.1 the
+values were in `port_settings.ini`; each start takes over what it finds there (the better result; Credits are added once).
+Deleting a slot in the game empties its file.
 
 ## Container (SBIN version 2) - sure
 

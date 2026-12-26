@@ -33,6 +33,7 @@
 #include "objects.h"
 #include "settings.h"
 #include "survival_mode_core.h"
+#include "survival_save.h"
 
 namespace survival {
 
@@ -192,7 +193,6 @@ constexpr u32 kWeaponIndexPlasmaCutter = 0u;
 constexpr u32 kMaxWeaponIndex = 4u;
 constexpr u32 kItemStructSize = 0x10u;
 constexpr u32 kMaxInventoryCredits = 999999999u;
-constexpr int kMaxPendingSurvivalCredits = 999999999;
 constexpr int kStoryCreditToastMs = 4000;
 constexpr u32 kTweaksMinUpdateRangeOffset = 0x374u;
 constexpr u32 kTweaksMaxEnemiesOffset = 0x1068u;
@@ -448,7 +448,7 @@ std::vector<u8> read_host_file(const std::string& path) {
 }
 
 int get_best(int slot, const char* metric, int arena_num, bool timed) {
-    return settings::get_int(survival_core::best_key(slot, metric, arena_num, timed), 0);
+    return survival_save::get(slot, survival_core::best_key(metric, arena_num, timed));
 }
 int get_best_time_sec(int slot, int arena_num) { return get_best(slot, "best_time", arena_num, false); }
 int get_best_score(int slot, int arena_num, bool timed) { return get_best(slot, "best_score", arena_num, timed); }
@@ -460,7 +460,7 @@ void save_personal_bests_locked() {
     const bool timed = g_sched.is_timed();
     const auto keep_best = [&](const char* metric, int value) {
         if (value <= get_best(g_bests_slot, metric, g_active_arena_num, timed)) return;
-        settings::set_int(survival_core::best_key(g_bests_slot, metric, g_active_arena_num, timed), value);
+        survival_save::set(g_bests_slot, survival_core::best_key(metric, g_active_arena_num, timed), value);
     };
     if (!timed) keep_best("best_time", int(g_sched.elapsed_ms() / 1000u));
     keep_best("best_kills", g_sched.kills());
@@ -475,19 +475,15 @@ int menu_slot() {
     return survival_core::slot_for_bests(g_selected_profile_slot);
 }
 
-std::string pending_credits_key(int slot) {
-    return "survival_pending_credits_slot_" + std::to_string(slot);
-}
-
 int get_pending_survival_credits(int slot) {
     if (slot < 0 || slot >= kProfileSlotCount) return 0;
-    return std::max(0, settings::get_int(pending_credits_key(slot), 0));
+    return std::max(0, survival_save::get(slot, survival_save::kCredits));
 }
 
 void clear_pending_survival_credits(int slot) {
     if (slot < 0 || slot >= kProfileSlotCount) return;
     if (get_pending_survival_credits(slot) != 0) {
-        settings::set_int(pending_credits_key(slot), 0);
+        survival_save::set(slot, survival_save::kCredits, 0);
     }
 }
 
@@ -495,8 +491,8 @@ int add_pending_survival_credits(int slot, int delta) {
     if (slot < 0 || slot >= kProfileSlotCount || delta <= 0) return get_pending_survival_credits(slot);
     const int cur = get_pending_survival_credits(slot);
     const int next =
-        int(std::min<std::int64_t>(kMaxPendingSurvivalCredits, std::int64_t(cur) + std::int64_t(delta)));
-    settings::set_int(pending_credits_key(slot), next);
+        int(std::min<std::int64_t>(survival_save::kMaxCredits, std::int64_t(cur) + std::int64_t(delta)));
+    survival_save::set(slot, survival_save::kCredits, next);
     return next;
 }
 
@@ -1350,11 +1346,10 @@ void on_settings_clear_profile(cpu::Ctx& c) {
     const int slot = int(c.reg(1));
     if (slot >= 0 && slot < kProfileSlotCount) {
         const int pending = get_pending_survival_credits(slot);
-        clear_pending_survival_credits(slot);
+        survival_save::clear(slot);
         if (pending > 0) {
             LOGI("[survival] cleared %d pending Survival credits for deleted profile slot %d", pending, slot);
         }
-        settings::erase_prefix(survival_core::best_prefix(slot));
     }
 }
 

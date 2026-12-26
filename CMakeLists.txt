@@ -51,6 +51,7 @@ add_executable(deadspace
     src/sha256.cpp
     src/asset_file.cpp
     src/settings.cpp
+    src/survival_save.cpp
     src/temporary_profile.cpp
     src/save_lifecycle.cpp
     src/crash.cpp

@@ -1,0 +1,154 @@
+// The results and Credits Survival keeps for each save slot, and taking them over from port_settings.ini.
+#include "survival_save.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+#include "save_io.h"
+#include "settings.h"
+
+namespace fs = std::filesystem;
+using survival_save::get;
+using survival_save::kCredits;
+
+namespace {
+
+#define CHECK(x)                                                         \
+    do {                                                                 \
+        if (!(x)) {                                                      \
+            std::fprintf(stderr, "FAILED %s:%d: %s\n", __FILE__, __LINE__, #x); \
+            std::exit(1);                                                \
+        }                                                                \
+    } while (0)
+
+const std::string kScore = "endless_best_score_01", kTimed = "timed_best_combo_04";
+
+struct Profile {
+    fs::path root, var;
+    explicit Profile(const char* name) {
+        root = fs::temp_directory_path() / fs::path(u8"deadspace-surviv\u00e4l-save-" + std::u8string(name, name + std::strlen(name)));
+        fs::remove_all(root);
+        fs::create_directories(root);
+        var = root / "data/data/com.ea.deadspace/files/var";
+    }
+    ~Profile() {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+    fs::path ini() const { return root / "port_settings.ini"; }
+    fs::path file(int slot) const { return var / ("0" + std::to_string(slot) + "_SurvivalSave.ini"); }
+    void start() const {
+        save_io::set_profile_root(root);
+        settings::load(save_io::path_utf8(ini()));
+        survival_save::load(save_io::path_utf8(var));
+    }
+    static void put(const fs::path& p, const std::string& text) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << text;
+    }
+    static std::string text(const fs::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return {std::istreambuf_iterator<char>(f), {}};
+    }
+};
+bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+void test_slots_are_separate_and_survive_a_restart() {
+    Profile p("slots");
+    p.start();
+    CHECK(get(0, kScore) == 0 && get(-1, kScore) == 0 && get(3, kScore) == 0);
+    CHECK(!fs::exists(p.var) && !fs::exists(p.ini()));  // nothing to keep yet
+    survival_save::set(0, kScore, 100), survival_save::set(2, kScore, 300), survival_save::set(2, kCredits, 42);
+    survival_save::set(3, kScore, 1);  // no such slot
+    p.start();
+    CHECK(get(0, kScore) == 100 && get(1, kScore) == 0 && get(2, kScore) == 300 && get(2, kCredits) == 42);
+    CHECK(!fs::exists(p.file(1)) && !fs::exists(p.ini()));
+    survival_save::clear(1), survival_save::clear(2);
+    CHECK(!fs::exists(p.file(1)));
+    p.start();
+    CHECK(get(0, kScore) == 100 && get(2, kScore) == 0 && get(2, kCredits) == 0);
+}
+
+void test_resetting_the_settings_keeps_them() {
+    Profile p("reset");
+    Profile::put(p.ini(), "bloom = 1\nsurvival_slot_0_endless_best_score_01 = 77\n");
+    p.start();
+    fs::remove(p.ini());
+    p.start();
+    CHECK(get(0, kScore) == 77);
+}
+
+void test_take_over() {
+    Profile p("take-over");
+    Profile::put(p.ini(),
+                 "bloom = 1\nsurvival_best_total_01 = 9999\nsurvival_pending_credits_slot_0 = 343\nsurvival_pending_credits_slot_1 = 0\n"
+                 "survival_slot_0_endless_best_score_01 = 500\nsurvival_slot_2_timed_best_combo_04 = 12\n");
+    p.start();
+    CHECK(get(0, kScore) == 500 && get(0, kCredits) == 343 && get(2, kTimed) == 12 && get(1, kCredits) == 0);
+    std::string ini = Profile::text(p.ini());
+    CHECK(has(ini, "bloom = 1") && has(ini, "survival_best_total_01") && !has(ini, "survival_slot_") && !has(ini, "credits_slot_0"));
+    CHECK(!has(Profile::text(p.file(0)), "credits_moved") && !fs::exists(p.file(1)));
+    p.start();
+    CHECK(get(0, kCredits) == 343);
+
+    // the Credits are paid; then an older version is played, which has its own, and even the same number again
+    survival_save::set(0, kCredits, 0);
+    Profile::put(p.ini(), "survival_pending_credits_slot_0 = 343\nsurvival_slot_0_endless_best_score_01 = 400\nsurvival_slot_0_timed_best_combo_04 = 3\n");
+    p.start();
+    CHECK(get(0, kCredits) == 343 && get(0, kScore) == 500 && get(0, kTimed) == 3);
+    Profile::put(p.ini(), "survival_pending_credits_slot_0 = 7\nsurvival_slot_0_endless_best_score_01 = 600\n");
+    p.start();
+    CHECK(get(0, kCredits) == 350 && get(0, kScore) == 600);
+}
+
+void test_interrupted_take_over_never_pays_twice() {
+    Profile p("interrupted");
+    const std::string old = "survival_pending_credits_slot_0 = 343\nsurvival_slot_0_endless_best_score_01 = 500\n";
+    // the save folder was written, port_settings.ini not
+    Profile::put(p.file(0), "# x\ncredits = 343\ncredits_moved = 343\nendless_best_score_01 = 500\n");
+    Profile::put(p.ini(), old);
+    p.start();
+    CHECK(get(0, kCredits) == 343 && get(0, kScore) == 500);
+    CHECK(!has(Profile::text(p.ini()), "credits_slot_0") && !has(Profile::text(p.file(0)), "credits_moved"));
+
+    // the save folder cannot be written: nothing is lost, and the next start does it
+    Profile q("no-write");
+    Profile::put(q.ini(), old);
+    save_io::Faults faults;
+    faults.write_error = true;
+    save_io::test_faults(&faults);
+    q.start();
+    save_io::test_faults(nullptr);
+    CHECK(get(0, kCredits) == 343 && has(Profile::text(q.ini()), "credits_slot_0 = 343") && !fs::exists(q.file(0)));
+    survival_save::set(0, kCredits, 0);  // paid to the Story in the same session
+    q.start();
+    CHECK(get(0, kCredits) == 0 && get(0, kScore) == 500 && !has(Profile::text(q.ini()), "credits_slot_0"));
+}
+
+void test_damaged_file() {
+    Profile p("damaged");
+    Profile::put(p.file(0), "\r\n# text\r\nendless_best_score_01 = 8\r\nno number = x\ncredits 5\ntimed_best_combo_04 = 99999999999999\n");
+    p.start();
+    CHECK(get(0, kScore) == 8 && get(0, kCredits) == 0);
+    Profile q("not-a-file");
+    fs::create_directories(q.file(0));
+    q.start();
+    survival_save::set(0, kScore, 5);
+    CHECK(get(0, kScore) == 5 && fs::is_directory(q.file(0)));
+}
+
+}  // namespace
+
+int main() {
+    test_slots_are_separate_and_survive_a_restart();
+    test_resetting_the_settings_keeps_them();
+    test_take_over();
+    test_interrupted_take_over_never_pays_twice();
+    test_damaged_file();
+    std::puts("survival_save tests passed");
+}

@@ -193,6 +193,11 @@ target_include_directories(profile_folder_tests PRIVATE ../src)
 target_link_libraries(profile_folder_tests PRIVATE profile_io)
 add_test(NAME profile_folder COMMAND profile_folder_tests)
 
+add_executable(survival_save_tests survival_save_tests.cpp ../src/survival_save.cpp ../src/settings.cpp ../src/log.cpp)
+target_include_directories(survival_save_tests PRIVATE ../src)
+target_link_libraries(survival_save_tests PRIVATE profile_io)
+add_test(NAME survival_save COMMAND survival_save_tests)
+
 add_executable(rig_credits_tests rig_credits_tests.cpp ../src/rig_credits_layout.cpp ../src/sbin.cpp)
 target_include_directories(rig_credits_tests PRIVATE ../src)
 add_test(NAME rig_credits COMMAND rig_credits_tests)
