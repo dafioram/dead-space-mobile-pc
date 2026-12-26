@@ -12,6 +12,17 @@
 #include <thread>
 #include <vector>
 
+// The performance log needs SDL and GL. It is off here, and cpu.cpp then never calls it.
+#include "../src/perf_probe.h"
+namespace perf {
+bool g_on = false;
+void count(Count, std::uint64_t) {}
+void CallZone::call_enter(std::uint32_t) {}
+void CallZone::call_leave() {}
+void GameZone::game_enter() {}
+void GameZone::game_leave() {}
+}  // namespace perf
+
 namespace cpu {
 std::string symbolize(u32) { return "synthetic"; }
 }  // namespace cpu

@@ -23,6 +23,8 @@
 #include "config.h"
 #include "crash.h"
 #include "drop_in_import.h"
+#include "objects.h"
+#include "perf_probe.h"
 #include "profile_folder.h"
 #include "settings.h"
 #include "temporary_profile.h"
@@ -293,6 +295,7 @@ int main(int argc, char** argv) {
             g_config.fullscreen = true;
             explicit_fullscreen = true;
         }
+        else if (a == "--perf") perf::g_on = true;
         else if (a == "--windowed") {
             g_config.fullscreen = false;
             explicit_fullscreen = false;
@@ -727,7 +730,24 @@ int main(int argc, char** argv) {
         float sx = lw ? float(win_w) / lw : 1, sy = lh ? float(win_h) / lh : 1;
         return hle::present_map(win_w, win_h, x * sx, y * sy, gx, gy);
     };
+    if (perf::on()) {
+        perf::Host host;
+        host.place = [] {
+            std::string level = patches::current_level();
+            char at[96] = "no player";
+            if (const unsigned player = input::player()) {
+                const objs::Vec3 p = objs::pos(player), f = objs::facing(player);
+                std::snprintf(at, sizeof at, "at %.1f %.1f %.1f facing %.2f %.2f", p.x, p.y, p.z, f.x, f.z);
+            }
+            return (level.empty() ? "no level" : level) + " " + at + (input::controls_active() ? "" : ", menu or cutscene");
+        };
+        host.call_name = [](std::uint32_t n) { return cpu::hle_name_at(mem::STUB_BASE + n * 8); };
+        host.width = g_config.screen_w;
+        host.height = g_config.screen_h;
+        perf::start(host, logfile + ".frames.csv");
+    }
     while (!g_quit) {
+        perf::frame();
         SDL_GL_GetDrawableSize(win, &win_w, &win_h);
         run_script(frames + 1);
         dev::frame();
@@ -747,6 +767,7 @@ int main(int argc, char** argv) {
             if (companion::event(e)) continue;
             // With a second window open, SDL sends no SDL_QUIT when this one is closed.
             if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE) g_quit = true;
+            if (perf::event(e)) continue;
             if (console::event(e)) continue;
             if (survival::event(e)) continue;
             // loading screen "press any key to continue": any key or mouse button taps where the game waits for
@@ -861,7 +882,11 @@ int main(int argc, char** argv) {
             }
             if (t.frame + u64(t.hold) == f) send_touch(g_touch.up, 0, t.x + t.dx, t.y + t.dy);
         }
-        input::frame(win);
+        {
+            perf::Zone zone(perf::kInput);
+            input::frame(win);
+        }
+        perf::before_game();
         hle::present_begin();
         if (gl_trace_frame && frames + 1 == gl_trace_frame) {
             cpu::set_gl_trace(true);
@@ -870,7 +895,10 @@ int main(int argc, char** argv) {
         render::begin_frame();
         native(kRenderer, "NativeOnDrawFrame", "()V", renderer);
         render::end_frame();
+        perf::pass("overlay and window");
+        if (perf::on()) perf::enter(perf::kAfterGame);
         survival::game_frame(input::world(), input::player());
+        if (perf::on()) perf::leave();
         if (gl_trace_frame && frames + 1 == gl_trace_frame) cpu::set_gl_trace(false);
         // skipping a cinematic: run extra game frames per displayed frame, without vsync
         static bool ff_vsync_off = false;
@@ -940,10 +968,14 @@ int main(int argc, char** argv) {
                 hle::overlay_text(x, y, px, txt, 0xffe060ffu);
             }
         }
-        survival::draw(g_config.screen_w, g_config.screen_h);
-        console::draw(g_config.screen_w, g_config.screen_h);
-        menu_nav::frame(input::controls_active());
-        hle::overlay_draw();  // debug overlays queued during the game frame
+        {
+            perf::Zone zone(perf::kOverlay);
+            survival::draw(g_config.screen_w, g_config.screen_h);
+            console::draw(g_config.screen_w, g_config.screen_h);
+            menu_nav::frame(input::controls_active());
+            perf::draw(g_config.screen_w, g_config.screen_h);
+            hle::overlay_draw();  // debug overlays queued during the game frame
+        }
         ++frames;
         for (u64 f : shot_frames)
             if (f == frames) {
@@ -961,15 +993,28 @@ int main(int argc, char** argv) {
 #endif
         SDL_GL_GetDrawableSize(win, &win_w, &win_h);
         if (win_w > 0 && win_h > 0) {
-            hle::present_end(win_w, win_h);
-            SDL_GL_SwapWindow(win);
+            {
+                perf::Zone zone(perf::kPresent);
+                hle::present_end(win_w, win_h);
+            }
+            perf::before_swap();
+            {
+                perf::Zone zone(perf::kSwap);
+                SDL_GL_SwapWindow(win);
+            }
+            perf::Zone zone(perf::kGpuWait);
             render::frame_sync();
+        } else {
+            perf::before_swap();
         }
-        companion::frame();
+        {
+            perf::Zone zone(perf::kCompanion);
+            companion::frame();
+        }
         if (frames % 600 == 0) LOGD("frame %llu", (unsigned long long)frames);
         if (exit_frame && frames >= exit_frame) g_quit = true;
 
-        const int fps_limit = fps_arg >= 0 ? fps_arg : settings::get_int("fps_limit", 60);  // 0 = unlimited
+        const int fps_limit = perf::uncapped() ? 0 : fps_arg >= 0 ? fps_arg : settings::get_int("fps_limit", 60);  // 0 = unlimited
         const int swap_interval = SDL_GL_GetSwapInterval();
         const bool ff_or_turbo = input::fast_forwarding() || dev::turbo() != 0;
         const frame_pacer::PolicyInput pace_in{
@@ -996,6 +1041,7 @@ int main(int argc, char** argv) {
                      fps_limit, swap_interval, display_refresh_hz);
             }
         }
+        perf::Zone pacing(perf::kPace);
         if (sw_pace) {  // the game was built for phone frame rates
             const u64 freq = SDL_GetPerformanceFrequency();
             const auto plan = sw_pacer.step(SDL_GetPerformanceCounter(), freq, fps_limit);
@@ -1009,6 +1055,7 @@ int main(int argc, char** argv) {
     }
 
     LOGI("shutting down");
+    perf::stop();
     g_quit = true;
     native(kActivity, "NativeOnPause", "()V", act);
     native(kActivity, "NativeOnStop", "()V", act);

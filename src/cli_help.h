@@ -62,6 +62,9 @@ Display and graphics:
 Logging:
   -v, --verbose             Verbose logging.
   --log FILE                Main log destination (default: beside executable).
+  --perf                    Log in detail what the time of each frame goes to, and
+                             write FILE.frames.csv beside the log. F2: mark, F3: test
+                             the graphics settings one by one. See docs/PERF_LOG.md.
   --trace-input             Trace native player/HUD input events.
   --trace-jni               Trace JNI lookups and Java method calls.
 

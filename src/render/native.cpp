@@ -22,6 +22,7 @@
 #include "config.h"
 #include "hle/gles.h"
 #include "log.h"
+#include "perf_probe.h"
 #include "lights.h"
 #include "texpack.h"
 
@@ -386,6 +387,7 @@ void main() {
 )";
 
 GLuint compile(GLenum type, const char* src) {
+    perf::add(perf::kShaders);
     GLuint s = p_glCreateShader(type);
     const std::string prepared = core_profile::prepare_shader_source(src, g_core_profile);
     const char* ptr = prepared.c_str();
@@ -480,6 +482,7 @@ int g_bakes_present = 0, g_bakes_pending = 0, g_bakes_drawn = 0;  // last frame 
 double g_ms_scan = 0, g_ms_open = 0, g_ms_bake = 0, g_ms_upload = 0, g_ms_cache = 0;
 int g_n_scan = 0, g_n_open = 0;
 bool g_perf_log = false;
+Experiment g_x;
 struct StopWatch {
     double& acc;
     Uint64 t0 = SDL_GetPerformanceCounter();
@@ -599,9 +602,20 @@ void set_default_draw_buffers(int mode) {
     g_default_fbo_drawbufs = mode;
 }
 
+// Experiment::shadows_together: the shadow casters of this frame so far. Their vertices are still in the buffers.
+struct LateShadow {
+    GLenum mode;
+    GLsizei count;
+    size_t vertices, indices;  // offsets
+    Mat4 to_light;
+};
+std::vector<LateShadow> g_late_shadows;
+void draw_late_shadows();
+
 bool stream_upload(GLenum target, GLuint buf, stream_ring::Ring& ring, const void* data, size_t bytes, size_t& out_offset) {
     const stream_ring::Allocation alloc = ring.allocate(bytes);
     out_offset = alloc.offset;
+    if (alloc.orphan) draw_late_shadows();  // (the buffer starts over: now or never)
     p_glBindBuffer(target, buf);
     if (alloc.orphan) {
         p_glBufferData(target, GLsizeiptr(alloc.capacity), nullptr, GL_STREAM_DRAW);
@@ -765,6 +779,12 @@ void apply_state() {
 
 void upload_and_draw(GLenum mode, const std::vector<u16>& idx) {
     if (g_context_lost || g_verts.empty() || idx.empty()) return;
+    perf::Zone zone(perf::kDraw);
+    perf::add(perf::kDraws);
+    perf::add(perf::kTriangles, idx.size() / 3);
+    perf::add(perf::kVertices, g_verts.size() / kStride);
+    perf::add(perf::kBufferBytes, g_verts.size() * sizeof(float) + idx.size() * sizeof(u16));
+    if (g_gbuf_draw) perf::add(perf::kSceneDraws);
     p_glBindVertexArray(g_vao);
     size_t voff = 0, ioff = 0;
     if (!stream_upload(GL_ARRAY_BUFFER, g_vbo, g_vbo_ring, g_verts.data(), g_verts.size() * sizeof(float), voff) ||
@@ -796,8 +816,10 @@ void upload_and_draw(GLenum mode, const std::vector<u16>& idx) {
         if (GLuint(fb) == hle::g_default_fbo) set_default_draw_buffers(1);
     }
     const void* idx_ptr = reinterpret_cast<const void*>(ioff);
-    glDrawElements(mode, GLsizei(idx.size()), GL_UNSIGNED_SHORT, idx_ptr);
-    if (g_shadow_draw) shadow_pass(mode, GLsizei(idx.size()), idx_ptr);
+    if (!g_x.no_draws) glDrawElements(mode, GLsizei(idx.size()), GL_UNSIGNED_SHORT, idx_ptr);
+    if (g_shadow_draw && g_x.no_shadow_draws) g_shadow_cleared = true;
+    else if (g_shadow_draw && g_x.shadows_together) g_late_shadows.push_back({mode, GLsizei(idx.size()), voff, ioff, g_light_from_eye * g_mv.top()});
+    else if (g_shadow_draw) shadow_pass(mode, GLsizei(idx.size()), idx_ptr);
     if (g_gbuf_draw && g_ntiles > 0 && mode == GL_TRIANGLES) tile_pass(mode, GLsizei(idx.size()), idx_ptr);
     if (g_samplers_ok) {
         p_glBindSampler(0, 0);
@@ -1694,6 +1716,7 @@ void cache_post_uniforms() {
 }
 
 void post_pass(GLuint prog, const Target& dst, GLuint src, float ux, float uy, GLint u_src, GLint u_param) {
+    perf::add(perf::kPostPasses);
     p_glBindFramebuffer(GL_FRAMEBUFFER, dst.fbo);
     glViewport(0, 0, dst.w, dst.h);
     p_glUseProgram(prog);
@@ -1804,6 +1827,7 @@ void do_reload_shaders() {
 
 void run_post() {
     if (g_context_lost) { g_post_done = true; return; }
+    perf::Zone zone(perf::kPost);
     if (!g_reload_path.empty()) do_reload_shaders();
     g_post_done = true;
     GLint fb = 0;
@@ -1811,6 +1835,13 @@ void run_post() {
     if (GLuint(fb) != hle::g_default_fbo) return;  // the game is drawing into a target of its own
     GLint vp[4];
     glGetIntegerv(GL_VIEWPORT, vp);
+    if (g_x.no_draws) return;
+    if (!g_late_shadows.empty()) {
+        perf::pass("shadow map");
+        draw_late_shadows();
+        p_glBindVertexArray(0);
+        p_glBindBuffer(GL_ARRAY_BUFFER, 0);
+    }
     bool ready = post_init();
     if (ready) {
         glDisable(GL_SCISSOR_TEST);
@@ -1829,6 +1860,8 @@ void run_post() {
         if (g_samplers_ok)
             for (int u = 0; u < 14; u++) p_glBindSampler(GLuint(u), 0);
         // scene copy (resolves MSAA)
+        perf::pass("scene copies");
+        perf::add(perf::kCopies);
         p_glBindFramebuffer(GL_READ_FRAMEBUFFER, hle::g_default_fbo);
         p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scene.fbo);
         Mat4 inv_proj;
@@ -1840,15 +1873,19 @@ void run_post() {
             g_frame_lights = g_spots;  // the lights fixed at the start of the frame (with their shadow tiles) first
             lights::eye_space(g_frame_lights, g_shadow_frame > 0 ? g_view.m : nullptr);
         }
-        if (g_frame_lights.size() > 128) g_frame_lights.resize(128);
+        if (g_frame_lights.size() > size_t(g_x.max_lights)) g_frame_lights.resize(size_t(g_x.max_lights));
+        perf::add(perf::kLights, g_frame_lights.size());
+        perf::add(perf::kFog, u64(g_veil_draws));
         bool shadows = g_shadows > 0 && g_shadow_cleared && have_proj && have_nrm;
         p_glBlitFramebuffer(0, 0, g_scene.w, g_scene.h, 0, 0, g_scene.w, g_scene.h,
                             GL_COLOR_BUFFER_BIT | (ao || shadows || !g_frame_lights.empty() ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
         if (have_nrm) {  // resolved copy of the normal target
+            perf::add(perf::kCopies);
             glReadBuffer(GL_COLOR_ATTACHMENT0 + 1);
             p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_nrm.fbo);
             p_glBlitFramebuffer(0, 0, g_nrm.w, g_nrm.h, 0, 0, g_nrm.w, g_nrm.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
             if (hle::g_veil_target && (g_veil_draws > 0 || g_specmap_draws > 0)) {  // fog coverage and authored specular map
+                perf::add(perf::kCopies);
                 glReadBuffer(GL_COLOR_ATTACHMENT0 + 2);
                 p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_veil.fbo);
                 p_glBlitFramebuffer(0, 0, g_veil.w, g_veil.h, 0, 0, g_veil.w, g_veil.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
@@ -1856,6 +1893,7 @@ void run_post() {
             glReadBuffer(GL_COLOR_ATTACHMENT0);
         }
         p_glBindVertexArray(g_post_vao);
+        perf::pass("brightness");
         {  // full-frame box-averaged scene brightness, temporally smoothed to prevent sprint pumping
             GLuint src_tex = g_scene.tex;
             for (Target& to : g_av) {
@@ -1886,6 +1924,7 @@ void run_post() {
         static const float kAoStrength[4] = {0.0f, 0.55f, 0.8f, 1.0f}, kAoRadius[4] = {0.0f, 0.35f, 0.45f, 0.55f};
         static const int kAoSamples[4] = {0, 8, 12, 16};
         if (ao) {
+            perf::pass("ambient occlusion");
             static bool logged = false;
             if (!logged) {
                 logged = true;
@@ -1916,6 +1955,7 @@ void run_post() {
             post_pass(g_p_aoblur, g_aoa, g_aob.tex, 0.0f, 1.0f / g_aoa.h, g_post_u.aoblur_src, g_post_u.aoblur_dir);
         }
         if (g_bloom > 0) {
+            perf::pass("bloom");
             post_pass(g_p_bright, g_ba[0], g_scene.tex, 1.0f / g_scene.w, 1.0f / g_scene.h, g_post_u.bright_src, g_post_u.bright_px);
             for (int i = 0; i < 3; i++) {
                 if (i > 0) post_pass(g_p_down, g_ba[i], g_ba[i - 1].tex, 1.0f / g_ba[i - 1].w, 1.0f / g_ba[i - 1].h, g_post_u.down_src, g_post_u.down_px);
@@ -1924,6 +1964,8 @@ void run_post() {
             }
         }
         // composite back into the game framebuffer
+        perf::pass("final pass (lights, shadows)");
+        perf::add(perf::kPostPasses);
         static const float kSharp[4] = {0.0f, 0.12f, 0.25f, 0.45f}, kBloom[4] = {0.0f, 0.20f, 0.40f, 0.65f};
         p_glBindFramebuffer(GL_FRAMEBUFFER, hle::g_default_fbo);
         set_default_draw_buffers(1);
@@ -1962,7 +2004,7 @@ void run_post() {
             }
             p_glUniform1f(g_post_u.fin_env, g_lights > 0 && have_nrm ? kEnv[g_env_light] : 1.0f);
             static const float kShadow[4] = {0.0f, 0.4f, 0.6f, 0.8f};  // at full light; scaled by g_shadow_opacity
-            p_glUniform1f(g_post_u.fin_shs, shadows ? std::min(0.85f, kShadow[g_shadows] * g_shadow_opacity) : 0.0f);
+            p_glUniform1f(g_post_u.fin_shs, shadows && !g_x.no_shadow_look_up ? std::min(0.85f, kShadow[g_shadows] * g_shadow_opacity) : 0.0f);
             if (shadows) {
                 p_glUniformMatrix4fv(g_post_u.fin_shmat, 1, GL_FALSE, g_light_from_eye.m);
                 { const float up4[4] = {g_up_eye[0], g_up_eye[1], g_up_eye[2], 0.0f}; p_glUniform4fv(g_post_u.fin_upe, 1, up4); }
@@ -2002,7 +2044,13 @@ void run_post() {
         }
         p_glUniform1f(g_post_u.fin_vignette, g_vignette ? 0.55f : 0.0f);
         p_glUniform1i(g_post_u.fin_nrmdebug, g_normals_debug && have_nrm ? 1 : 0);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
+        if (g_x.quarter_final) {
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(g_scene.w / 4, g_scene.h / 4, g_scene.w / 2, g_scene.h / 2);
+        }
+        if (!g_x.no_draws) glDrawArrays(GL_TRIANGLES, 0, 3);
+        if (g_x.quarter_final) glDisable(GL_SCISSOR_TEST);
+        perf::pass("HUD");
         p_glBindVertexArray(0);
         p_glUseProgram(0);
     }
@@ -3315,12 +3363,14 @@ void draw_still_scene(const Tile& t) {
     p_glUniformMatrix4fv(loc, 1, GL_FALSE, t.w2c.m);
     for (const SMesh& m : g_smesh) {
         if (m.dead || !box_in_reach(m.lo, m.hi, t.pos, t.radius + 1.0f)) continue;
-        glDrawElements(GL_TRIANGLES, GLsizei(m.count), GL_UNSIGNED_INT, reinterpret_cast<const void*>(uintptr_t(m.first) * 4));
+        if (!g_x.no_draws) glDrawElements(GL_TRIANGLES, GLsizei(m.count), GL_UNSIGNED_INT, reinterpret_cast<const void*>(uintptr_t(m.first) * 4));
+        perf::add(perf::kStillDraws);
         g_static_draws++;
     }
 }
 
 void assign_tiles() {
+    if (g_x.no_draws) return;
     if (!g_gbuf_ok || !p_glClearBufferfv || !g_atlas_fbo || !g_satlas_fbo) return;
     const u32 now = SDL_GetTicks();
     auto dist = [](const float* a, const float* b) { return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])); };
@@ -3441,6 +3491,9 @@ void assign_tiles() {
     g_ntiles = kTiles;
 
     // 4. Draw. Kept maps first: the stale ones in view, nearest the player first, a few per frame.
+    perf::Zone zone(perf::kLightMaps);
+    perf::pass("light maps");
+    perf::add(perf::kTargetSwitches);
     GLint fb = 0, vp[4], act = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
     glGetIntegerv(GL_VIEWPORT, vp);
@@ -3495,6 +3548,7 @@ void assign_tiles() {
             glScissor(vx, vy, g_bake_size, g_bake_size);
             p_glClearBufferfv(GL_DEPTH, 0, &one);
             draw_still_scene(k);
+            perf::add(perf::kMapsDrawn);
             k.dirty = false;
             if (!k.baked) k.baked = true, k.born_ms = now;
             g_static_redraws++;
@@ -3539,12 +3593,15 @@ void assign_tiles() {
     p_glUseProgram(0);
     p_glBindFramebuffer(GL_FRAMEBUFFER, GLuint(fb));
     glViewport(vp[0], vp[1], vp[2], vp[3]);
+    perf::pass("scene");
 }
 
 // Draws the mesh that upload_and_draw has just drawn into the shadow maps of the lights it can block:
 // only what moves, or what is not part of the kept still scene yet.
 void tile_pass(GLenum mode, GLsizei count, const void* idx_ptr) {
     if (!g_mesh_moves && g_mesh_cached) return;
+    perf::Zone zone(perf::kShadowDraw);
+    perf::add(perf::kTargetSwitches);
     GLint fb = 0, vp[4];
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
     glGetIntegerv(GL_VIEWPORT, vp);
@@ -3566,8 +3623,9 @@ void tile_pass(GLenum mode, GLsizei count, const void* idx_ptr) {
         glViewport((t % 4) * g_tile_size, (t / 4) * g_tile_size, g_tile_size, g_tile_size);
         Mat4 m = g_tile_from_eye[t] * g_mv.top();
         p_glUniformMatrix4fv(u_mvp, 1, GL_FALSE, m.m);
-        glDrawElements(mode, count, GL_UNSIGNED_SHORT, idx_ptr);
+        if (!g_x.no_draws) glDrawElements(mode, count, GL_UNSIGNED_SHORT, idx_ptr);
         g_tile_draws++;
+        perf::add(perf::kTileDraws);
     }
     p_glBindFramebuffer(GL_FRAMEBUFFER, GLuint(fb));
     glViewport(vp[0], vp[1], vp[2], vp[3]);
@@ -3576,6 +3634,9 @@ void tile_pass(GLenum mode, GLsizei count, const void* idx_ptr) {
 
 // Second draw of the mesh that upload_and_draw has just drawn, into the shadow map.
 void shadow_pass(GLenum mode, GLsizei count, const void* idx_ptr) {
+    perf::Zone zone(perf::kShadowDraw);
+    perf::add(perf::kTargetSwitches);
+    perf::add(perf::kShadowDraws);
     GLint fb = 0, vp[4];
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
     glGetIntegerv(GL_VIEWPORT, vp);
@@ -3599,10 +3660,55 @@ void shadow_pass(GLenum mode, GLsizei count, const void* idx_ptr) {
     p_glUniform1i(u_revz, 0);
     p_glUniform1i(u_gbuf, 0);
     p_glUniform1i(u_fog, 0);
-    glDrawElements(mode, count, GL_UNSIGNED_SHORT, idx_ptr);
+    if (!g_x.no_draws) glDrawElements(mode, count, GL_UNSIGNED_SHORT, idx_ptr);
     g_caster_draws++;
     p_glBindFramebuffer(GL_FRAMEBUFFER, GLuint(fb));
     glViewport(vp[0], vp[1], vp[2], vp[3]);
+    apply_state();
+}
+
+void draw_late_shadows() {
+    if (g_late_shadows.empty()) return;
+    std::vector<LateShadow> all;
+    all.swap(g_late_shadows);
+    if (!g_p_depth) return;
+    perf::Zone zone(perf::kShadowDraw);
+    perf::add(perf::kTargetSwitches);
+    perf::add(perf::kShadowDraws, all.size());
+    static GLuint vao = 0;
+    static GLint u_m = -1;
+    if (!vao) p_glGenVertexArrays(1, &vao), u_m = p_glGetUniformLocation(g_p_depth, "u_m");
+    GLint fb = 0, vp[4];
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
+    glGetIntegerv(GL_VIEWPORT, vp);
+    p_glBindFramebuffer(GL_FRAMEBUFFER, g_shfbo);
+    glViewport(0, 0, g_shadow_size, g_shadow_size);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    set_clip_zero_to_one(false);
+    if (!g_shadow_cleared) {
+        g_shadow_cleared = true;
+        static const float one = 1.0f;
+        p_glClearBufferfv(GL_DEPTH, 0, &one);
+    }
+    p_glUseProgram(g_p_depth);
+    p_glBindVertexArray(vao);
+    p_glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
+    p_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_ibo);
+    p_glEnableVertexAttribArray(0);
+    for (const LateShadow& s : all) {
+        p_glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, kStride * sizeof(float), reinterpret_cast<const void*>(s.vertices));
+        p_glUniformMatrix4fv(u_m, 1, GL_FALSE, s.to_light.m);
+        glDrawElements(s.mode, s.count, GL_UNSIGNED_SHORT, reinterpret_cast<const void*>(s.indices));
+    }
+    p_glBindFramebuffer(GL_FRAMEBUFFER, GLuint(fb));
+    glViewport(vp[0], vp[1], vp[2], vp[3]);
+    p_glUseProgram(g_prog);
+    p_glBindVertexArray(g_vao);
     apply_state();
 }
 
@@ -4161,6 +4267,7 @@ void set_array(int which, const Array& a) {
 // ---- drawing
 void draw_elements(GLenum mode, int count, GLenum type, const void* indices) {
     if (count <= 0 || !indices || !g_arr[A_VERTEX].enabled || !g_arr[A_VERTEX].data) return;
+    perf::Zone zone(perf::kGeometry);
     if (!g_enabled) {
         // Core-profile Legacy pass-through: draw via kVS/kFS with all enhancements, MRT targets,
         // post-processing, and anisotropic sampler overrides bypassed.
@@ -4213,7 +4320,7 @@ void draw_elements(GLenum mode, int count, GLenum type, const void* indices) {
     // opaque geometry of the 3D scene also records its surface normals (for ambient occlusion / lighting)
     g_gbuf_draw = false;
     g_shadow_draw = false;
-    if (g_gbuf_ok && hle::g_normal_target && (g_ao > 0 || g_lights > 0 || g_shadows > 0 || g_normals_debug) && !g_post_done && g_st.depth_test &&
+    if (g_gbuf_ok && hle::g_normal_target && (g_ao > 0 || g_lights > 0 || g_shadows > 0 || g_normals_debug || g_x.write_normals) && !g_post_done && g_st.depth_test &&
         g_st.depth_write && !g_st.blend && g_proj.top().m[11] != 0.0f) {
         GLint fb = 0;
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
@@ -4237,6 +4344,7 @@ void draw_elements(GLenum mode, int count, GLenum type, const void* indices) {
             g_default_fbo_drawbufs = 1;
         }
         if (mode == GL_TRIANGLES) build_normals(g_idx, hi - lo + 1);
+        perf::Zone logic(perf::kShadowLogic);
         if (g_lights > 0) shadow_frame();  // (fixes this frame's lights and their shadow tiles on the first scene draw)
         g_mesh_moves = false;
         if ((g_shadows > 0 || (g_lights > 0 && g_light_shadows)) && mode == GL_TRIANGLES && shadow_frame()) {
@@ -4274,6 +4382,8 @@ void draw_elements(GLenum mode, int count, GLenum type, const void* indices) {
                 p_glBindFramebuffer(GL_READ_FRAMEBUFFER, hle::g_default_fbo);
                 p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scene.fbo);
                 p_glBlitFramebuffer(0, 0, g_scene.w, g_scene.h, 0, 0, g_scene.w, g_scene.h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+                perf::add(perf::kCopies);
+                perf::add(perf::kTargetSwitches);
                 p_glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(rfb));
                 p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(fb));
                 if (sc) glEnable(GL_SCISSOR_TEST);
@@ -4345,6 +4455,7 @@ void begin_frame() {
     static int logn = 0;
     if (g_shadow_debug && (logn++ % 120) == 0) LOGI("shadows: %d caster draws last frame, %zu meshes tracked", g_caster_draws, g_seen.size());
     g_shadow_cleared = false;
+    g_late_shadows.clear();
     g_tint_active = g_tint_seen;
     for (int k = 0; k < 3; k++) g_tint_color[k] = g_tint_seen ? g_tint_now[k] : 1.0f, g_tint_now[k] = 1.0f;
     g_tint_seen = false;
@@ -4681,5 +4792,6 @@ void draw_tex(float x, float y, float z, float w, float h, float u0, float v0, f
 }
 
 void trace_next_frame() { g_trace_next = true; }
+void set_experiment(const Experiment& e) { g_x = e; }
 
 }  // namespace render

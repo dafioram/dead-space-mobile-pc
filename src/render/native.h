@@ -160,6 +160,18 @@ void frame_sync();          // caps CPU->GPU frames-in-flight via glFenceSync af
 void reset_draw_buffers();  // restores default FBO draw buffers to COLOR_ATTACHMENT0 before clears/legacy ops
 void trace_next_frame();    // debug: log every native draw of the next frame
 
+// Parts of the picture left out or cut down, to measure what each one costs (perf_probe.cpp). Never saved.
+struct Experiment {
+    bool no_draws = false;           // nothing is drawn: what is left is the main thread's work
+    bool shadows_together = false;   // drawn into the shadow map after the scene, not each right after its mesh
+    bool no_shadow_draws = false;    // the shadow map is looked up but not drawn
+    bool no_shadow_look_up = false;  // drawn but not looked up
+    bool write_normals = false;      // the scene also writes the lighting's layers, with no effect using them
+    bool quarter_final = false;      // the final pass covers a quarter of the picture
+    int max_lights = 128;
+};
+void set_experiment(const Experiment& e);
+
 struct OverlayRect {
     float x, y, w, h;
     unsigned rgba;

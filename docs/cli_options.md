@@ -82,6 +82,7 @@ Usage: deadspace [options]
 | `-v`, `--verbose` | Enable verbose debug logging (also accepted in `--import-only` mode). |
 | `--log FILE` | Write the main log to `FILE` (default: `deadspace.log` beside the executable). |
 | `--trace-input` | Log native player and HUD input events. |
+| `--perf` | Log in detail what the time of each frame goes to, and write `<log>.frames.csv`. `F2` puts a mark in the log, `F3` tests the graphics settings one by one. See [PERF_LOG.md](PERF_LOG.md). |
 | `--trace-jni` | Log JNI lookups and Java method calls. |
 | `--gltrace FRAME` | Log host OpenGL calls for displayed frame number `FRAME`. |
 

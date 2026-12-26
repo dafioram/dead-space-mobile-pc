@@ -62,6 +62,7 @@ add_executable(deadspace
     src/headless_damage.cpp
     src/attack_range.cpp
     src/kinesis_hold.cpp
+    src/perf_probe.cpp
     src/subtitle_defaults.cpp
     src/audio_voices.cpp
     src/native_audio.cpp

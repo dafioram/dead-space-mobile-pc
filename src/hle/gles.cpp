@@ -19,6 +19,7 @@
 #include "hle/hle.h"
 #include "render/core_profile.h"
 #include "render/native.h"
+#include "../perf_probe.h"
 
 namespace hle {
 
@@ -1531,6 +1532,9 @@ void register_gles() {
         glBindTexture(c.arg(0), c.arg(1));
     });
     reg("glTexImage2D", [](Ctx& c) {
+        perf::Zone zone(perf::kTextures);
+        perf::add(perf::kTextureUploads);
+        perf::add(perf::kTextureBytes, u64(c.arg(3)) * c.arg(4) * 4);
         GLenum target = c.arg(0);
         GLint level = GLint(c.arg(1)), ifmt = GLint(c.arg(2));
         GLsizei w = GLsizei(c.arg(3)), h = GLsizei(c.arg(4));
@@ -1621,6 +1625,9 @@ void register_gles() {
             p_glGenerateMipmap(target);
     });
     reg("glTexSubImage2D", [](Ctx& c) {
+        perf::Zone zone(perf::kTextures);
+        perf::add(perf::kTextureUploads);
+        perf::add(perf::kTextureBytes, u64(c.arg(4)) * c.arg(5) * 4);
         const GLuint tex = g_bound_tex[g_active_unit];
         const GLenum target = c.arg(0);
         const GLint level = GLint(c.arg(1));
@@ -1671,6 +1678,9 @@ void register_gles() {
             p_glGenerateMipmap(target);
     });
     reg("glCompressedTexImage2D", [](Ctx& c) {
+        perf::Zone zone(perf::kTextures);
+        perf::add(perf::kTextureUploads);
+        perf::add(perf::kTextureBytes, c.arg(6));
         GLenum target = c.arg(0), fmt = c.arg(2);
         GLint level = GLint(c.arg(1));
         GLsizei w = GLsizei(c.arg(3)), h = GLsizei(c.arg(4)), size = GLsizei(c.arg(6));
@@ -2089,6 +2099,9 @@ void register_gles() {
                 hi = std::max(hi, v);
             }
         }
+        perf::Zone zone(perf::kDraw);
+        perf::add(perf::kDraws);
+        perf::add(perf::kTriangles, u64(count / 3));
         bind_arrays(lo, hi - lo + 1);
         glDrawElements(mode, count, type, g_element_buffer ? reinterpret_cast<const void*>(uintptr_t(ind)) : hp(ind));
     });

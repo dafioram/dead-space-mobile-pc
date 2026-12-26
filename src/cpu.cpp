@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include <dynarmic/interface/exclusive_monitor.h>
 
 #include "log.h"
+#include "perf_probe.h"
 
 namespace cpu {
 
@@ -162,6 +164,11 @@ public:
         std::abort();
     }
 
+    std::optional<std::uint32_t> MemoryReadCode(u32 a) override {
+        perf::add(perf::kCodeRead);  // only read to compile it: once, unless the code cache was emptied
+        return MemoryRead32(a);
+    }
+
     void CallSVC(std::uint32_t swi) override {
         if (swi == SVC_RETURN) {
             running = false;
@@ -181,6 +188,7 @@ public:
             LOGE("bad SVC %06x at %08x", swi, jit->Regs()[15]);
             std::abort();
         }
+        perf::CallZone zone(swi);
         Ctx c{this};
         if (g_gl_trace_on) {
             std::string n;
@@ -306,6 +314,7 @@ static u32 run_call(u32 fn, const u32* args, int nargs, u32* r1_out, bool* fault
     R[15] = fn & ~1u;
     c->jit->SetCpsr(0x10 | ((fn & 1) ? 0x20 : 0));
 
+    perf::GameZone zone;
     t.depth++;
     c->guarded = faulted != nullptr;
     c->faulted = false;
