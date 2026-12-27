@@ -31,7 +31,9 @@ Tested by editing copies of a save and loading them in the port:
 | A key it does not know | Ignores it, and keeps it when it saves again |
 | A number of another number type | Converts it |
 | Any other wrong type | As if the key were missing |
-| `level_id` is missing | The slot looks normal, but Story ends in a black screen |
+| `level_id` is missing | The slot shows NEW GAME+ and GAME COMPLETE, but Story ends in a black screen |
+| `savetype` is missing | The slot looks normal, but Story ends in a black screen |
+| `language` is missing (`settings.sb`) | All text is replaced by placeholders such as `XXXXXXMUSICXXXXXX` |
 | `level_id` is not in the level list | **Crashes** as soon as the slot list opens (`ProfileButton::setProfile`) |
 | The checkpoint is damaged (wrong hash) or missing | **The slot shows NEW GAME.** Story then starts at Chapter 1 and replaces the level save too, even if that was good |
 
@@ -104,7 +106,7 @@ All these files use the same container as `layouts.xml.sb`; `tools/sbin.py` docu
 | 3 / 4 | int16 / uint16 | 3 is used in `level_index.sb` |
 | 7 / 8 | int64 / uint64 | not used by any file seen |
 | 11 | double | not used by any file seen |
-| 12 | a 16-bit number, **probably** a character | not used by any file seen |
+| 12 | a 16-bit number without sign, **probably** a character. The game reads it as a number, never as text | not used by any file seen |
 | 14 | raw bytes; `extra` is how many | not used by any file seen |
 | 18 | a value of an enum; `extra` says which (`ENUM` chunk) | `achievements.sb`: `weapon_type`, ... |
 | 19 | a bit field of an enum; `extra` says which | `level_index.sb`: `Flags` |
@@ -112,8 +114,9 @@ All these files use the same container as `layouts.xml.sb`; `tools/sbin.py` docu
 
 All **sure** but 12: the number types are from the loads in `TypeConversion::convertNumeric` (`0x344944`), the sizes from
 `Database::getFieldSize`, 14 and 16 to 20 from `BoundStructLayout::bindFields` / `deserialize` and `read<Symbol>`. With
-them `sbin.py` explains every byte of all 98 game and save files it was tried on. The save code can only write 5, 6, 9, 10,
-13 and 15 (`Object::getFieldTypeForWrite`).
+them `sbin.py` explains every byte of all 98 game and save files it was tried on. The save code creates only 5, 6, 9, 10,
+13 and 15. A value that is already there as another number type keeps that type (`Object::getFieldTypeForWrite`), and is cut to
+fit: with `credits` changed to type 12, 100,000 Credits were saved as 34,464.
 
 `extra` (the last u16 of every field definition, here and in the layout FIEL chunk) belongs to types 14, 16, 18 and 19, and
 to 17 where the struct of the elements is known. It is 0 for all others, and so in every save.
