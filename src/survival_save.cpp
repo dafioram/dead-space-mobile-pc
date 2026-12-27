@@ -60,7 +60,7 @@ bool write(int slot) {
     std::error_code error;
     std::filesystem::create_directories(save_io::utf8_path(g_folder), error);  // (atomic_text reports it if this fails)
     std::ostringstream f;
-    f << "# Dead Space PC: Survival results and Credits of save slot " << slot + 1 << "\n";
+    f << "# Dead Space PC: Survival results, Credits and Power Nodes of save slot " << slot + 1 << "\n";
     for (const auto& [k, v] : s.values) f << k << " = " << v << "\n";
     return save_io::atomic_text(file_of(slot), f.str());
 }
@@ -85,7 +85,7 @@ void take_over(int slot) {
         return;
     }
     if (credits > 0 && s.values[kMoved] != credits) {
-        s.values[kCredits] = int(std::min<long long>(kMaxCredits, (long long)s.values[kCredits] + credits));
+        s.values[kCredits] = int(std::min<long long>(kMaxWaiting, (long long)s.values[kCredits] + credits));
         s.values[kMoved] = credits;
     }
     if (!write(slot)) return;  // still in port_settings.ini: next time
@@ -113,12 +113,14 @@ int get(int slot, const std::string& key) {
     return it == values.end() ? 0 : it->second;
 }
 
-void set(int slot, const std::string& key, int value) {
+void set(int slot, const std::map<std::string, int>& values) {
     std::lock_guard lk(g_lock);
     if (!valid(slot)) return;
-    g_slots[size_t(slot)].values[key] = value;
+    for (const auto& [key, value] : values) g_slots[size_t(slot)].values[key] = value;
     write(slot);
 }
+
+void set(int slot, const std::string& key, int value) { set(slot, std::map<std::string, int>{{key, value}}); }
 
 void clear(int slot) {
     std::lock_guard lk(g_lock);

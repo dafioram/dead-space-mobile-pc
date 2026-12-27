@@ -309,27 +309,42 @@ inline bool should_wait_for_farther_zone(float nearest_pick_dist, bool farther_z
     return nearest_pick_dist < min_dist && farther_zone_busy && alive_enemies > 0;
 }
 
-// Tracks whether a slot's banked Survival credits are in the Story hero's inventory but not saved yet. The bank
-// may only be emptied by a save that contains them. Restarting puts the saved credits back, so they are due again.
-class StoryCreditPayout {
+// What a Survival run gives to the Story of its save slot.
+struct Rewards {
+    int credits = 0;
+    int nodes = 0;  // Power Nodes picked up; every Brute drops one
+    bool empty() const { return credits <= 0 && nodes <= 0; }
+};
+
+inline std::string story_rewards_message(const Rewards& r) {
+    const std::string credits = "+" + std::to_string(r.credits) + " CR", nodes = "+" + std::to_string(r.nodes);
+    if (r.empty()) return {};
+    if (r.nodes <= 0) return "SURVIVAL CREDITS RECEIVED: " + credits;
+    if (r.credits <= 0) return "SURVIVAL POWER NODES RECEIVED: " + nodes;
+    return "SURVIVAL REWARDS RECEIVED: " + credits + ", " + nodes + (r.nodes == 1 ? " POWER NODE" : " POWER NODES");
+}
+
+// Tracks whether a slot's banked Survival rewards are in the Story hero's inventory but not saved yet. The bank
+// may only be emptied by a save that contains them. Restarting puts the saved inventory back, so they are due again.
+class StoryPayout {
 public:
     bool due() const { return !settled_; }
     void settle_without_payment() { settled_ = true; }
-    void paid(int slot, int amount) {
+    void paid(int slot, const Rewards& amount) {
         settled_ = true;
         slot_ = slot;
         unsaved_ = amount;
     }
-    // A level load, or the game replacing the hero's credits with the saved ones.
-    void credits_replaced() { *this = {}; }
-    // The hero was saved: returns the amount now in the save (0 if none) and stops tracking it.
-    int saved() { return std::exchange(unsaved_, 0); }
+    // A level load, or the game replacing the hero's inventory with the saved one.
+    void inventory_replaced() { *this = {}; }
+    // The hero was saved: returns what is now in the save (empty if nothing) and stops tracking it.
+    Rewards saved() { return std::exchange(unsaved_, {}); }
     int slot() const { return slot_; }
 
 private:
     bool settled_ = false;
     int slot_ = -1;
-    int unsaved_ = 0;
+    Rewards unsaved_;
 };
 
 // Per-kill time bonus in milliseconds for 5 Minutes to Kill (EA iPad Tweaks / GameObject::GetObjectSurvivalTimePlus).

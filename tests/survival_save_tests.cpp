@@ -1,4 +1,4 @@
-// The results and Credits Survival keeps for each save slot, and taking them over from port_settings.ini.
+// The results, Credits and Power Nodes Survival keeps for each save slot, and taking them over from port_settings.ini.
 #include "survival_save.h"
 
 #include <cstdio>
@@ -15,6 +15,7 @@
 namespace fs = std::filesystem;
 using survival_save::get;
 using survival_save::kCredits;
+using survival_save::kNodes;
 
 namespace {
 
@@ -72,6 +73,34 @@ void test_slots_are_separate_and_survive_a_restart() {
     CHECK(!fs::exists(p.file(1)));
     p.start();
     CHECK(get(0, kScore) == 100 && get(2, kScore) == 0 && get(2, kCredits) == 0);
+}
+
+void test_waiting_rewards_are_written_together() {
+    Profile p("rewards");
+    Profile::put(p.file(0), "# written before there were nodes\ncredits = 894\nendless_best_score_01 = 100\n");
+    p.start();
+    CHECK(get(0, kCredits) == 894 && get(0, kNodes) == 0);
+    survival_save::set(0, {{kCredits, 1000}, {kNodes, 2}});
+    CHECK(has(Profile::text(p.file(0)), "\ncredits = 1000\n") && has(Profile::text(p.file(0)), "\nnodes = 2\n"));
+    p.start();
+    CHECK(get(0, kCredits) == 1000 && get(0, kNodes) == 2 && get(0, kScore) == 100 && get(1, kNodes) == 0);
+
+    // a crash during the write leaves both as they were
+    save_io::Faults faults;
+    faults.write_error = true;
+    save_io::test_faults(&faults);
+    survival_save::set(0, {{kCredits, 0}, {kNodes, 0}});
+    save_io::test_faults(nullptr);
+    p.start();
+    CHECK(get(0, kCredits) == 1000 && get(0, kNodes) == 2);
+
+    // what an older version left in port_settings.ini does not touch the nodes
+    Profile::put(p.ini(), "survival_pending_credits_slot_0 = 6\n");
+    p.start();
+    CHECK(get(0, kCredits) == 1006 && get(0, kNodes) == 2);
+    survival_save::clear(0);
+    p.start();
+    CHECK(get(0, kCredits) == 0 && get(0, kNodes) == 0);
 }
 
 void test_resetting_the_settings_keeps_them() {
@@ -146,6 +175,7 @@ void test_damaged_file() {
 
 int main() {
     test_slots_are_separate_and_survive_a_restart();
+    test_waiting_rewards_are_written_together();
     test_resetting_the_settings_keeps_them();
     test_take_over();
     test_interrupted_take_over_never_pays_twice();

@@ -14,7 +14,7 @@ build their own databases.
 | `AchievementsSave.sb` | Lifetime statistics, 40 achievement flags and one record per level (22, or 26 with the iPad Survival arenas). No slot number: profile-wide. |
 | `NN_LevelSave.sb` | The state at the start of a level (`savetype` is `new_level`). `NN` is the slot, 00..02. |
 | `NN_CheckpointSave.sb` | The state at the last checkpoint (`savetype` is `checkpoint`); adds the actor and objective records. |
-| `NN_SurvivalSave.ini` | Written by the port, as text: the slot's best Survival results and the Credits waiting for its Story. |
+| `NN_SurvivalSave.ini` | Written by the port, as text: the slot's best Survival results (`endless_best_score_01`, ...), and the `credits` and Power Nodes (`nodes`) waiting for its Story. |
 
 `settings.sb` has `profile_index`, `profile_active` and `profile00_active`, `profile01_active`, `profile02_active`;
 the game library has matching `Settings::setProfileActive`, `isProfileActive`, `setProfileIndex`, `clearProfile`.
@@ -25,6 +25,12 @@ a free before/after pair: `python tools/sbin.py diff NN_LevelSave.sb`.
 `src/survival_save.cpp` knows the file, so that is the place to change when the port writes the iPad's format. Up to v1.4.1 the
 values were in `port_settings.ini`; each start takes over what it finds there (the better result; Credits are added once).
 Deleting a slot in the game empties its file.
+
+The `nodes` are those picked up in Survival, where every Brute drops one (`GameObject::pickRandomPickup`). `credits` and
+`nodes` are banked together when the run ends, added when the slot's Story is loaded, and set to 0 by the Story's next save.
+The iPad's file has both values too, but its game only ever sets `nodes` to 0, so there the nodes are lost with the run.
+In the iPad's file `credits`, `nodes`, `valid` and the best results are int32; each arena's results are in an object of
+their own, `survival_{0}`. That is read from its code; no such file has been seen yet.
 
 ## Container (SBIN version 2) - sure
 

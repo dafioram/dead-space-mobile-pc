@@ -113,8 +113,8 @@ use **Options > Graphics** to switch live between **Native** and **Legacy** pass
 - **Base Game:** Story Mode, Chapter Select, Nightmare difficulty, and New Game+. *(The Android ARM32 APK is
   always required.)*
 - **Survival Mode (Beta):** All 4 iPad arenas (*Miner Threat*, *The Boom Room*, *Waterworks*, *No Pressure*) in
-  **Endless** and **5 Minutes to Kill** modes, with personal bests, earned credits banking into your Story save,
-  and iPad HD assets.
+  **Endless** and **5 Minutes to Kill** modes, with personal bests, earned credits and Power Nodes banking into your Story
+  save, and iPad HD assets.
 - **Coming later:** **Heavy Pulse Rifle (Heavy Plasma Gun)** support is planned for a future release (not included
   in v1.4).
 

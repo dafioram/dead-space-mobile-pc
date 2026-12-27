@@ -146,7 +146,7 @@ write-permission job. The Windows installer stays manual; see [RELEASING.md](REL
 - `src/texpack.*`, `src/ktx_texture.h`, `src/ipad_textures.h`: texture packs (PNG overrides, HD KTX, iPad 2 HD diffuse/specular maps)
 - `src/native_audio.*`, `src/audio_mixer.h`, `src/sps_decode.h`, `src/game_codecs.*`, `src/sps_scan.h`: the native audio player, its `.sps` decoder,
   its use of the game's own decoders and the check for edited games (see [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md))
-- `src/survival_mode.*`: Survival mode arenas, wave progression, and credit banking
+- `src/survival_mode.*`: Survival mode arenas, wave progression, and banking Credits and Power Nodes for Story
 - `src/high_fps_physics.h`: high-FPS Bullet lockstep and zero-G landing guard
 - `src/input.*`, `src/menu_nav.*`: keyboard, mouse and controller; menu navigation
 - `src/sbin.*`, `src/sound_base_patch.*`, `src/game_patches.*`: patches the game's menu data (SBIN databases: the

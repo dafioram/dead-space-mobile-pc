@@ -599,25 +599,35 @@ void test_hits_that_add_to_the_combo() {
     }
 }
 
-void test_story_credit_payout_survives_restarts() {
-    survival_core::StoryCreditPayout payout;
-    require(payout.due() && payout.saved() == 0, "due after a level load; a save before payment clears nothing");
+void test_story_payout_survives_restarts() {
+    const auto is = [](const survival_core::Rewards& r, int credits, int nodes) { return r.credits == credits && r.nodes == nodes; };
+    survival_core::StoryPayout payout;
+    require(payout.due() && payout.saved().empty(), "due after a level load; a save before payment clears nothing");
 
-    payout.paid(2, 5000);
+    payout.paid(2, {5000, 3});
     require(!payout.due() && payout.slot() == 2, "paid once, to the right slot");
 
     // Dying or restarting before a save: due again, and the save made by Restart Level must not empty the bank.
-    payout.credits_replaced();
+    payout.inventory_replaced();
     require(payout.due(), "due again after a restart");
-    require(payout.saved() == 0, "a save without the credits does not clear the bank");
+    require(payout.saved().empty(), "a save without the rewards does not clear the bank");
 
-    payout.paid(2, 5000);
-    require(payout.slot() == 2 && payout.saved() == 5000, "a save with the credits clears the bank");
-    require(payout.saved() == 0 && !payout.due(), "the bank is cleared once and not paid again");
+    payout.paid(2, {5000, 3});
+    require(payout.slot() == 2 && is(payout.saved(), 5000, 3), "a save with the rewards clears the bank");
+    require(payout.saved().empty() && !payout.due(), "the bank is cleared once and not paid again");
 
-    survival_core::StoryCreditPayout empty;
+    payout.paid(1, {0, 2});
+    require(is(payout.saved(), 0, 2), "Power Nodes alone are tracked too");
+
+    survival_core::StoryPayout empty;
     empty.settle_without_payment();
-    require(!empty.due() && empty.saved() == 0, "nothing banked: no payment and nothing to clear");
+    require(!empty.due() && empty.saved().empty(), "nothing banked: no payment and nothing to clear");
+
+    require(survival_core::story_rewards_message({}).empty(), "nothing to report");
+    require(survival_core::story_rewards_message({894, 0}) == "SURVIVAL CREDITS RECEIVED: +894 CR", "Credits only");
+    require(survival_core::story_rewards_message({0, 2}) == "SURVIVAL POWER NODES RECEIVED: +2", "Power Nodes only");
+    require(survival_core::story_rewards_message({894, 1}) == "SURVIVAL REWARDS RECEIVED: +894 CR, +1 POWER NODE", "one node");
+    require(survival_core::story_rewards_message({894, 2}) == "SURVIVAL REWARDS RECEIVED: +894 CR, +2 POWER NODES", "both");
 }
 
 void test_patch_android_play_layout() {
@@ -1230,7 +1240,7 @@ int main() {
     test_chapter_catalog_and_unlocks();
     test_ipad_scoring_and_credits();
     test_hits_that_add_to_the_combo();
-    test_story_credit_payout_survives_restarts();
+    test_story_payout_survives_restarts();
     test_patch_android_play_layout();
     test_survival_ai_pathing_and_spawn_helpers();
     test_run_end_watch();

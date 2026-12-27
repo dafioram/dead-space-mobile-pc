@@ -69,7 +69,7 @@ bool select_page(int dir, bool step_back = false);
 // True while gameplay is frozen behind the native Survival Results screen.
 bool results_freeze_active();
 
-// Draws in-game Survival HUD bar, wave banner, and Story banked-credits toast.
+// Draws in-game Survival HUD bar, wave banner, and the Story toast for banked rewards.
 void draw(int screen_w, int screen_h);
 
 // The run in progress, for the companion window. Not active outside Survival.

@@ -110,9 +110,10 @@ enum class GameWorldState : u32 {
     SurvivalLevels = 13u,
 };
 
-// Native Item::Type values relevant to Survival starter ammo.
+// Native Item::Type values relevant to Survival.
 enum class ItemType : u32 {
     PlasmaCutterAmmo = 7u,
+    PowerNode = 14u,
 };
 
 // Native guest object field offsets (verified against libDeadSpace.so).
@@ -185,6 +186,7 @@ constexpr u32 kPlayerStasisOffset = 0x308u;         // the same Stasis weapon ag
 constexpr u32 kPlayerPlasmaSawFlagOffset = 0x52du;  // read by canSlash()
 constexpr u32 kPlayerInventoryOffset = 0x530u;
 constexpr u32 kPlayerKinesisFlagOffset = 0x5d4u;    // read by canTelekinesis()
+constexpr u32 kInventoryNodesOffset = 0x14u;
 constexpr u32 kInventoryCreditsOffset = 0x18u;
 constexpr u32 kWeaponOwnedOffset = 0x174u;
 constexpr u32 kWeaponVtblSetClipSlot = 0x1bcu;
@@ -192,8 +194,10 @@ constexpr u32 kWeaponVtblGetClipSizeSlot = 0x1c4u;
 constexpr u32 kWeaponIndexPlasmaCutter = 0u;
 constexpr u32 kMaxWeaponIndex = 4u;
 constexpr u32 kItemStructSize = 0x10u;
-constexpr u32 kMaxInventoryCredits = 999999999u;
-constexpr int kStoryCreditToastMs = 4000;
+constexpr u32 kItemTypeOffset = 0x4u;
+constexpr u32 kItemCountOffset = 0x8u;
+constexpr u32 kMaxInventoryAmount = 999999999u;  // Credits, Power Nodes
+constexpr int kStoryToastMs = 4000;
 constexpr u32 kTweaksMinUpdateRangeOffset = 0x374u;
 constexpr u32 kTweaksMaxEnemiesOffset = 0x1068u;
 constexpr u32 kTweaksMaxWithBruteOffset = 0x106cu;
@@ -283,12 +287,13 @@ bool g_gear_granted = false;
 bool g_used_profile_loadout = false;
 bool g_gameplay_started = false;
 bool g_best_updated = false;
-bool g_credits_banked = false;
-int g_survival_credit_slot = kNoProfileSelected;
+int g_nodes_found = 0;  // Power Nodes picked up in this run
+bool g_rewards_banked = false;
+int g_reward_slot = kNoProfileSelected;
 int g_bests_slot = 0;  // of the current or last run
-survival_core::StoryCreditPayout g_story_payout;
-int g_story_credit_toast_amount = 0;
-int g_story_credit_toast_ms = 0;
+survival_core::StoryPayout g_story_payout;
+survival_core::Rewards g_story_toast_amount;
+int g_story_toast_ms = 0;
 u32 g_story_toast_last_ticks = 0;
 int g_pending_heal_hp = 0;
 u32 g_last_ticks = 0;
@@ -475,47 +480,46 @@ int menu_slot() {
     return survival_core::slot_for_bests(g_selected_profile_slot);
 }
 
-int get_pending_survival_credits(int slot) {
-    if (slot < 0 || slot >= kProfileSlotCount) return 0;
-    return std::max(0, survival_save::get(slot, survival_save::kCredits));
+void set_pending_survival_rewards(int slot, const survival_core::Rewards& r) {
+    survival_save::set(slot, {{survival_save::kCredits, r.credits}, {survival_save::kNodes, r.nodes}});
 }
 
-void clear_pending_survival_credits(int slot) {
-    if (slot < 0 || slot >= kProfileSlotCount) return;
-    if (get_pending_survival_credits(slot) != 0) {
-        survival_save::set(slot, survival_save::kCredits, 0);
-    }
+survival_core::Rewards get_pending_survival_rewards(int slot) {
+    return {std::max(0, survival_save::get(slot, survival_save::kCredits)),
+            std::max(0, survival_save::get(slot, survival_save::kNodes))};
 }
 
-int add_pending_survival_credits(int slot, int delta) {
-    if (slot < 0 || slot >= kProfileSlotCount || delta <= 0) return get_pending_survival_credits(slot);
-    const int cur = get_pending_survival_credits(slot);
-    const int next =
-        int(std::min<std::int64_t>(survival_save::kMaxCredits, std::int64_t(cur) + std::int64_t(delta)));
-    survival_save::set(slot, survival_save::kCredits, next);
+survival_core::Rewards add_pending_survival_rewards(int slot, const survival_core::Rewards& earned) {
+    const auto sum = [](int a, int b) {
+        return int(std::min<std::int64_t>(survival_save::kMaxWaiting, std::int64_t(a) + std::max(0, b)));
+    };
+    const survival_core::Rewards cur = get_pending_survival_rewards(slot);
+    const survival_core::Rewards next{sum(cur.credits, earned.credits), sum(cur.nodes, earned.nodes)};
+    set_pending_survival_rewards(slot, next);
     return next;
 }
 
-void bank_survival_credits_locked() {
-    if (g_credits_banked) return;
-    g_credits_banked = true;
-    const int earned = g_sched.credits_earned();
-    if (earned <= 0) return;
-    if (g_survival_credit_slot < 0 || g_survival_credit_slot >= kProfileSlotCount) {
-        LOGI("[survival] earned %d credits (no active save slot selected; not banked)", earned);
+void bank_survival_rewards_locked() {
+    if (g_rewards_banked) return;
+    g_rewards_banked = true;
+    const survival_core::Rewards earned{g_sched.credits_earned(), g_nodes_found};
+    if (earned.empty()) return;
+    if (g_reward_slot < 0 || g_reward_slot >= kProfileSlotCount) {
+        LOGI("[survival] earned %d credits, %d power nodes (no active save slot selected; not banked)", earned.credits,
+             earned.nodes);
         return;
     }
-    const int total = add_pending_survival_credits(g_survival_credit_slot, earned);
-    LOGI("[survival] banked +%d Survival credits to slot %d (pending total=%d)", earned, g_survival_credit_slot,
-         total);
+    const survival_core::Rewards total = add_pending_survival_rewards(g_reward_slot, earned);
+    LOGI("[survival] banked +%d Survival credits, +%d power nodes to slot %d (pending total=%d, %d)", earned.credits,
+         earned.nodes, g_reward_slot, total.credits, total.nodes);
 }
 
-void reset_story_credit_state(bool clear_toast = false) {
-    g_story_payout.credits_replaced();
+void reset_story_reward_state(bool clear_toast = false) {
+    g_story_payout.inventory_replaced();
     if (clear_toast) {
         std::lock_guard lk(g_mu);
-        g_story_credit_toast_amount = 0;
-        g_story_credit_toast_ms = 0;
+        g_story_toast_amount = {};
+        g_story_toast_ms = 0;
         g_story_toast_last_ticks = 0;
     }
 }
@@ -1323,37 +1327,55 @@ void on_save_write_blocked(cpu::Ctx& c) {
 }
 
 void on_player_to_serialized(cpu::Ctx&) {
-    // Match EA's iPad GameObjectPlayable::ToSerialized(): clear the slot's pending Survival
-    // credit bank only once Story Mode actually serializes the hero's inventory to a save.
+    // Match EA's iPad GameObjectPlayable::ToSerialized(): clear the slot's pending Survival credits and
+    // power nodes only once Story Mode actually serializes the hero's inventory to a save.
     if (is_non_story_session()) return;
     const int slot = g_story_payout.slot();
-    const int cleared = g_story_payout.saved();
-    if (cleared <= 0) return;
+    const survival_core::Rewards cleared = g_story_payout.saved();
+    if (cleared.empty()) return;
     if (slot >= 0 && slot < kProfileSlotCount) {
-        clear_pending_survival_credits(slot);
-        LOGI("[survival] cleared %d banked Survival credits for slot %d after Story save", cleared, slot);
+        set_pending_survival_rewards(slot, {});
+        LOGI("[survival] cleared %d banked Survival credits, %d power nodes for slot %d after Story save",
+             cleared.credits, cleared.nodes, slot);
     }
 }
 
+void on_inventory_add_item(cpu::Ctx& c) {
+    // The iPad saves and clears a "nodes" value next to the waiting Credits, but nothing there ever adds to it, so
+    // the node each Brute drops is lost with the run. Count them; the run's hero is a copy that is never saved.
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    const u32 item = c.reg(1);
+    if (item < kMinValidGuestPtr || !mem::range_mapped(item, kItemStructSize) ||
+        mem::r32(item + kItemTypeOffset) != static_cast<u32>(ItemType::PowerNode))
+        return;
+    const int count = int(std::min(mem::r32(item + kItemCountOffset), kMaxInventoryAmount));
+    std::lock_guard lk(g_mu);
+    if (g_rewards_banked) return;
+    g_nodes_found += count;
+    LOGI("[survival] power node picked up (+%d, %d in this run)", count, g_nodes_found);
+}
+
 void on_inventory_from_serialized(cpu::Ctx&) {
-    // Dying or restarting restores the hero without a level load, which drops credits paid from the bank but not
-    // saved yet. EA's iPad GameObjectPlayable::FromSerialized() pays them on every restore; do the same.
-    // This function always replaces the credits (with 0 if the save has none), so paying again cannot double them.
-    g_story_payout.credits_replaced();
+    // Dying or restarting restores the hero without a level load, which drops rewards paid from the bank but not
+    // saved yet. EA's iPad GameObjectPlayable::FromSerialized() pays the credits on every restore; do the same.
+    // This function always replaces the credits and power nodes (with 0 if the save has none), so paying again
+    // cannot double them.
+    g_story_payout.inventory_replaced();
 }
 
 void on_settings_clear_profile(cpu::Ctx& c) {
     const int slot = int(c.reg(1));
     if (slot >= 0 && slot < kProfileSlotCount) {
-        const int pending = get_pending_survival_credits(slot);
+        const survival_core::Rewards pending = get_pending_survival_rewards(slot);
         survival_save::clear(slot);
-        if (pending > 0) {
-            LOGI("[survival] cleared %d pending Survival credits for deleted profile slot %d", pending, slot);
+        if (!pending.empty()) {
+            LOGI("[survival] cleared %d pending Survival credits, %d power nodes for deleted profile slot %d",
+                 pending.credits, pending.nodes, slot);
         }
     }
 }
 
-void maybe_apply_story_survival_credits(u32 player) {
+void maybe_apply_story_survival_rewards(u32 player) {
     if (!g_story_payout.due() || player < kMinValidGuestPtr) return;
     int slot = kNoProfileSelected;
     if (fn_settings_inst && fn_settings_get_profile_index) {
@@ -1370,30 +1392,36 @@ void maybe_apply_story_survival_credits(u32 player) {
     g_selected_profile_slot = slot;
     g_story_payout.settle_without_payment();
 
-    const int pending = get_pending_survival_credits(slot);
-    if (pending <= 0) return;
+    const survival_core::Rewards pending = get_pending_survival_rewards(slot);
+    if (pending.empty()) return;
 
     if (!mem::range_mapped(player + kPlayerInventoryOffset, 4)) return;
     const u32 inv = mem::r32(player + kPlayerInventoryOffset);
-    if (inv < kMinValidGuestPtr || !mem::range_mapped(inv + kInventoryCreditsOffset, 4)) return;
+    if (inv < kMinValidGuestPtr || !mem::range_mapped(inv + kInventoryNodesOffset, 8)) return;
 
-    const u32 before = mem::r32(inv + kInventoryCreditsOffset);
-    const u32 after = u32(std::min<u64>(kMaxInventoryCredits, u64(before) + u64(pending)));
-    mem::w32(inv + kInventoryCreditsOffset, after);
+    const auto add = [inv](u32 offset, int amount) {
+        const u32 before = mem::r32(inv + offset);
+        // (never lowers what the hero has, which a console command can set above the limit)
+        mem::w32(inv + offset, std::max(before, u32(std::min<u64>(kMaxInventoryAmount, u64(before) + u64(amount)))));
+        return before;
+    };
+    const u32 credits_before = add(kInventoryCreditsOffset, pending.credits);
+    const u32 nodes_before = add(kInventoryNodesOffset, pending.nodes);
     g_story_payout.paid(slot, pending);
     {
         std::lock_guard lk(g_mu);
-        g_story_credit_toast_amount = pending;
-        g_story_credit_toast_ms = kStoryCreditToastMs;
+        g_story_toast_amount = pending;
+        g_story_toast_ms = kStoryToastMs;
         g_story_toast_last_ticks = SDL_GetTicks();
     }
-    LOGI("[survival] applied +%d banked Survival credits to Story slot %d (credits=%u->%u)", pending, slot, before,
-         after);
+    LOGI("[survival] applied +%d banked Survival credits, +%d power nodes to Story slot %d (credits=%u->%u nodes=%u->%u)",
+         pending.credits, pending.nodes, slot, credits_before, mem::r32(inv + kInventoryCreditsOffset), nodes_before,
+         mem::r32(inv + kInventoryNodesOffset));
 }
 
-void tick_story_credit_toast() {
+void tick_story_toast() {
     std::lock_guard lk(g_mu);
-    if (g_story_credit_toast_ms <= 0) return;
+    if (g_story_toast_ms <= 0) return;
     const u32 now = SDL_GetTicks();
     if (!input::controls_active()) {
         g_story_toast_last_ticks = now;
@@ -1404,8 +1432,8 @@ void tick_story_credit_toast() {
         dt = std::min(int(now - g_story_toast_last_ticks), 250);
     }
     g_story_toast_last_ticks = now;
-    g_story_credit_toast_ms = std::max(0, g_story_credit_toast_ms - dt);
-    if (g_story_credit_toast_ms == 0) g_story_credit_toast_amount = 0;
+    g_story_toast_ms = std::max(0, g_story_toast_ms - dt);
+    if (g_story_toast_ms == 0) g_story_toast_amount = {};
 }
 
 void trigger_level_load_now(int arena_num, survival_core::Mode mode);
@@ -1418,7 +1446,7 @@ void populate_survival_results_layout(u32 results_layout, bool is_timed) {
     {
         std::lock_guard lk(g_mu);
         save_personal_bests_locked();
-        bank_survival_credits_locked();
+        bank_survival_rewards_locked();
         kb = g_sched.kill_breakdown();
         limbs = g_sched.limb_dismemberments();
         run_combo = g_sched.best_combo();
@@ -1662,13 +1690,13 @@ void on_main_menu_init_widgets(cpu::Ctx& c) {
         std::lock_guard lk(g_mu);
         g_pending_results_replay = false;
     }
-    reset_story_credit_state(true);
+    reset_story_reward_state(true);
     if (!g_pending_survival.load(std::memory_order_relaxed) &&
         !g_pending_chapter_replay.load(std::memory_order_relaxed)) {
         if (g_active.exchange(false, std::memory_order_relaxed)) {
             std::lock_guard lk(g_mu);
             save_personal_bests_locked();
-            bank_survival_credits_locked();
+            bank_survival_rewards_locked();
             g_active_arena_num = 0;
         }
         apply_survival_update_range(false);
@@ -2053,10 +2081,10 @@ void on_player_die(cpu::Ctx&) {
     if (!g_sched.is_dead()) {
         g_sched.mark_dead();
         save_personal_bests_locked();
-        bank_survival_credits_locked();
-        LOGI("[survival] player died: arena=%d time=%s kills=%d score=%d credits=%d", g_active_arena_num,
+        bank_survival_rewards_locked();
+        LOGI("[survival] player died: arena=%d time=%s kills=%d score=%d credits=%d nodes=%d", g_active_arena_num,
              survival_core::format_time(g_sched.elapsed_ms()).c_str(), g_sched.kills(), g_sched.score(),
-             g_sched.credits_earned());
+             g_sched.credits_earned(), g_nodes_found);
     }
 }
 
@@ -3470,6 +3498,10 @@ void install() {
         if (!cpu::hook_entry(fn, "Inventory::fromSerialized", on_inventory_from_serialized))
             LOGW("[survival] could not hook Inventory::fromSerialized");
     }
+    if (fn_inventory_add_item) {
+        if (!cpu::hook_entry(fn_inventory_add_item, "Inventory::addItem", on_inventory_add_item))
+            LOGW("[survival] could not hook Inventory::addItem");
+    }
     if (u32 fn = elf::find("_ZN8Settings12clearProfileEi")) {
         if (!cpu::hook_entry(fn, "Settings::clearProfile", on_settings_clear_profile))
             LOGW("[survival] could not hook Settings::clearProfile");
@@ -3612,14 +3644,14 @@ void on_level_load(const std::string& level_id) {
         std::lock_guard lk(g_mu);
         g_pending_results_replay = false;
     }
-    reset_story_credit_state(false);
+    reset_story_reward_state(false);
 
     const auto* arena = survival_core::find_arena_by_id(level_id);
     if (!arena || !arena_available(arena->number)) {
         if (g_active.exchange(false, std::memory_order_relaxed)) {
             std::lock_guard lk(g_mu);
             save_personal_bests_locked();
-            bank_survival_credits_locked();
+            bank_survival_rewards_locked();
             g_active_arena_num = 0;
             g_zones_bound = false;
             g_gear_granted = false;
@@ -3680,15 +3712,15 @@ void on_level_load(const std::string& level_id) {
         return;
     }
 
-    // --survival earns no Credits until a slot is picked.
+    // --survival earns nothing for Story until a slot is picked.
     const bool slot_picked = g_selected_profile_slot >= 0 && g_selected_profile_slot < kProfileSlotCount;
     const int bests_slot = survival_core::slot_for_bests(g_selected_profile_slot);
-    const int credit_slot = slot_picked || g_startup_arena == 0 ? bests_slot : kNoProfileSelected;
+    const int reward_slot = slot_picked || g_startup_arena == 0 ? bests_slot : kNoProfileSelected;
 
     std::lock_guard lk(g_mu);
     if (g_active.load(std::memory_order_relaxed)) {
         save_personal_bests_locked();
-        bank_survival_credits_locked();
+        bank_survival_rewards_locked();
     }
     const survival_core::Mode mode = g_next_launch_mode;
     g_active_arena_num = arena->number;
@@ -3697,8 +3729,9 @@ void on_level_load(const std::string& level_id) {
     g_gear_granted = false;
     g_gameplay_started = false;
     g_best_updated = false;
-    g_credits_banked = false;
-    g_survival_credit_slot = credit_slot;
+    g_nodes_found = 0;
+    g_rewards_banked = false;
+    g_reward_slot = reward_slot;
     g_bests_slot = bests_slot;
     g_pending_heal_hp = 0;
     g_last_ticks = SDL_GetTicks();
@@ -3784,8 +3817,8 @@ void game_frame(u32 world, u32 player) {
     if (!g_active.load(std::memory_order_relaxed)) {
         g_run_end.reset();
         if (!is_non_story_session() && world && player) {
-            maybe_apply_story_survival_credits(player);
-            tick_story_credit_toast();
+            maybe_apply_story_survival_rewards(player);
+            tick_story_toast();
         }
         return;
     }
@@ -3871,7 +3904,7 @@ void game_frame(u32 world, u32 player) {
         g_sched.tick(dt_ms, alive_enemies, brute_alive, max_normal, max_with_brute, due_waves);
         if (!was_finished && g_sched.is_finished()) {
             save_personal_bests_locked();
-            bank_survival_credits_locked();
+            bank_survival_rewards_locked();
             just_finished = true;
             fin_arena = g_active_arena_num;
             fin_kills = g_sched.kills();
@@ -4058,17 +4091,16 @@ bool event(const SDL_Event& e) {
 void draw(int screen_w, int screen_h) {
     const float sw = float(screen_w), sh = float(screen_h);
 
-    // 0. Brief Story Mode toast when banked Survival credits are added to the hero's inventory.
+    // 0. Brief Story Mode toast when banked Survival rewards are added to the hero's inventory.
     if (!g_active.load(std::memory_order_relaxed) && input::controls_active()) {
-        int toast_cr = 0;
+        std::string text;
         {
             std::lock_guard lk(g_mu);
-            if (g_story_credit_toast_ms > 0) toast_cr = g_story_credit_toast_amount;
+            if (g_story_toast_ms > 0) text = survival_core::story_rewards_message(g_story_toast_amount);
         }
-        if (toast_cr > 0) {
+        if (!text.empty()) {
             const float px = std::max(1.6f, sh / 290.0f);
-            char msg[96];
-            std::snprintf(msg, sizeof msg, "SURVIVAL CREDITS RECEIVED: +%d CR", toast_cr);
+            const char* msg = text.c_str();
             const float tw = hle::overlay_text(-10000, -10000, px, msg, 0);
             const float tx = (sw - tw) * 0.5f;
             const float ty = 12.0f * px;
