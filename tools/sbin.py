@@ -499,7 +499,8 @@ def build_tree(db, idx=0, _stack=None):
         for e in entries:
             if e["size"] is None:
                 break
-            node.items.append((e["key"], leaf_or_ref(db, e["type"], e["pos"], e["size"], stack, e["extra"])))
+            key = "(no name)" if e["key"] is None else e["key"]  # only in a damaged file
+            node.items.append((key, leaf_or_ref(db, e["type"], e["pos"], e["size"], stack, e["extra"])))
         return node
     if kind == 0:
         si = struct.unpack_from("<H", db.d, p)[0]

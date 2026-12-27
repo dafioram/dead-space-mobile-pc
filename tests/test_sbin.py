@@ -179,6 +179,18 @@ class SbinTest(unittest.TestCase):
         self.assertIn("[uint32]", cli("dump", path, "player.weapons", "--types", check=True).stdout)
         self.assertEqual(cli("dump", path, "player.nope").returncode, 2)
 
+    def test_a_key_without_a_name_is_shown(self):
+        db = Db()
+        body = bytearray(db.dict_body([("lost", 5, 7), ("kept", 5, 8)]))
+        body[4:6] = b"\0\0"
+        db.add(1, bytes(body))
+        path, good = self.write("lost.sb", db.build()), self.write("good.sb", save_like())
+        for command in (("dump", path), ("census", path), ("diff", path, good)):
+            r = cli(*command)
+            self.assertNotIn("Traceback", r.stderr, command[0])
+            self.assertIn("kept", r.stdout, command[0])
+            self.assertIn("(no name)", r.stdout, command[0])
+
     def with_states(self, objective, pickup, flags, time=4698315):
         db = Db()
         entry = lambda *e: db.add(1, db.dict_body(list(e)))
