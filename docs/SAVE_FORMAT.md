@@ -1,8 +1,8 @@
 # Save files: format and what is still unknown
 
-Everything here was checked with `tools/sbin.py` against real files (a port-written profile with one slot, plus the
-`.bak` copies the game keeps of the previous version of each file) and, where noted, against the symbol names of the
-game library. **Sure** means a file and the tool agree in every case seen. **Inferred** means a good argument but no
+Everything here was checked with `tools/sbin.py` against real files (port-written profiles from different points of the
+Story, all three slots, plus the `.bak` copies of the previous version of each file) and, where noted, against the code of
+the game library. **Sure** means a file and the tool agree in every case seen. **Inferred** means a good argument but no
 test yet. **Unknown** means exactly that. Saves and settings are private user data: never commit them; the tests
 build their own databases.
 
@@ -18,8 +18,26 @@ build their own databases.
 
 `settings.sb` has `profile_index`, `profile_active` and `profile00_active`, `profile01_active`, `profile02_active`;
 the game library has matching `Settings::setProfileActive`, `isProfileActive`, `setProfileIndex`, `clearProfile`.
-Slots 01 and 02 have not been seen yet. The port writes `NAME.bak` (the previous version) before replacing a file, which makes
+All three slots have the same files and keys. The port writes `NAME.bak` (the previous version) before replacing a file, which makes
 a free before/after pair: `python tools/sbin.py diff NN_LevelSave.sb`.
+
+### Missing, wrong and damaged values
+
+Tested by editing copies of a save and loading them in the port:
+
+| What is wrong | What the game does |
+|---|---|
+| A key is missing | Uses its default: 0 for `credits`, `nodes` and `time`, full health for `hp`, `NORMAL` for `difficulty` |
+| A key it does not know | Ignores it, and keeps it when it saves again |
+| A number of another number type | Converts it |
+| Any other wrong type | As if the key were missing |
+| `level_id` is missing | The slot looks normal, but Story ends in a black screen |
+| `level_id` is not in the level list | **Crashes** as soon as the slot list opens (`ProfileButton::setProfile`) |
+| The checkpoint is damaged (wrong hash) or missing | **The slot shows NEW GAME.** Story then starts at Chapter 1 and replaces the level save too, even if that was good |
+
+After the last one, both files can still be restored from their `.bak` at first. The next checkpoint replaces the good
+`NN_CheckpointSave.sb.bak`, the next level the good `NN_LevelSave.sb.bak`. The port does not load a file with a wrong hash
+and says so in the log (`refusing structurally invalid selected file`); it does not tell the player.
 
 ## Survival: `NN_SurvivalSave.sb`
 
@@ -164,8 +182,8 @@ The lists of keys are complete: they come from every place in the Android librar
   programs' code; no iPad save with the rifle has been seen.
 - `bench_purchases`: 6 arrays of `BTN_*` strings (`BTN_CAP1`, `BTN_DMG1`, `BTN_REL1`, `BTN_DUR1`, `BTN_HP1`, ...); the index
   is `Bench::UpgradeType` (`SaveGame::getBenchPurchases`): 0 Plasma Cutter, 1 Ripper, 2 Line Gun, 3 Corer, 4 Stasis,
-  5 RIG. **Sure** for all but Stasis, whose list was always empty (it is the one left over). `BTN_BLANKn` are the empty
-  nodes of a tree. `upgrades` (6 empty arrays) and `tutorials_seen` are leftovers: `SaveGame::setDatabase` creates them, and
+  5 RIG. **Sure**: each was seen after buying there. Stasis has `BTN_DUR1` to `3` and `BTN_ENG1` to `3`. `BTN_BLANKn` are the
+  empty nodes of a tree. `upgrades` (6 empty arrays) and `tutorials_seen` are leftovers: `SaveGame::setDatabase` creates them, and
   nothing reads or fills them.
 - Limits of the game, read from its running tweaks and code: clips hold 10 / 8 / 5 / 1 rounds (Plasma Cutter, Ripper,
   Line Gun, Corer) plus 2 / 2 / 1 / 1 per `BTN_CAPn`; ammo stacks hold 15 / 7 / 6 / 4, with room for one stack plus one
@@ -173,26 +191,26 @@ The lists of keys are complete: they come from every place in the Android librar
   number of `BTN_HPn` / `BTN_AIRn` bought; `upgrade_level_rig` (0..3) is the suit from the Store.
 - A level save made before the player first appears has an empty `player`.
 - `actors`: a dictionary keyed by actor name (`uan_NNNN` for those without one). What an entry holds depends on the kind of
-  object. **Seen** in a save so far: `destroyed`, `locked`, `transform`, `recreate_type` and the pickup keys; the others are
-  from the code only.
+  object. All of these were seen in saves; a key is there only once something happened to the object.
 
   | Object | Keys |
   |---|---|
   | any | `destroyed`, `transform` |
-  | pickup | `item_type`, `item_count`, `state` (0 dropping, 1 ready to take, 3 locked; 2, taken, is not saved), and if it was dropped during play `recreate_type` and `owner` |
+  | pickup | `item_type`, `item_count`, `state` (0 dropping, 1 ready to take, 3 locked; 2, taken, is not saved), and if it was dropped during play `recreate_type` (`pickup`) |
+  | pickup whose source has a script waiting for it | also `owner`, the name of what dropped it, for example the locker with a new weapon |
   | door, locator, covered shoot switch | `locked` |
-  | lift | `locked`, `stop_index`, `moving`, `doors_open` |
+  | lift, gondola | `locked`, `stop_index` (where it is), `moving`, `doors_open` |
   | locker | `open` |
   | Power Node lock | `unlocked` |
   | control panel, shoot switch | `switched` |
   | power cell / its dock | `docked` / `powercell` (the name of the cell in it) |
   | boss | `phase` (1 to 4), `activated` |
-  | corpse | `arms`, `anim` |
+  | corpse in a scripted scene | `anim` (what it is doing, for example `WALL_VENT_TAKEN`), `arms` (1 if its own arms are shown) |
 
 - `objectives`: a dictionary keyed by objective name with a `state`: **0 active, 1 not started, 2 done**
   (`Objective::activate`, `init`, `complete`).
 - `triggers`: delayed triggers that had not gone off yet (`GameWorld::saveCheckpoint`): `sender_name`, `trigger_name` and
-  `timeout` (int32 milliseconds left).
+  `timeout` (int32 milliseconds left; slightly below 0, down to -18 seen, if it was about to go off).
 - `dlc_modules`: the names of the purchases this slot has been given (`markDLCModuleApplied`). Empty so far.
 
 **AchievementsSave.sb**
@@ -236,22 +254,27 @@ The lists of keys are complete: they come from every place in the Android librar
 
 **settings.sb**: `brightness`, `sfx_volume`, `music_volume`, `sensitivity` (floats), `language`, `profile_index`,
 `profile_active`, `profile00_active`..`profile02_active`, `launched_with_active_profile`, `subtitles_enabled`,
-`tutorials_enabled`, `auto_reload`, `y_flipped`, `aim_toggle_insted_hold` (sic), `alt_fire_toggle_mode` (int32, 0
-seen; it switches one of the touch controls, **not traced** further). From the code only: `accel_alt_facing` (bool, a tilt control),
+`tutorials_enabled`, `auto_reload`, `y_flipped`, `aim_toggle_insted_hold` (sic), `alt_fire_toggle_mode` (int32; how the
+fire mode is changed: 0 also by tilting the device sideways, 1 not by tilting. Always 0, because its row `BTN_FIRE_MODE` is not in the
+Options layout). From the code only: `accel_alt_facing` (bool; turn by tilting the device instead of by touch. Nothing calls
+`Hud::setAccelAltFacing`, so the game never writes it),
 `suppress_registration_notification` (bool) and `dlc_modules`, a dictionary of purchases, each with `unlocked` (bool):
-`loot`, `attack`, `defense`, node packs (`nodes_1`, `_2`, `_3`, `_5`, `_10`, `_15`, `_20`), `nodes_1_registration`. From the game library (`Settings::unlockHard`, `Settings::unlockedHard`, `Settings::unlockedNewgamePlus`,
-checked by `LayerDifficulty::stateTransition`), three additional bool keys are written when unlocked (absent in a fresh
-file, not yet verified against a completed save): `hard_unlocked`, `notified_hard_unlocked`, and `plus_unlocked`.
+`loot`, `attack`, `defense`, node packs (`nodes_1`, `_2`, `_3`, `_5`, `_10`, `_15`, `_20`), `nodes_1_registration`. Three more bool keys
+appear once the game has been finished (`LayerGameWorld::onFadeOutFinished`), and were seen in such files:
+
+- `hard_unlocked`: Hard can be chosen. It stays 1.
+- `notified_hard_unlocked`: the player has been told so.
+- `plus_unlocked`: New Game+ was **just** unlocked (`Settings::justUnlockedNewgmePlus`). The main menu sets it back to 0 when it
+  has shown its message, so 0 is normal in a finished game. What allows New Game+ is `gameCompleted` in the slot's own saves.
+
 Launching the port with `--unlock-hard` invokes the game's own `Settings::unlockHard()` and
 `Settings::clearNotifiedUnlockedHard()` right after `Settings::load()` (no-op if already unlocked; respects `--no-save`).
 
 ## Still open
 
-1. What type 12 is for, and what exactly `alt_fire_toggle_mode` and `accel_alt_facing` do.
-2. The actor keys known only from the code (lifts, lockers, switches, power cells, the boss, corpses): find them in saves made
-   beside such an object. Diffing a save after one deliberate change shows each of them.
-3. What the game does with slots 01 and 02, with a missing key, and with a type it does not expect.
-4. Whether an Android-origin save and a port-written one differ in anything but values.
+1. What type 12 is for. No file uses it.
+2. Whether a save from a real Android device differs from a port-written one in anything but values. None has been seen.
+3. Whether the iPad's own `NN_SurvivalSave.sb` is as described [above](#survival-nn_survivalsavesb). None has been seen.
 
 ## Tools
 
