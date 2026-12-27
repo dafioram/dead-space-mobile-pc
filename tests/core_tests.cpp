@@ -1168,6 +1168,13 @@ void test_grapple_start_recovery() {
     require(!input::stomp_action_allowed(true, false), "stomp is ignored while the player cannot stomp");
     require(input::stomp_action_allowed(true, true), "stomp passes when the player can stomp");
     require(input::stomp_action_allowed(false, false), "stomp passes when canStomp is missing from the library");
+    // player state 18: telekinesis; Kinesis state 1: holding or pulling, 2: throwing, 3: letting go
+    require(input::stomp_ends_kinesis_drop(18, 3, 0), "a stomp cuts the end of a Kinesis drop short");
+    require(!input::stomp_ends_kinesis_drop(18, 1, 0), "no stomp while an object is held");
+    require(!input::stomp_ends_kinesis_drop(18, 2, 0), "a throw is not cut short");
+    require(!input::stomp_ends_kinesis_drop(0, 3, 0), "the Kinesis state outlives the drop: nothing to end afterwards");
+    require(!input::stomp_ends_kinesis_drop(9, 3, 0), "nothing else is cut short, such as a grab");
+    require(!input::stomp_ends_kinesis_drop(18, 3, 2), "not while the player is frozen");
     require(input::should_hide_cursor(false, false, true, false, true),
             "cursor stays hidden during focused cutscenes");
     require(!input::should_hide_cursor(false, false, true, true, true),

@@ -224,6 +224,14 @@ inline bool slash_action_allowed(bool query_available, bool can_slash) {
 
 // The same for ActionEventId::stomp, startStomp() and canStomp(): pressing stomp again
 // during a stomp played its sound again without another stomp.
+// Letting go of a Kinesis object keeps the player in the telekinesis state until the hand is down again, about 0.4 s in
+// which the game ignores a stomp. The object is already on its way to the floor, often to be stomped: a stomp may cut
+// this short. `kinesis_state` is player + 0x5b8, `freeze` player + 0x1b4.
+constexpr int kKinesisStateDropping = 3;
+inline bool stomp_ends_kinesis_drop(int player_state, int kinesis_state, std::uint32_t freeze) {
+    return player_state == int(PlayableState::telekinesis) && kinesis_state == kKinesisStateDropping && (freeze & 2) == 0;
+}
+
 inline bool stomp_action_allowed(bool query_available, bool can_stomp) {
     return !query_available || can_stomp;
 }

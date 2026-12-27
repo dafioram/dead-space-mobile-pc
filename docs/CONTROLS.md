@@ -122,6 +122,8 @@ Any controller SDL recognises works and can be plugged in or swapped at any time
   `GameObjectPlayable::abortTelekinesis()` so it drops cleanly without an added launch impulse or
   immediate re-grab. Launching a held object takes priority over fire/stomp/melee/alt-fire and
   clears stale pending shots so one press never both throws and fires/swings.
+- **Stomp after a drop:** a stomp right after letting go of an object starts at once. The original game ignores it for
+  about 0.4 seconds, until the hand is down again.
 - **Aim hold across transitions:** holding aim through a 180° quick turn or kinesis release
   automatically re-raises the weapon once normal locomotion resumes.
 - **Run toggle latch:** hold-run OR run-toggle requests running while moving forward and not aiming.
