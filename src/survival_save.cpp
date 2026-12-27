@@ -5,7 +5,6 @@
 #include <climits>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -151,15 +150,25 @@ std::filesystem::path file_of(int slot, const char* extension = ".sb") {
     return save_io::utf8_path(g_folder) / ("0" + std::to_string(slot) + "_SurvivalSave" + extension);
 }
 
+// The whole file; nothing if it cannot be read. (istreambuf_iterator throws on a read error with libstdc++.)
+std::optional<std::string> contents(const std::filesystem::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f.is_open()) return {};
+    std::string bytes;
+    char block[4096];
+    while (f.read(block, sizeof block) || f.gcount() > 0) bytes.append(block, size_t(f.gcount()));
+    if (f.bad()) return {};
+    return bytes;
+}
+
 void read(int slot) {
     Slot& s = g_slots[size_t(slot)];
     s = {};
     const auto path = file_of(slot);
     std::error_code error;
     if (!std::filesystem::exists(path, error) && !error) return;
-    std::ifstream f(path, std::ios::binary);
-    const std::string bytes(std::istreambuf_iterator<char>(f), {});
-    if (auto values = f.is_open() && !f.bad() ? decode(bytes) : std::nullopt) s.values = std::move(*values);
+    const auto bytes = contents(path);
+    if (auto values = bytes ? decode(*bytes) : std::nullopt) s.values = std::move(*values);
     else s.unreadable = true;
     if (s.unreadable) LOGE("[save-io] Survival save read FAILED path=%s; it is left alone", logging::display_path(save_io::path_utf8(path)).c_str());
 }
