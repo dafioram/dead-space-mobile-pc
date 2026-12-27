@@ -1,6 +1,6 @@
 // Pure C++20 multi-voice stereo software mixer for clean-room host audio playback.
 // Supports 48 simultaneous SFX voices + dedicated VO (with next-chain) + dedicated Music,
-// linear resampling, stock-matched 2D/3D spatial panning/rolloff, smooth gain ramping,
+// linear resampling, stock-matched 2D/3D spatial panning/rolloff or direction for headphones, smooth gain ramping,
 // and soft master limiting. Zero SDL or guest-memory dependencies for headless unit testing.
 #pragma once
 
@@ -13,6 +13,8 @@
 #include <mutex>
 #include <string>
 #include <vector>
+
+#include "headphone_3d.h"
 
 namespace audio_mixer {
 
@@ -58,6 +60,7 @@ struct SpatialGains {
     float left = 1.0f;
     float right = 1.0f;
     bool culled = false;
+    float unpanned = 1.0f;  // by distance only
 };
 
 // Computes left/right gains matching Dead Space Mobile's SoundEngine::Set2DPos / Set3DPos.
@@ -66,7 +69,7 @@ inline SpatialGains compute_spatial_gains(int mode, const Vec3& listener_pos, co
                                           const Vec3& sound_pos, float base_gain, float min_range, float max_range,
                                           bool check_cull) {
     if (mode <= 0 || sound_pos.is_zero()) {
-        return {base_gain, base_gain, false};
+        return {base_gain, base_gain, false, base_gain};
     }
     const float rx = sound_pos.x - listener_pos.x;
     const float ry = sound_pos.y - listener_pos.y;
@@ -78,7 +81,7 @@ inline SpatialGains compute_spatial_gains(int mode, const Vec3& listener_pos, co
         const float min_r = min_range > 0.0f ? min_range : kDefaultMinRange;
         const float max_r = max_range > min_r ? max_range : std::max(kDefaultMaxRange, min_r);
         if (check_cull && dist_sq > max_r * max_r) {
-            return {0.0f, 0.0f, true};
+            return {0.0f, 0.0f, true, 0.0f};
         }
         const float clamped_sq = std::clamp(dist_sq, min_r * min_r, max_r * max_r);
         gain = base_gain * ((min_r * min_r) / clamped_sq);
@@ -100,7 +103,7 @@ inline SpatialGains compute_spatial_gains(int mode, const Vec3& listener_pos, co
     constexpr float kSqrt2 = 1.4142135623730950488f;
     const float l = std::min(1.0f, std::cos(theta) * kSqrt2);
     const float r = std::min(1.0f, std::sin(theta) * kSqrt2);
-    return {gain * l, gain * r, false};
+    return {gain * l, gain * r, false, gain};
 }
 
 class Mixer {
@@ -144,6 +147,13 @@ public:
         for (auto& v : sfx_) {
             if (v.active && !v.stopping) update_sfx_voice_gains_locked(v, false);
         }
+    }
+
+    // Sounds with a position, except Vandal's own, get their direction by headphone_3d instead of panning. Can be changed
+    // while they play.
+    void set_headphone_3d(bool on) {
+        std::lock_guard<std::mutex> lk(mu_);
+        headphone_3d_ = on;
     }
 
     void set_vo_volume(float vol) {
@@ -260,6 +270,11 @@ public:
         slot->cur_r = sg.right;
         slot->target_l = sg.left;
         slot->target_r = sg.right;
+        slot->unpanned = slot->target_unpanned = sg.unpanned;
+        slot->directed = mode > 0 && !pos.is_zero() && !headphone_3d::own_sound(event_name);
+        slot->wet = headphone_3d_ && slot->directed ? 1.0f : 0.0f;
+        aim_locked(*slot);
+        slot->ears.jump();
         ++stats_.sfx_started;
         if (stole) ++stats_.voices_stolen;
         std::size_t active_now = 0;
@@ -463,14 +478,29 @@ private:
         float max_range = kDefaultMaxRange;
         float cur_l = 0.0f, cur_r = 0.0f;
         float target_l = 0.0f, target_r = 0.0f;
+        bool directed = false;  // by headphone_3d, if that is on
+        float unpanned = 0.0f, target_unpanned = 0.0f;
+        float wet = 0.0f;  // 0: panned, 1: headphone_3d
+        headphone_3d::Voice ears;
     };
+
+    static bool silent(const Voice& v) {
+        return v.cur_l <= 1e-4f && v.cur_r <= 1e-4f && (v.wet == 0.0f || v.unpanned <= 1e-4f);
+    }
+
+    void aim_locked(Voice& v) {
+        if (!v.directed) return;
+        v.ears.aim(headphone_3d::ears(headphone_3d::direction(listener_fwd_.x, listener_fwd_.z, v.pos.x - listener_pos_.x,
+                                                              v.pos.y - listener_pos_.y, v.pos.z - listener_pos_.z)));
+    }
 
     void begin_stop_locked(Voice& v) {
         if (!v.active) return;
         v.stopping = true;
         v.target_l = 0.0f;
         v.target_r = 0.0f;
-        if (v.paused || (v.cur_l < 1e-4f && v.cur_r < 1e-4f)) {
+        v.target_unpanned = 0.0f;
+        if (v.paused || silent(v)) {
             v = Voice{};
         }
     }
@@ -481,6 +511,8 @@ private:
                                   v.min_range, v.max_range, check_cull);
         v.target_l = sg.left;
         v.target_r = sg.right;
+        v.target_unpanned = sg.unpanned;
+        aim_locked(v);
     }
 
     void mix_voice_locked(Voice& v, std::size_t frames, bool is_vo) {
@@ -494,6 +526,8 @@ private:
         // ~5 ms gain ramp per sample to eliminate clicks on stop/pan/volume changes.
         const float ramp = 1.0f / std::max(1.0f, float(output_rate_) * 0.005f);
         const std::uint32_t loop_start = std::min(c.loop_start, c.frame_count > 0 ? c.frame_count - 1 : 0);
+        const float wet_target = headphone_3d_ && v.directed ? 1.0f : 0.0f;
+        const headphone_3d::Rate ear_rate{float(output_rate_)};
 
         for (std::size_t f = 0; f < frames; ++f) {
             auto approach = [ramp](float& cur, float target) {
@@ -503,8 +537,10 @@ private:
             };
             approach(v.cur_l, v.target_l);
             approach(v.cur_r, v.target_r);
+            approach(v.unpanned, v.target_unpanned);
+            approach(v.wet, wet_target);
 
-            if (v.stopping && v.cur_l <= 1e-4f && v.cur_r <= 1e-4f) {
+            if (v.stopping && silent(v)) {
                 v = Voice{};
                 return;
             }
@@ -547,8 +583,15 @@ private:
                 sr = r0 + (r1 - r0) * frac;
             }
 
-            mix_buf_[f * 2 + 0] += sl * v.cur_l;
-            mix_buf_[f * 2 + 1] += sr * v.cur_r;
+            float left = sl * v.cur_l, right = sr * v.cur_r;
+            if (v.wet > 0.0f) {
+                float ear_l, ear_r;
+                v.ears.process(0.5f * (sl + sr) * v.unpanned, ear_rate, ear_l, ear_r);
+                left += (ear_l - left) * v.wet;
+                right += (ear_r - right) * v.wet;
+            }
+            mix_buf_[f * 2 + 0] += left;
+            mix_buf_[f * 2 + 1] += right;
             v.playhead += step;
         }
     }
@@ -559,6 +602,7 @@ private:
     float vo_volume_ = 1.0f;
     float music_volume_ = 1.0f;
     bool music_paused_ = false;
+    bool headphone_3d_ = false;
     Vec3 listener_pos_{};
     Vec3 listener_fwd_{0.0f, 0.0f, 1.0f};
     std::array<Voice, kMaxSfxVoices> sfx_{};

@@ -18,6 +18,11 @@ bool install();
 // Until it is first set they follow the Sound FX volume, as in the original.
 int voice_volume();
 void set_voice_volume(int percent);
+// Headphone 3D: the direction of sound effects for headphones instead of stereo panning. Off by default. Only this
+// player has it, not --legacy-audio.
+bool headphone_3d();
+void set_headphone_3d(bool on);
+
 void install_voice_volume();  // for the original player; call when install() was not used or failed
 
 // Queries and plays clips directly from indexed iOS/iPad FSB4 banks (published/sounds/*.fsb).

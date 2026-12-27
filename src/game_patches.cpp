@@ -101,10 +101,11 @@ constexpr FpsChoice kFpsChoices[] = {
 constexpr int kDefaultFpsChoice = 1;  // 60 FPS
 constexpr int kGamePages = 3, kPageGeneral = 1, kPageGraphics = 4, kPageControls = 5, kPageController = 6;
 constexpr float kRowPitch = 37.0f, kRowTop = 19.0f, kRowScale = 0.8f;  // layout units (the game spaces its rows 60 apart)
-constexpr float kGeneralPitch = 43.0f;  // four rows where the game has three
+constexpr float kGeneralPitch = 34.0f;  // five rows where the game has three
 const std::vector<PortRow>& port_rows() {
     static const std::vector<PortRow> rows = [] {
         std::vector<PortRow> r = {{"VOICE_VOLUME", "Voices", true, -1, kPageGeneral, 0},  // (below Sound FX)
+                                  {"HEADPHONE_3D", "Headphone 3D", false, -1, kPageGeneral, 0},
                                   {"RENDERER", "Renderer", false, -1, kPageGraphics, 0},
                                   {"TEXFILTER", "Texture Filtering", false, -1, kPageGraphics, 0},
                                   {"BLOOM", "Bloom", false, -1, kPageGraphics, 0},
@@ -269,9 +270,9 @@ bool patch_layouts(sbin::Database& db) {
         bool ready;
     };
     GeneralRow general_rows[] = {{"SFX", "UI_HEADER_OPTIONS1", true, 0, false},
-                                 {"MUSIC", "UI_HEADER_OPTIONS2", true, 2, false},
-                                 {"LANGUAGE", "UI_HEADER_OPTIONS3", false, 3, false},
-                                 {"BRIGHTNESS", "UI_HEADER_OPTIONS6", true, 3, false}};
+                                 {"MUSIC", "UI_HEADER_OPTIONS2", true, 3, false},
+                                 {"LANGUAGE", "UI_HEADER_OPTIONS3", false, 4, false},
+                                 {"BRIGHTNESS", "UI_HEADER_OPTIONS6", true, 4, false}};
     for (GeneralRow& r : general_rows) {
         const long original = find_layout(r.layout);
         if (original < 0) continue;
@@ -822,11 +823,16 @@ void show_percent(u32 slider, int percent) {
     cpu::call(fn_set_pct, {slider, bits});
 }
 
-// The Reset button puts the game's options back to their defaults; Voices sits among them.
+// The Reset button puts the game's options back to their defaults; Voices and Headphone 3D sit among them.
 constexpr int kDefaultVoiceVolume = 75;  // as Sound FX
 void on_panel_reset(cpu::Ctx&) {
     native_audio::set_voice_volume(kDefaultVoiceVolume);
+    native_audio::set_headphone_3d(false);
     for (size_t i = 0; i < port_rows().size() && i < g_port.size(); i++) {
+        if (port_rows()[i].key == "HEADPHONE_3D" && g_port[i].w) {
+            select(g_port[i].w, 0);
+            g_port[i].shown = 0;
+        }
         if (port_rows()[i].key != "VOICE_VOLUME" || !g_port[i].w) continue;
         show_percent(g_port[i].w, kDefaultVoiceVolume);
         g_port[i].shown = kDefaultVoiceVolume;
@@ -850,7 +856,8 @@ void remember_options() {
     std::vector<std::string> keys = {
         "msaa", "renderer", "anisotropy", "bloom", "sharpen", "ambient_occlusion", "dynamic_lights", "specular", "shadows",
         "light_shadows", "light_contrast", "texture_packs", "vignette", "vsync", "fps_limit", "show_fps", "mouse_sensitivity",
-        "mouse_smoothing", "free_look", "combine_kinesis", "melee_sound", "melee_arrow", "pad_sensitivity", "voice_volume"};
+        "mouse_smoothing", "free_look", "combine_kinesis", "melee_sound", "melee_arrow", "pad_sensitivity", "voice_volume",
+        "headphone_3d"};
     for (const PortRow& r : port_rows())
         if (r.bind >= 0) keys.push_back((r.bind >= input::kPadBindBase ? "padbind_" : "bind_") + std::string(input::binding(r.bind).key));
     for (const std::string& key : keys) g_on_open.stored.emplace_back(key, settings::get_string(key, ""));
@@ -912,6 +919,10 @@ void on_panel_init(cpu::Ctx& c) {
             pw.shown = native_audio::voice_volume();
             native_audio::set_voice_volume(pw.shown);
             show_percent(pw.w, pw.shown);
+        } else if (r.key == "HEADPHONE_3D") {
+            set_options(pw.w, {"NO", "YES"});
+            pw.shown = native_audio::headphone_3d() ? 1 : 0;
+            select(pw.w, pw.shown);
         } else if (r.key == "MOUSE_SENS") {
             pw.shown = mouse_sens();
             float v = float(pw.shown - kSensMin) / float(kSensMax - kSensMin);
@@ -994,6 +1005,8 @@ void refresh_bindings() {
 void apply_row(const PortRow& r, int idx) {
     if (r.key == "VOICE_VOLUME") {
         native_audio::set_voice_volume(idx);
+    } else if (r.key == "HEADPHONE_3D") {
+        native_audio::set_headphone_3d(idx != 0);
     } else if (r.slider) {
         settings::set_int(r.key == "PAD_SENS" ? "pad_sensitivity" : "mouse_sensitivity", idx);
     } else if (r.key == "COMBINE_KINESIS" || r.key == "PAD_COMBINE_KINESIS") {
@@ -1642,7 +1655,8 @@ void on_panel_draw(cpu::Ctx& c) {
         std::memcpy(&bits, &alpha, 4);
         cpu::call(fn_set_layout_alpha, {layout, bits});
     };
-    // On a page of added rows, the first one in view goes with the game's first row, and so on. Voices is between two.
+    // On a page of added rows, the first one in view goes with the game's first row, and so on. Voices and Headphone 3D are
+    // between two.
     const float scrolled = g_window && g_cur_page > kGamePages ? -float(s32(mem::r32(g_window + 0xa0))) / kRowPitch : 0.0f;
     fade(g_aa_layout, 0.0f - scrolled);
     for (size_t i = 0; i < g_port.size() && i < port_rows().size(); i++) {

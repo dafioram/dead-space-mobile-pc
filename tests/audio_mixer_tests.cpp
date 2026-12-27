@@ -310,6 +310,125 @@ void test_voice_volume_is_separate() {
     require_ok(out[2047 * 2] > 10000, "and can be heard again");
 }
 
+// ---- Headphone 3D
+
+struct Heard {
+    std::vector<float> left, right;
+};
+double loudness(const std::vector<float>& x) {
+    double sum = 0;
+    for (const float v : x) sum += double(v) * v;
+    return std::sqrt(sum / double(x.size()));
+}
+
+// A tone, or a click with hz = 0, from `pos`; the listener is at the origin and looks along +z (+x is to the left).
+Heard hear(float hz, audio_mixer::Vec3 pos, bool headphones = true, int mode = 2, std::uint32_t rate = 48000,
+           const char* name = "tone") {
+    auto clip = std::make_shared<audio_mixer::Clip>();
+    clip->sample_rate = rate, clip->channels = 1, clip->frame_count = rate / 2;
+    for (std::uint32_t i = 0; i < clip->frame_count; i++)
+        clip->samples.push_back(hz > 0.0f ? 0.5f * float(std::sin(6.283185307 * hz * i / rate)) : i == 100 ? 1.0f : 0.0f);
+    audio_mixer::Mixer mixer(rate);
+    mixer.set_headphone_3d(headphones);
+    mixer.play_sfx(name, clip, mode, pos, 5.0f, 30.0f);
+    std::vector<std::int16_t> out(rate / 4 * 2);
+    mixer.mix_s16(out.data(), rate / 4);
+    Heard h;
+    for (std::size_t i = 0; i < out.size(); i += 2) h.left.push_back(out[i] / 32767.0f), h.right.push_back(out[i + 1] / 32767.0f);
+    return h;
+}
+int peak_at(const std::vector<float>& x) {
+    int best = 0;
+    for (int i = 0; i < int(x.size()); i++)
+        if (std::fabs(x[std::size_t(i)]) > std::fabs(x[std::size_t(best)])) best = i;
+    return best;
+}
+double db(double a, double b) { return 20.0 * std::log10(a / b); }
+
+void test_headphone_direction() {
+    using audio_mixer::Vec3;
+    const Vec3 ahead{0, 0, 4}, behind{0, 0, -4}, left{4, 0, 0}, right{-4, 0, 0};
+    // straight ahead nothing changes
+    for (const float hz : {200.0f, 1000.0f, 6000.0f}) {
+        const Heard a = hear(hz, ahead), b = hear(hz, ahead, false);
+        require_ok(std::fabs(db(loudness(a.left), loudness(b.left))) < 0.1 && std::fabs(db(loudness(a.right), loudness(b.right))) < 0.1,
+                   "a sound ahead is as loud and clear as without it");
+    }
+    // from the side: later, quieter and duller in the far ear, but never silent there as with panning
+    const Heard click = hear(0, left);
+    const int late = peak_at(click.right) - peak_at(click.left);
+    require_ok(late >= 29 && late <= 34, "0.6 to 0.7 ms later in the far ear");
+    require_ok(peak_at(hear(0, right).left) - peak_at(hear(0, right).right) == late, "both sides are alike");
+    const Heard low = hear(200, left), high = hear(6000, left);
+    const double low_db = db(loudness(low.left), loudness(low.right)), high_db = db(loudness(high.left), loudness(high.right));
+    require_ok(low_db > 3 && low_db < 6 && high_db > 12 && high_db < 22, "the head hides high tones from the far ear");
+    // behind: duller than ahead, the same in both ears
+    const Heard back = hear(6000, behind), front = hear(6000, ahead);
+    require_ok(loudness(back.left) == loudness(back.right), "behind is in the middle");
+    const double duller = db(loudness(front.left), loudness(back.left)), bass = db(loudness(hear(150, ahead).left), loudness(hear(150, behind).left));
+    require_ok(duller > 10 && bass < 0.5, "high tones are weaker from behind, low ones are not");
+    const double growl = db(loudness(hear(700, ahead).left), loudness(hear(700, behind).left));
+    require_ok(growl > 3.5 && growl < 7, "clearly heard where the monsters' growls are");
+    // other output rates
+    for (const std::uint32_t rate : {22050u, 44100u, 192000u}) {
+        const Heard h = hear(0, left, true, 2, rate);
+        require_ok(std::abs((peak_at(h.right) - peak_at(h.left)) - int(0.00065 * rate)) <= int(rate / 24000) + 1, "same delay at any rate");
+    }
+}
+
+void test_headphone_leaves_the_rest_alone() {
+    using audio_mixer::Vec3;
+    const Vec3 left{4, 0, 0};
+    require_ok(hear(500, left, true, 0).left == hear(500, left, false, 0).left, "sounds without a position are not touched");
+    require_ok(hear(500, {}, true).right == hear(500, {}, false).right, "nor are those at no position");
+    for (const char* own : {"deadspace/player/attack/attack", "deadspace/player/movement/stomp", "deadspace/plasma_cutter/fire",
+                            "deadspace/line_gun/line_gun_fire", "deadspace/ripper/fire", "deadspace/stasis/stasis"}) {
+        const Heard on = hear(500, left, true, 2, 48000, own), off = hear(500, left, false, 2, 48000, own);
+        require_ok(on.left == off.left && on.right == off.right, "nor are Vandal's own");
+    }
+    for (const char* other : {"deadspace/slasher/attack", "deadspace/line_gun/line_gun_mine_explode", "deadspace/ripper_blade/spinning",
+                              "deadspace/stasis/stasis_impact", "deadspace/props/door/door_open"})
+        require_ok(hear(500, left, true, 2, 48000, other).right != hear(500, left, false, 2, 48000, other).right, "all others are");
+    const auto line = make_dc_clip(4800, 0.5f, 48000, 1);
+    std::vector<std::int16_t> a(2048), b(2048);
+    for (const bool on : {false, true}) {
+        audio_mixer::Mixer mixer(48000);
+        mixer.set_headphone_3d(on);
+        mixer.play_vo("line", "", line);
+        mixer.play_music("song", line);
+        mixer.mix_s16(on ? b.data() : a.data(), 1024);
+    }
+    require_ok(a == b, "dialogue and music are not touched");
+    // directions that cannot be told: at the listener, straight above, and a listener without a direction
+    for (const auto& d : {headphone_3d::direction(0, 1, 0, 0, 0), headphone_3d::direction(0, 1, 0.05f, 0, 0), headphone_3d::direction(0, 0, 3, 0, 0)})
+        require_ok(d.side == 0.0f && d.front == 1.0f, "as if ahead");
+    require_ok(headphone_3d::direction(0, 1, 0, 5, 0).front == 0.0f, "above is neither ahead nor behind");
+}
+
+// Turning round, switching the option and stopping while a loud tone plays: no jump that would be heard as a click.
+void test_headphone_changes_without_clicks() {
+    auto clip = std::make_shared<audio_mixer::Clip>();
+    clip->sample_rate = 48000, clip->channels = 1, clip->frame_count = 480, clip->loop = true;
+    for (int i = 0; i < 480; i++) clip->samples.push_back(0.9f * float(std::sin(6.283185307 * 200 * i / 48000)));
+    audio_mixer::Mixer mixer(48000);
+    const int handle = mixer.play_sfx("tone", clip, 2, {4, 0, 0}, 5.0f, 30.0f);
+    std::vector<std::int16_t> out(256 * 2);
+    int last[2] = {0, 0}, jump = 0;
+    for (int block = 0; block < 400; block++) {
+        if (block % 20 == 10) mixer.set_headphone_3d(block / 20 % 3 != 0);
+        const float turn = float(block) * 0.4f;  // fast: a full turn in 16 blocks
+        mixer.set_listener({}, {std::sin(turn), 0, std::cos(turn)});
+        if (block == 390) mixer.stop_sfx(handle, "tone");
+        mixer.mix_s16(out.data(), 256);
+        for (std::size_t i = 0; i < out.size(); i++) {
+            if (block > 0 || i > 1) jump = std::max(jump, std::abs(out[i] - last[i & 1]));
+            last[i & 1] = out[i];
+        }
+    }
+    require_ok(jump < 900, "no clicks");  // (the tone itself moves by up to 390 per sample)
+    require_ok(!mixer.is_playing(handle, "tone") && last[0] == 0 && last[1] == 0 && mixer.active_sfx_count() == 0, "stops");
+}
+
 }  // namespace
 
 int main() {
@@ -320,6 +439,9 @@ int main() {
     test_fsb_library_and_playback();
     test_mixer_stats_and_reset();
     test_voice_volume_is_separate();
+    test_headphone_direction();
+    test_headphone_leaves_the_rest_alone();
+    test_headphone_changes_without_clicks();
     std::puts("audio_mixer_tests: PASS");
     return 0;
 }

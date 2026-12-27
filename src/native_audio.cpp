@@ -69,6 +69,7 @@ u32 fn_app_inst = 0;
 u32 fn_world_layer = 0;
 
 constexpr const char* kVoiceVolumeKey = "voice_volume";
+constexpr const char* kHeadphone3dKey = "headphone_3d";
 int stored_voice_volume() { return std::min(settings::get_int(kVoiceVolumeKey, -1), 100); }  // -1: follows Sound FX
 
 u32 fnv1a_cstr(const char* s) {
@@ -312,6 +313,7 @@ void ensure_initialized() {
     }
     const u32 out_rate = u32(have.freq > 0 ? have.freq : want.freq);
     g_mixer.set_output_rate(out_rate);
+    g_mixer.set_headphone_3d(headphone_3d());
     SDL_PauseAudioDevice(g_dev, 0);
     LOGI("native audio: SDL2 host mixer started (%u Hz, %d ch, %u frames [%s], %u SFX slots + VO + Music)",
          unsigned(out_rate), int(have.channels), unsigned(have.samples),
@@ -574,6 +576,13 @@ void install_voice_volume() {
     g_voice_volume_sites[0] = play + 0x15c;
     g_voice_volume_sites[1] = category + 0xa4;
     fn_set_volume = set;
+}
+
+bool headphone_3d() { return settings::get_int(kHeadphone3dKey, 0) != 0; }
+
+void set_headphone_3d(bool on) {
+    settings::set_int(kHeadphone3dKey, on ? 1 : 0);
+    g_mixer.set_headphone_3d(on);
 }
 
 int voice_volume() {
