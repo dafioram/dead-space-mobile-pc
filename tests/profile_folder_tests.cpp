@@ -9,6 +9,13 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include "save_fixture.h"
 #include "save_io.h"
 
@@ -26,21 +33,25 @@ namespace {
         }                                                                \
     } while (0)
 
-// A settings.sb as the game writes it: one dictionary with a number, then the flags as booleans.
-save_fixture::Bytes settings(const Flags& flags) {
+// A settings.sb as the game writes it: one dictionary with a number, then the flags as booleans. The game does not leave
+// bytes before the dictionary (`before`) or before a flag's value (`gap`), but the format allows it.
+save_fixture::Bytes settings(const Flags& flags, size_t before = 0, size_t gap = 0) {
     using namespace save_fixture;
     Bytes strings, headers, data, symbols, out{'S', 'B', 'I', 'N'};
     u32(strings, uint32_t(flags.size() + 1));
     const auto text = [&](const std::string& s) { u32(strings, uint32_t(s.size())); strings.insert(strings.end(), s.begin(), s.end()); };
     text("brightness");
     for (const auto& f : flags) text(f.first);
-    u16(data, uint16_t(flags.size() + 1)), u16(data, uint16_t(4 + 12 + 10 * flags.size() - 1));  // (without the last padding byte)
+    data.resize(before);
+    u16(data, uint16_t(flags.size() + 1)), u16(data, uint16_t(4 + 12 + 10 * flags.size() - (gap ? 0 : 1)));  // (without the last padding byte)
     u16(data, 1), u16(data, 10), u16(data, 12), u16(data, 0), u32(data, 0x3f000000);
     for (size_t i = 0; i < flags.size(); i++) {
-        u16(data, uint16_t(i + 2)), u16(data, 9), u16(data, uint16_t(data.size() + 4)), u16(data, 0);
-        data.push_back(uint8_t(flags[i].second)), data.push_back(0);
+        u16(data, uint16_t(i + 2)), u16(data, 9), u32(data, uint32_t(data.size() + 4 - before + gap));
+        data.insert(data.end(), gap, 0);
+        data.push_back(uint8_t(flags[i].second));
+        if (!gap) data.push_back(0);
     }
-    u32(headers, 1), u32(symbols, 0), u32(out, 2);
+    u32(headers, uint32_t(before << 3 | 1)), u32(symbols, 0), u32(out, 2);
     chunk(out, "STRU", {}), chunk(out, "FIEL", {}), chunk(out, "ENUM", {}), chunk(out, "OHDR", headers);
     chunk(out, "DATA", data), chunk(out, "STRS", strings), chunk(out, "SYMB", symbols);
     return out;
@@ -149,6 +160,41 @@ void test_damaged_files() {
     CHECK(h.start(true) == Reason::launcher);
 }
 
+void test_unusual_layouts() {
+    for (size_t before : {0, 1, 2})
+        for (size_t gap : {0, 1}) {
+            Install g("layout");
+            Install::write(g.old_saves(), settings(kSlot3, before, gap));
+            CHECK(g.uses(Reason::kept_old));
+            Install::write(g.old_saves(), settings(kDeleted, before, gap));
+            CHECK(g.uses(Reason::launcher));
+        }
+}
+
+// A settings.sb that opens but cannot be read, as on a failing disk.
+void test_read_errors() {
+    Install g("read-error");
+    Install::write(g.old_saves(), settings(kSlot1));
+    Install::write(g.launcher_saves(), settings(kMenuOnly));
+    CHECK(g.uses(Reason::kept_old));
+    const fs::path file = g.launcher_saves() / "data/data/com.ea.deadspace/files/var/settings.sb";
+#if defined(_WIN32)
+    const HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(h != INVALID_HANDLE_VALUE && LockFile(h, 0, 0, 1, 0));
+#elif defined(__linux__)
+    fs::remove(file);
+    fs::create_symlink("/proc/self/mem", file);  // a regular file whose first page is never readable
+    CHECK(fs::is_regular_file(file));
+#endif
+#if defined(_WIN32) || defined(__linux__)
+    CHECK(g.start(true) == Reason::launcher);  // something is there: the game reports it, nothing is hidden
+    CHECK(g.start(false) == Reason::kept_old);
+#endif
+#ifdef _WIN32
+    CloseHandle(h);
+#endif
+}
+
 void test_nothing_is_written() {
     Install g("readonly");
     Install::write(g.old_saves(), settings(kSlot1));
@@ -165,6 +211,8 @@ int main() {
     test_old_saves_are_kept();
     test_games_in_both_folders();
     test_damaged_files();
+    test_unusual_layouts();
+    test_read_errors();
     test_nothing_is_written();
     std::puts("profile_folder_tests passed");
 }

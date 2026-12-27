@@ -4,8 +4,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "save_io.h"
@@ -52,7 +52,7 @@ bool read_slots(std::span<const uint8_t> file, Slots& out) {
     size_t entry = root + 4;
     for (uint32_t i = 0, count = le(data, root, 2); i < count && entry + 8 <= data.size(); i++) {
         const uint32_t key = le(data, entry, 2), type = le(data, entry + 2, 2);
-        const size_t value = root + le(data, entry + 4, 2);
+        const size_t offset = le(data, entry + 4, 4), value = root + offset;
         size_t size = 4;
         if (type == 1 || type == 2 || type == 9) size = 1;
         else if (type == 3 || type == 4 || type == 12 || type == 13 || type == 20) size = 2;
@@ -63,7 +63,7 @@ bool read_slots(std::span<const uint8_t> file, Slots& out) {
             if (name == "profile00_active" || name == "profile01_active" || name == "profile02_active")
                 out.in_use = out.started = true;
         }
-        const size_t next = value + ((size + 1) & ~size_t(1));
+        const size_t next = root + ((offset + size + 1) & ~size_t(1));  // entries are aligned within the dictionary
         if (next <= entry) return false;
         entry = next;
     }
@@ -80,9 +80,12 @@ bool slots_of(const fs::path& userdata, Slots& out) {
     if (type == fs::file_type::not_found) return true;
     if (type != fs::file_type::regular) return false;
     std::ifstream in(file, std::ios::binary);
-    const std::vector<char> text{std::istreambuf_iterator<char>(in), {}};
-    if (!in.is_open() || in.bad()) return false;
-    return read_slots({reinterpret_cast<const uint8_t*>(text.data()), text.size()}, out);
+    if (!in.is_open()) return false;
+    std::string bytes;  // (istreambuf_iterator throws on a read error with libstdc++)
+    char block[4096];
+    while (in.read(block, sizeof block) || in.gcount() > 0) bytes.append(block, size_t(in.gcount()));
+    if (in.bad()) return false;
+    return read_slots({reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()}, out);
 }
 
 // A checkpoint without a readable settings.sb: something is wrong, but it is not a new folder.
