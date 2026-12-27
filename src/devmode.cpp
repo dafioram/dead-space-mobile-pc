@@ -23,9 +23,12 @@
 //   scripts                encounter scripts, their state and spawn zones
 //   look                   report what E would use (every nearby candidate)
 //   call OBJ SYMBOL        call a game method on object OBJ (hex address)
+//   asset PATH              where the game gets a file from, e.g. published/models/burst_rifle.m3g
+//   sound NAME              play a sound by its name in soundBase.sb, e.g. deadspace/corer/fire_projectile
 //   codecs DIR             decode every .sps under DIR with our decoder and the game's own, and compare
 //   audit [DIST]           stand DIST m in front of every usable object; report where E picks wrong
 #include "devmode.h"
+#include "hle/hle.h"
 #include "host_file.h"
 
 #include <atomic>
@@ -54,6 +57,8 @@
 #include "menu_nav.h"
 #include "render/native.h"
 #include "interact.h"
+#include "ipad_assets.h"
+#include "native_audio.h"
 #include "log.h"
 #include "memory.h"
 #include "game_layout.h"
@@ -512,6 +517,24 @@ void run(const std::string& line) {
             u32 fn = elf::find(sym);
             if (!fn) return out("error: no symbol " + sym);
             out(fmt("%s -> %08x", sym.c_str(), cpu::call(fn, {obj})));
+        });
+    } else if (c == "asset") {  // asset PATH: where the game gets a file from
+        const std::string path = arg(1);
+        std::error_code ec;
+        const auto on_disk = std::filesystem::file_size(host_file::path(hle::g_assets_dir + "/" + path), ec);
+        if (const auto file = ipad_assets::overlay().find(path)) {
+            const auto bytes = patches::asset(path);
+            out(fmt("%s: from the iPad, %d bytes", path.c_str(), bytes ? int(bytes->size()) : -1));
+        } else if (const auto bytes = patches::asset(path)) {
+            out(fmt("%s: changed by the port, %d bytes", path.c_str(), int(bytes->size())));
+        } else {
+            out(ec ? path + ": missing" : fmt("%s: Android's, %d bytes", path.c_str(), int(on_disk)));
+        }
+    } else if (c == "sound") {  // sound NAME: play one of the game's sounds, as the game does
+        const std::string name = arg(1);
+        game_job([name](u32) {
+            const int handle = native_audio::play_event(name);
+            out(name + (handle < 0 ? ": not played" : ": playing"));
         });
     } else if (c == "codecs") {  // codecs DIR: decode every .sps under DIR with our decoder and the game's, and compare
         const std::string dir = arg(1);

@@ -221,6 +221,8 @@ uses fractions of the screen.
 | `aimat`, `spawn TYPE [DIST]`, `god [1|0]` | Face a living enemy, spawn an enemy, toggle invulnerability |
 | `companion off|auto|window|displayN`, `companion shot NAME` | Companion window as opened by `--companion` and its variants / PNG of what it shows |
 | `rich [CREDITS] [NODES]`, `health N` | Change inventory or player health |
+| `asset PATH` | Where the game gets a file from (Android, the iPad, or changed by the port), e.g. `published/models/burst_rifle.m3g` |
+| `sound NAME` | Play a sound by its name in `soundBase.sb`, e.g. `deadspace/corer/fire_projectile` (native audio player only) |
 | `codecs DIR` | Decode every `.sps` under `DIR` (no spaces in the path) with our decoder and the game's own, and compare; see [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#the-games-decoders) |
 | `call OBJ SYMBOL`, `audit [DIST]` | Raw native method call / teleport-based interaction audit; expert-only |
 | `kill` | Disabled: the existing enemy-kill implementation is known broken |

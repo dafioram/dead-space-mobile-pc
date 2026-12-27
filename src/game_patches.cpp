@@ -31,8 +31,10 @@
 #include "hle/hle.h"
 #include "input.h"
 #include "custom_map.h"
+#include "ipad_assets.h"
 #include "level_index.h"
 #include "log.h"
+#include "log_path.h"
 #include "menu_geometry.h"
 #include "options_paging.h"
 #include "render/native.h"
@@ -1772,6 +1774,12 @@ std::shared_ptr<const std::vector<u8>> asset(const std::string& path) {
         }))
         return s;
     if (auto s = survival::asset(p)) return s;
+    if (const auto file = ipad_assets::overlay().find(p)) {
+        auto bytes = read_file(*file);
+        if (!bytes.empty()) return std::make_shared<const std::vector<u8>>(std::move(bytes));
+        LOGW("iPad assets: cannot read %s", logging::display_path(*file).c_str());
+        return nullptr;
+    }
     bool layouts = p == "published/layoutdata/layouts.xml.sb";
     bool sound_base_file = p == "published/sounds/soundBase.sb";
     const Lang* lang = nullptr;
@@ -1824,6 +1832,7 @@ void append_asset_list(const std::string& dir, std::vector<std::string>& names) 
     while (!p.empty() && p[0] == '/') p.erase(0, 1);
     while (!p.empty() && p.back() == '/') p.pop_back();
     if (p == "published/maps") survival::append_map_listings(names);
+    ipad_assets::overlay().add_to_listing(p, names);
 }
 
 void install() {
@@ -1846,6 +1855,8 @@ void install() {
     if (!native_audio::active()) {
         if (!audio_voices::install()) LOGW("audio voices: unrecognized game code; voice limit unchanged");
         native_audio::install_voice_volume();
+        if (ipad_assets::overlay().ipad_only_files())
+            LOGI("audio: the Heavy Pulse Rifle's sounds are in the iPad's banks, which only the native audio player can read");
     }
     if (!unlock_hard::install()) LOGW("unlock-hard: unrecognized game code; Hard difficulty unchanged");
     if (!nightmare_mode::install()) LOGW("nightmare-mode: unrecognized game code; Nightmare difficulty unchanged");

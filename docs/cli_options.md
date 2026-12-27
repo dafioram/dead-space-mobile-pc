@@ -101,6 +101,7 @@ These flags are intended for testing, diagnosis, and automation rather than ordi
 | `--give-weapons` | Grant weapons on the first gameplay frame. |
 | `--input SCRIPT` | Run a frame-driven keyboard/mouse input script. Enables test mode and bypasses window-focus checks — do not use for normal manual play. See [Scripted input & capture formats](#scripted-input--capture-formats). |
 | `--taps SCRIPT` | Run a frame-driven touch/swipe input script. See [Scripted input & capture formats](#scripted-input--capture-formats). |
+| `--ipad-player-model` | Use the player model of the imported iPad IPA. It looks the same and adds the four animations of the Heavy Pulse Rifle, which is not in the game yet. |
 | `--exit-frame N` | Exit cleanly after `N` displayed frames. |
 | `--shots FRAMES` | Capture comma-separated displayed frame numbers (e.g. `--shots 120,240,360`). |
 | `--shot-dir DIR` | Output directory for scripted screenshots (default: `shots/` beside the executable). |

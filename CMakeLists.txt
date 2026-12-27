@@ -71,6 +71,7 @@ add_executable(deadspace
     src/survival_sounds.cpp
     src/subtitle_defaults.cpp
     src/audio_voices.cpp
+    src/ipad_assets.cpp
     src/native_audio.cpp
     src/game_codecs.cpp
     src/sound_base_patch.cpp

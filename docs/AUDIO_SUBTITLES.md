@@ -41,8 +41,17 @@ up in edited games. Both players can play the same ones:
 | `0x19` | EA Speex | The game's decoder (`src/game_codecs.cpp`) |
 | `0x13` | EA-XMA | Nothing: it is in the game's codec table, but neither player has a decoder |
 
-The native player also reads uncompressed 16-bit PCM from FSB4 banks (`src/fsb_library.h`), as in the iPad version. The
-[sounds of Survival](SURVIVAL.md#sounds) come from there.
+The native player also reads uncompressed 16-bit PCM from FSB4 banks (`src/fsb_library.h`), as in the iPad version.
+
+### Sounds only the iPad has
+
+The six sounds of the Heavy Pulse Rifle are missing from `soundBase.sb`. When an iPad IPA has been imported, the native player
+adds them under the names the iPad uses, `deadspace/burst_rifle/fire_loop`, `shot_end`, `charged`, `warning`, `overheat` and
+`active_reload_success`. `src/ipad_sounds.h` lists their clips in the iPad's banks, with the volumes and the second layer
+(falling shells) of `fire_loop` and `shot_end` from its `deadspace.fev`. The [sounds of Survival](SURVIVAL.md#sounds) come from the
+iPad's banks too. Nothing else does.
+
+With `--legacy-audio` these sounds are silent: the original player cannot read the banks. The log says so at the start.
 
 ### The game's decoders
 

@@ -24,7 +24,7 @@ Packs in `mods/textures/` are scanned in alphabetical folder-name order (later f
 4. Imported **HD KTX1** (`<16-hex>.ktx`) in `gamedata/texture_hd/`
 5. Stock texture from the imported APK
 
-When an iPad IPA is imported with `--ipa`, matching **iPad 2 specular maps** (`*_spec.m3g`) are also attached automatically in the **Native** renderer (including when the diffuse texture comes from a custom pack, HD KTX1, or stock Android). Both iPad 2 HD diffuse replacements and specular maps follow **Options > Graphics > Texture Packs (Restart)**.
+When an iPad IPA is imported with `--ipa`, matching **iPad 2 specular maps** (`*_spec.m3g`) are also attached automatically in the **Native** renderer (including when the diffuse texture comes from a custom pack, HD KTX1, or stock Android). Textures only the iPad has (those of the Heavy Pulse Rifle, `src/ipad_assets.h`) are upgraded the same way, from the smaller version in `ios_assets/published/textures/`. Both iPad 2 HD diffuse replacements and specular maps follow **Options > Graphics > Texture Packs (Restart)**.
 
 ---
 

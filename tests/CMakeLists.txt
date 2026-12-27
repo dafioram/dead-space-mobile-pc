@@ -273,6 +273,11 @@ target_include_directories(ios_asset_decoders_tests PRIVATE ../src)
 add_test(NAME ios_asset_decoders COMMAND ios_asset_decoders_tests)
 set_tests_properties(ios_asset_decoders PROPERTIES TIMEOUT 60)
 
+add_executable(ipad_assets_tests ipad_assets_tests.cpp ../src/ipad_assets.cpp ../src/log.cpp)
+target_include_directories(ipad_assets_tests PRIVATE ../src)
+add_test(NAME ipad_assets COMMAND ipad_assets_tests)
+set_tests_properties(ipad_assets PROPERTIES TIMEOUT 60)
+
 add_executable(sps_decode_tests sps_decode_tests.cpp)
 target_include_directories(sps_decode_tests PRIVATE ../src)
 add_test(NAME sps_decode COMMAND sps_decode_tests)

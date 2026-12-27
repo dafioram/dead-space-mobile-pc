@@ -5,6 +5,8 @@
 // Android M3G level-0 payload (<assets>/published/textures/). Works across all
 // supported Android APK variants (original ATC, legacy ETC2, Reanimated) without
 // guest code hooks and without modifying UI sprite atlases (published_ipad/).
+// Textures Android does not have (ipad_assets.h) are matched by the iPad's own
+// smaller version (published/textures/), which is what the game then uploads.
 #pragma once
 
 #include <algorithm>
@@ -19,6 +21,7 @@
 #include <vector>
 
 #include "host_file.h"
+#include "ipad_assets.h"
 #include "ktx_texture.h"
 #include "m3g_image.h"
 
@@ -111,7 +114,7 @@ inline void downscale_rgba_half(int& w, int& h, std::vector<std::uint8_t>& rgba)
 
 }  // namespace detail
 
-// Maps an Android M3G Image2D format byte (matching OpenGLES11Renderer::bindImage)
+// Maps an M3G Image2D format byte (matching OpenGLES11Renderer::bindImage)
 // to its GL upload format enum and tightly packed level-0 byte size.
 inline bool android_m3g_level0_info(std::uint8_t fmt, std::uint32_t w, std::uint32_t h,
                                     std::uint32_t& gl_fmt_out, std::size_t& bytes_out) {
@@ -127,6 +130,11 @@ inline bool android_m3g_level0_info(std::uint8_t fmt, std::uint32_t w, std::uint
     case 116: gl_fmt_out = tex_decode::k_ETC1_RGB8; bytes_out = blocks * 8u; return true;
     case 120: gl_fmt_out = tex_decode::k_ATC_RGB; bytes_out = blocks * 8u; return true;
     case 121: gl_fmt_out = tex_decode::k_ATC_RGBA_EXPLICIT; bytes_out = blocks * 16u; return true;
+    case m3g_image::kFormatPvrtc4Rgb:
+    case m3g_image::kFormatPvrtc4Rgba:
+        gl_fmt_out = fmt == m3g_image::kFormatPvrtc4Rgba ? tex_decode::k_PVRTC_RGBA_4BPPV1 : tex_decode::k_PVRTC_RGB_4BPPV1;
+        bytes_out = tex_decode::pvrtc4_data_size(int(w), int(h));
+        return bytes_out != 0;
     default:  return false;
     }
 }
@@ -237,6 +245,12 @@ public:
             if (!e.is_regular_file()) continue;
             if (detail::to_lower(host_file::utf8(e.path().extension())) != ".m3g") continue;
             android_stems[detail::to_lower(host_file::utf8(e.path().stem()))] = host_file::utf8(e.path());
+        }
+        // Those only the iPad has: the game gets its smaller version.
+        for (const std::string_view name : ipad_assets::kIpadOnly) {
+            const fs::path file = host_file::path(ios_assets_dir) / name;
+            if (name.starts_with("published/textures/") && fs::is_regular_file(file, ec))
+                android_stems.emplace(detail::to_lower(host_file::utf8(file.stem())), host_file::utf8(file));
         }
         if (android_stems.empty()) return;
 

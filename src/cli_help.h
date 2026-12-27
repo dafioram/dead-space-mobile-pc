@@ -86,6 +86,8 @@ Developer options (see docs/debug_menu.md):
   --dump-audio FILE         Dump streamed game audio to FILE.
   --legacy-audio            Use legacy guest EAAudioCore audio engine instead of
                             the default host SDL2 mixer (--native-audio).
+  --ipad-player-model       Use the iPad's player model, which has the animations of
+                            the Heavy Pulse Rifle (needs --ipa; for development).
   --dump-textures DIR       Dump compressed texture payloads to DIR.
   --dump-textures-png        Dump decoded textures into mods/textures/_dump.
   --crash-test              Intentionally crash to test reporting. NOT gameplay.

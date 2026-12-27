@@ -21,6 +21,8 @@
 #include "game_codecs.h"
 #include "hle/hle.h"
 #include "host_file.h"
+#include "ipad_assets.h"
+#include "ipad_sounds.h"
 #include "log.h"
 #include "memory.h"
 #include "settings.h"
@@ -56,7 +58,7 @@ std::string g_dump_path;
 
 std::unordered_map<std::string, sound_base::Record> g_records;
 fsb_library::Library g_fsb_lib;
-std::unordered_map<std::string, fsb_library::Library> g_other_banks;  // by file, for play_bank_clip
+fsb_library::Library g_ipad_banks;  // a sound missing on Android is not looked up here
 std::unordered_map<std::string, std::shared_ptr<const audio_mixer::Clip>> g_clip_cache;
 std::unordered_map<std::string, u32> g_duration_cache;
 std::unordered_map<std::string, std::size_t> g_last_variant;
@@ -191,6 +193,19 @@ std::shared_ptr<const audio_mixer::Clip> load_sps_clip(const std::string& sb_rel
         auto it = g_clip_cache.find(sb_rel);
         if (it != g_clip_cache.end()) return it->second;
     }
+    if (const auto* event = ipad_sounds::find(sb_rel)) {
+        auto clip = std::make_shared<audio_mixer::Clip>();
+        std::string err;
+        if (ipad_sounds::load(g_ipad_banks, *event, *clip, &err)) {
+            ++g_fsb_decoded;
+        } else {
+            ++g_failed_decodes;
+            LOGW("native audio: failed to decode the iPad's %s: %s", sb_rel.c_str(), err.c_str());
+            clip = nullptr;
+        }
+        if (cache) g_clip_cache[sb_rel] = clip;
+        return clip;
+    }
     if (fsb_library::Library::is_explicit_ref(sb_rel)) {
         const auto* entry = g_fsb_lib.find(sb_rel);
         if (!entry) {
@@ -259,6 +274,27 @@ void sdl_audio_callback(void*, Uint8* stream, int len) {
     }
 }
 
+// The sounds only the iPad has, as further entries of soundBase.sb. An edited one may have its own.
+void add_ipad_events() {
+    g_ipad_banks.clear();
+    if (ipad_assets::directory().empty()) return;
+    const auto sounds = host_file::path(ipad_assets::directory()) / "published" / "sounds";
+    for (const char* bank : ipad_sounds::kBanks) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(sounds / bank, ec)) g_ipad_banks.index_file(sounds / bank);
+    }
+    unsigned added = 0;
+    for (const auto& event : ipad_sounds::kEvents) {
+        if (!ipad_sounds::available(g_ipad_banks, event)) continue;
+        sound_base::Record rec;
+        rec.name = event.name;
+        rec.mode = 1, rec.min_range = 5, rec.max_range = 30;  // as the other weapons
+        rec.files = {rec.name};
+        added += g_records.emplace(rec.name, rec).second;
+    }
+    if (added) LOGI("native audio: added %u sound(s) from the iPad's banks", added);
+}
+
 void ensure_initialized() {
     if (g_initialized) return;
     g_initialized = true;
@@ -291,6 +327,7 @@ void ensure_initialized() {
         LOGI("native audio: indexed %u FSB4 clip(s) across %u bank(s)",
              unsigned(g_fsb_lib.clip_count()), unsigned(fsb_banks));
     }
+    add_ipad_events();
 
     if (!g_dump_path.empty()) {
         std::lock_guard<std::mutex> lk(g_dump_mu);
@@ -443,7 +480,9 @@ void hk_get_sfx_length(cpu::Ctx& c) {
         auto rit = g_records.find(name);
         if (rit != g_records.end() && !rit->second.files.empty()) {
             const std::string& ref = rit->second.files[0];
-            if (fsb_library::Library::is_explicit_ref(ref)) {
+            if (const auto* event = ipad_sounds::find(ref)) {
+                ms = ipad_sounds::duration_ms(g_ipad_banks, *event);
+            } else if (fsb_library::Library::is_explicit_ref(ref)) {
                 if (const auto* entry = g_fsb_lib.find(ref)) ms = entry->sample.duration_ms();
             } else {
                 const std::vector<u8> head = read_host_bytes(resolve_sps_path(ref), 24);
@@ -708,6 +747,8 @@ bool install() {
     return true;
 }
 
+int play_event(const std::string& name) { return g_active ? play_event_internal(name, {}) : -1; }
+
 bool has_fsb_clip(const char* ref) {
     if (!g_active || !ref || !*ref) return false;
     ensure_initialized();
@@ -731,32 +772,27 @@ int play_fsb_clip(const char* ref, bool loop, int mode, float x, float y, float 
     return g_mixer.play_sfx(entry->sample.name, clip, mode, pos, min_range, max_range);
 }
 
-int play_bank_clip(const std::string& bank_file, const std::string& name, bool loop, float volume) {
+int play_ipad_clip(const std::string& ref, bool loop, float volume) {
     if (!g_active) return -1;
     ensure_initialized();
     if (!sound_enabled_in_tweaks()) return -1;
-    const std::string key = bank_file + "#" + name;
-    auto it = g_clip_cache.find(key);
+    auto it = g_clip_cache.find(ref);
     if (it == g_clip_cache.end()) {
-        const auto [bank, added] = g_other_banks.try_emplace(bank_file);
-        std::string err = "the bank cannot be read";
-        if (added) bank->second.index_file(host_file::path(bank_file), &err);
-        std::shared_ptr<audio_mixer::Clip> clip;
-        if (const auto* entry = bank->second.find(host_file::utf8(host_file::path(bank_file).filename()) + "#" + name)) {
-            clip = std::make_shared<audio_mixer::Clip>();
-            if (!bank->second.load_clip(*entry, *clip, false, &err)) clip.reset();
-        }
-        if (clip) {
+        std::string err = "not in the iPad's banks";
+        auto clip = std::make_shared<audio_mixer::Clip>();
+        const auto* entry = g_ipad_banks.find(ref);
+        if (entry && g_ipad_banks.load_clip(*entry, *clip, false, &err)) {
             ++g_fsb_decoded;
             for (float& sample : clip->samples) sample *= volume;
         } else {
             ++g_missing_clips;
-            LOGW("native audio: no clip %s (%s)", key.c_str(), err.c_str());
+            LOGW("native audio: no clip %s (%s)", ref.c_str(), err.c_str());
+            clip = nullptr;
         }
-        it = g_clip_cache.emplace(key, std::move(clip)).first;
+        it = g_clip_cache.emplace(ref, std::move(clip)).first;
     }
     if (!it->second) return -1;
-    return g_mixer.play_sfx(name, it->second, 0, {}, 0.0f, 0.0f, loop);
+    return g_mixer.play_sfx(ref, it->second, 0, {}, 0.0f, 0.0f, loop);
 }
 
 void stop_handle(int handle) {
@@ -794,7 +830,7 @@ void shutdown() {
     g_duration_cache.clear();
     g_records.clear();
     g_fsb_lib.clear();
-    g_other_banks.clear();
+    g_ipad_banks.clear();
     g_initialized = false;
     std::lock_guard<std::mutex> lk(g_dump_mu);
     if (g_dump_file) {
