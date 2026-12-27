@@ -61,6 +61,7 @@ add_executable(deadspace
     src/floor_drop_fixes.cpp
     src/solver_init.cpp
     src/headless_damage.cpp
+    src/pickup_label.cpp
     src/attack_range.cpp
     src/floor_step.cpp
     src/kinesis_hold.cpp
