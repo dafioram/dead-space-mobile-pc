@@ -107,5 +107,5 @@ Other bits can be set too: the tanks read `3`, the shaft `3`, and outside or in 
 ## Zero-G in this port
 
 - [ZERO_G_CAMERA.md](ZERO_G_CAMERA.md): looking around while standing on a wall or ceiling
-- [ZERO_G_TRAVERSAL.md](ZERO_G_TRAVERSAL.md): getting stuck where one sloped surface meets the next
+- [STEPS_AND_SLOPES.md](STEPS_AND_SLOPES.md): getting stuck where one sloped surface meets the next
 - `src/high_fps_physics.h`: landing after a jump above 60 FPS

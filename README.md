@@ -164,7 +164,7 @@ and ARM64 Debian (including software Mesa `llvmpipe` on Android).
 - Engine & hook design notes: [solver row initialization](docs/SOLVER_ROW_INITIALIZATION.md),
   [scripted input ownership](docs/SCRIPTED_INPUT_OWNERSHIP.md), [store list lifetime](docs/STORE_LIST_LIFETIME.md),
   [scene cache lifetime](docs/SCENE_CACHE_LIFETIME.md), [zero-G areas](docs/ZERO_G_ROOMS.md),
-  [camera](docs/ZERO_G_CAMERA.md) and [traversal](docs/ZERO_G_TRAVERSAL.md)
+  [camera](docs/ZERO_G_CAMERA.md) and [steps and slopes](docs/STEPS_AND_SLOPES.md)
 
 Pull requests are welcome. Read the [development and private-data rules](docs/DEVELOPMENT.md) first. Never attach APKs, assets, saves or dumps.
 

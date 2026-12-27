@@ -62,6 +62,7 @@ add_executable(deadspace
     src/solver_init.cpp
     src/headless_damage.cpp
     src/attack_range.cpp
+    src/floor_step.cpp
     src/kinesis_hold.cpp
     src/subtitle_defaults.cpp
     src/audio_voices.cpp

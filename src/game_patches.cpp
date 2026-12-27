@@ -22,6 +22,7 @@
 #include "frustum_culling.h"
 #include "guest_util.h"
 #include "attack_range.h"
+#include "floor_step.h"
 #include "headless_damage.h"
 #include "high_fps_physics.h"
 #include "kinesis_hold.h"
@@ -1820,6 +1821,7 @@ void install() {
     solver::install_joint_row_clear();
     headless_damage::install();
     attack_range::install();
+    if (!floor_step::install()) LOGW("floor steps: unrecognized game code; steps and slopes can hold the player up at high frame rates");
     kinesis_hold::install();
     if (!subtitle_defaults::install()) LOGW("subtitle defaults: unrecognized game code; defaults unchanged");
     if (native_audio::requested()) {
