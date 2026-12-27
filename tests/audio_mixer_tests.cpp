@@ -330,7 +330,7 @@ Heard hear(float hz, audio_mixer::Vec3 pos, bool headphones = true, int mode = 2
     audio_mixer::Mixer mixer(rate);
     mixer.set_headphone_3d(headphones);
     mixer.play_sfx("tone", clip, mode, pos, 5.0f, 30.0f);
-    std::vector<std::int16_t> out(rate / 2);
+    std::vector<std::int16_t> out(rate / 4 * 2);
     mixer.mix_s16(out.data(), rate / 4);
     Heard h;
     for (std::size_t i = 0; i < out.size(); i += 2) h.left.push_back(out[i] / 32767.0f), h.right.push_back(out[i + 1] / 32767.0f);
