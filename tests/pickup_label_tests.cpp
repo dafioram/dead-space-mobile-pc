@@ -49,10 +49,10 @@ void test() {
         mem::w32(mem::ELF_BASE + at, w);
         require(unchanged(), "nor the rest");
     }
-    for (auto [height, limit, size] : {std::tuple{480, 200.0f, 256}, {720, 300.0f, 256}, {1080, 450.0f, 256}, {1440, 600.0f, 512}, {2160, 900.0f, 512}, {4320, 1800.0f, 1024}, {9000, 3750.0f, 1024}}) {
+    for (auto [height, limit, size] : {std::tuple{480, 200.0f, 256}, {720, 200.0f, 256}, {900, 250.0f, 256}, {1080, 300.0f, 256}, {1440, 400.0f, 512}, {2160, 600.0f, 512}, {4320, 1200.0f, 1024}, {9000, 2500.0f, 1024}}) {
         restore();
         require(pickup_label::install(height), "installed");
-        require(loaded_limit() == limit, "the limit is the same part of every screen");
+        require(loaded_limit() == limit, "the limit is the same part of every screen, and never below the game's");
         require(loaded_size() == size && (word(kSize) & 0xfffff000) == 0x03a01000, "the picture is large enough");
         require(word(kLimit + 8) == 0xee070a90 && word(kSize + 4) == 0x13a01080, "VMOV s15,r0; the other size is left alone");
     }

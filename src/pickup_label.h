@@ -3,11 +3,13 @@
 // and so does the picture the panel is drawn into, which would be blurred otherwise.
 #pragma once
 
+#include <algorithm>
+
 namespace pickup_label {
 
-inline constexpr float kPhoneLimit = 200.0f;     // pixels, in the game: Tweaks +0xd80
-inline constexpr float kPhoneHeight = 480.0f;    // of a common phone's screen then
-inline constexpr float limit(int screen_h) { return kPhoneLimit * float(screen_h) / kPhoneHeight; }
+inline constexpr float kPhoneLimit = 200.0f;  // pixels, in the game: Tweaks +0xd80
+inline constexpr float kFrom = 720.0f;        // the screen height it fits; on lower ones it stays the game's
+inline constexpr float limit(int screen_h) { return std::max(kPhoneLimit, kPhoneLimit * float(screen_h) / kFrom); }
 
 // Width and height of the picture. The game's 256 is about as large as the panel looks from 2 m away at 1080p.
 inline constexpr int texture_size(int screen_h) {
