@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 
 namespace render::lighting_math {
 
@@ -157,6 +158,17 @@ inline float specular_exponent(float gloss) {
 // painted walls while preserving full bloom on emissive fixtures, RIG bars, and flashes.
 inline float bloom_extract_weight(float max_channel) {
     return smoothstep(kBloomThresholdLo, kBloomThresholdHi, max_channel);
+}
+
+// Size of bloom level 0, 1 or 2: 1/2, 1/4 and 1/8 of the screen, but never more than at 1080p. The blur is a fixed number of
+// these pixels wide, so on a higher resolution the glow around a lamp would become narrower.
+struct Size {
+    int w, h;
+};
+inline Size bloom_size(int screen_w, int screen_h, int level) {
+    constexpr int kMost = 1080;
+    if (screen_h > kMost) screen_w = int(std::int64_t(screen_w) * kMost / screen_h), screen_h = kMost;
+    return {std::max(1, screen_w >> (level + 1)), std::max(1, screen_h >> (level + 1))};
 }
 
 // Room-brightness bloom attenuation matching kFinalFS: keeps dark corridors

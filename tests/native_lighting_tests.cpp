@@ -162,6 +162,18 @@ void test_gloss_and_specular_lobe() {
           "kSpecScale levels are strictly increasing and bounded");
 }
 
+void test_bloom_size() {
+    const auto is = [](int w, int h, int level, int rw, int rh) {
+        const auto s = bloom_size(w, h, level);
+        check(s.w == rw && s.h == rh, "bloom level size");
+    };
+    is(1280, 720, 0, 640, 360), is(1280, 720, 2, 160, 90);  // up to 1080p: halves, as ever
+    is(1920, 1080, 0, 960, 540), is(1920, 1080, 2, 240, 135);
+    is(2560, 1440, 0, 960, 540), is(3840, 2160, 0, 960, 540), is(3840, 2160, 2, 240, 135);
+    is(3440, 1440, 0, 1290, 540), is(7680, 4320, 1, 480, 270);
+    is(1, 1, 2, 1, 1);
+}
+
 void test_bloom_bright_room_control() {
     // Ordinary bright painted corridor walls (<= 0.80) extract zero bloom;
     // emissive lamps, holograms, and weapon flashes (>= 0.95) retain strong bloom.
@@ -267,6 +279,7 @@ int main() {
     test_specular_compression_and_hue();
     test_smooth_headroom_and_no_washout();
     test_gloss_and_specular_lobe();
+    test_bloom_size();
     test_bloom_bright_room_control();
     test_local_diffuse_backoff_and_highlight_knee();
     test_temporal_smoothing_and_frustum_fade();
