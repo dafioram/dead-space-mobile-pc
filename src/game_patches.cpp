@@ -1822,6 +1822,7 @@ void install() {
     solver::install_joint_row_clear();
     headless_damage::install();
     pickup_label::install(g_config.screen_h);
+    pickup_label::install_panels();
     attack_range::install();
     if (!floor_step::install()) LOGW("floor steps: unrecognized game code; steps and slopes can hold the player up at high frame rates");
     kinesis_hold::install();

@@ -57,11 +57,24 @@ void test() {
         require(word(kLimit + 8) == 0xee070a90 && word(kSize + 4) == 0x13a01080, "VMOV s15,r0; the other size is left alone");
     }
 }
+void test_panels() {
+    constexpr u32 kFull = 0xb2fc8;
+    g_symbols = false;
+    mem::w32(mem::ELF_BASE + kFull, 0xe3500003), mem::w32(mem::ELF_BASE + kFull + 4, 0xda000029);
+    require(!pickup_label::install_panels() && word(kFull) == 0xe3500003, "a missing symbol changes nothing");
+    g_symbols = true;
+    mem::w32(mem::ELF_BASE + kFull + 4, 0);
+    require(!pickup_label::install_panels() && word(kFull) == 0xe3500003, "nor does unfamiliar code");
+    mem::w32(mem::ELF_BASE + kFull + 4, 0xda000029);
+    require(pickup_label::install_panels() && word(kFull) == (0xe3500000 | (pickup_label::kPanels - 1)), "CMP r0, #7");
+    require(!pickup_label::install_panels() && word(kFull) == (0xe3500000 | (pickup_label::kPanels - 1)), "only once");
+}
 }  // namespace
 
 namespace elf {
 u32 find(const std::string& name) {
     if (!g_symbols) return 0;
+    if (name == "_ZN14LayerGameWorld13getPickupQuadEv") return mem::ELF_BASE + 0xb2f3c;
     return mem::ELF_BASE + (name.find("PickupQuad") != std::string::npos ? 0x1ceb14 : 0x12ee14);
 }
 }  // namespace elf
@@ -72,6 +85,7 @@ void write(char, const char*, ...) {}
 int main() {
     try {
         test();
+        test_panels();
         std::cout << "Item label size tests passed; no game executed\n";
         return 0;
     } catch (const std::exception& error) {
