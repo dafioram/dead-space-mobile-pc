@@ -115,6 +115,40 @@ void test_level_ground_and_bad_values() {
     require(raised([](float radius) { return over_slope(radius, -0.0f, 17); }) < 0.025f, "on the game's ramps the feet stay within 2.5 cm of the ground");
 }
 
+// The corner of a ring: from level floor onto a face that rises by `degrees`. `before`: how far away the corner still is.
+floor_step::Ahead corner(float degrees, float before, float along = 1) {
+    const float a = degrees * 3.14159265f / 180, distance = kMiddle * std::cos(a) + before * std::sin(a);
+    // straight from the middle to the face: is that on its rising side of the corner?
+    return {std::cos(a), -std::sin(a) * along, distance, distance * std::sin(a) > before};
+}
+void test_turning_in_zero_g() {
+    using floor_step::turn_to;
+    for (const float degrees : {20.0f, 30.0f, 45.0f}) {
+        // where the middle of the body is as far from both faces, whatever the length of the steps
+        const float right = kMiddle * std::tan(degrees * 3.14159265f / 360);
+        for (const float step : {0.008f, 0.014f, 0.033f, 0.058f, 0.117f}) {
+            float before = 1.5f;
+            while (before > -0.2f && !turn_to(corner(degrees, before), kMiddle, false)) before -= step;
+            require(before <= right + 0.001f && before > right - step - 0.001f, "the turn begins where both faces are as far away");
+        }
+    }
+    const auto near = corner(45, 0.3f);
+    require(turn_to(near, kMiddle, false), "walking towards it");
+    require(!turn_to(corner(45, 0.3f, 0), kMiddle, false), "but not standing there, or walking along the corner");
+    require(!turn_to(corner(45, 0.3f, -1), kMiddle, false), "or away from it: both faces of a corner are near, and the body would swing");
+    require(turn_to(corner(45, 0.3f, 0), kMiddle, true), "once it has begun, standing still does not turn the body back");
+    require(!turn_to(corner(45, 0.3f, -1), kMiddle, true), "but walking back does");
+    require(turn_to({0.999f, 0, 0.98f, true}, kMiddle, true), "it goes on until the body stands on the face");
+    require(!turn_to(corner(5, 0.01f), kMiddle, false), "bends too small to see are left to the game");
+    require(!turn_to(corner(70, 0.3f), kMiddle, false), "and nobody walks up a wall");
+    auto edge = near;
+    edge.under = false;
+    require(!turn_to(edge, kMiddle, false), "a slanted edge without room for the feet is no floor");
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    require(!turn_to({nan, -0.7f, 0.9f, true}, kMiddle, false) && !turn_to({0.7f, nan, 0.9f, true}, kMiddle, false) && !turn_to({0.7f, -0.7f, nan, true}, kMiddle, false),
+            "nor do values that make no sense");
+}
+
 }  // namespace
 
 int main() {
@@ -124,6 +158,7 @@ int main() {
         test_too_high();
         test_walls();
         test_level_ground_and_bad_values();
+        test_turning_in_zero_g();
         std::cout << "floor_step_tests passed\n";
         return 0;
     } catch (const std::exception& e) {

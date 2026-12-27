@@ -33,6 +33,20 @@ as much. This depends only on where the body is, so it is the same at any frame 
 - It applies while the game lets the player move. Jumps, grabs and cutscenes are left alone, and so are enemies.
 - On ordinary ramps, which are all 17 degrees, the feet are 2 cm above the ground.
 
+### Turning in Zero-G
+
+In Zero-G the player stands on walls and ceilings: `GameObject::snapToFloorOrientation` (`0x17f08c`) turns the body to the
+direction of the floor that `snapToFloor` left at `+0xf0`, 45 degrees in about a quarter of a second at any frame rate. As the ray
+is under the middle of the body, that began only when the middle was past a corner, with the body already well up the next face.
+
+The middle is as far from both faces before that: 0.41 m before a corner of 45 degrees. If the body turns there, the feet stay on
+the floor all the way. So while the player walks towards a face, the port looks for it ahead, and gives its direction to the
+game as soon as the middle is as near to it as to the floor.
+
+- It has to rise by 14 to 60 degrees, and there has to be floor of it where the feet will be.
+- Only walking towards it begins a turn. Both faces of a corner are near, and a player who stands there would swing to and fro.
+- A turn that has begun is finished when the player stops, and undone when they walk back.
+
 It replaces an earlier fix for Zero-G only, which used the game's sphere for 0.4 s after the player had been stopped for 0.1 s.
 
 ## Measurements

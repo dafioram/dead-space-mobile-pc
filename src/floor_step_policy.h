@@ -37,4 +37,26 @@ inline Raise raise(const Found& found, float radius, float floor) {
     return {false, height};
 }
 
+// In Zero-G the game turns the player to the floor that its ray finds under the middle of the body. Where two faces meet at
+// an angle, that is only once the middle is past the corner, with the body already well up the next face. The right moment is
+// earlier: when the middle is as far from the next face as from this one, so that the feet stay on the floor all the way.
+//
+// All values are of the face ahead, `up` being the body's.
+struct Ahead {
+    float normal_up = 0;    // its normal along up
+    float normal_move = 0;  // its normal along the direction the player moves in; negative: it rises towards the player
+    float distance = 0;     // from the middle of the body, straight to the face
+    bool under = false;     // there is floor of this face where the feet would be
+};
+inline constexpr float kFlattest = 0.97f, kSteepest = 0.5f;  // 14 to 60 degrees: less is not noticed, more is a wall
+inline constexpr float kTowards = -0.1f, kAway = 0.2f;
+
+// `standing`: from the middle of the body to the floor. `turning`: it was already so in the last update; then standing still
+// does not stop it, or the body would turn back.
+inline bool turn_to(const Ahead& face, float standing, bool turning) {
+    if (!face.under || !(face.normal_up > kSteepest && (turning || face.normal_up < kFlattest))) return false;
+    if (!(face.distance <= standing + (turning ? 0.1f : 0.0f))) return false;
+    return turning ? face.normal_move < kAway : face.normal_move < kTowards;
+}
+
 }  // namespace floor_step
