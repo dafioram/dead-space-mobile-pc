@@ -130,7 +130,7 @@ void set_ao_tuning(float gain, float radius);  // dev: occlusion gain, radius ov
 int ao();
 int bloom();
 int sharpen();  // debug: draw depth-test-off (HUD) draws flat magenta
-void tex_env_mode(int unit, GLenum mode);
+void tex_env(int unit, GLenum pname, GLenum value);
 void tex_env_color(int unit, const float* rgba);
 void blend_func(GLenum src, GLenum dst);
 void depth_func(GLenum f);

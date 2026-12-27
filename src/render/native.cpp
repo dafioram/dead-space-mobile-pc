@@ -86,6 +86,8 @@ PFN_SamplerParameteri p_glSamplerParameteri;
 PFN_SamplerParameterf p_glSamplerParameterf;
 PFNGLCLIPCONTROLPROC p_glClipControl;
 constexpr GLenum k_TEXTURE_MAX_ANISOTROPY = 0x84FE, k_MAX_TEXTURE_MAX_ANISOTROPY = 0x84FF;
+constexpr GLenum k_COMBINE = 0x8570, k_COMBINE_RGB = 0x8571, k_COMBINE_ALPHA = 0x8572;
+constexpr GLenum k_SRC0_RGB = 0x8580, k_SRC1_RGB = 0x8581, k_SRC0_ALPHA = 0x8588, k_SRC1_ALPHA = 0x8589, k_CONSTANT = 0x8576, k_PREVIOUS = 0x8578;
 constexpr GLenum k_LOWER_LEFT = 0x8CA1, k_NEGATIVE_ONE_TO_ONE = 0x935E, k_ZERO_TO_ONE = 0x935F;
 
 template <class T> bool load(T& fp, const char* name) {
@@ -131,6 +133,10 @@ struct Unit {
     GLuint tex = 0;
     GLenum env = GL_MODULATE;
     float env_color[4] = {0, 0, 0, 0};
+    struct Combine {
+        GLenum func = GL_MODULATE, src[2] = {GL_TEXTURE, k_PREVIOUS};
+        bool scales_by_constant() const { return func == GL_MODULATE && src[0] == k_PREVIOUS && src[1] == k_CONSTANT; }
+    } combine_rgb, combine_alpha;
 };
 struct State {
     Unit unit[2];
@@ -179,7 +185,7 @@ int g_frame_fence_idx = 0;
 bool g_clip_zero_to_one = false;
 bool g_gbuf_ok = false;          // the second color target can be used
 int g_default_fbo_drawbufs = 1;  // 1 = [C0], 2 = [C0,C1], 3 = [C0,C1,C2], 4 = [C0,NONE,C2]
-GLint u_mvp, u_texmat0, u_tex0, u_use_tex0, u_use_vcolor, u_color, u_fog, u_fog_color, u_fog_range, u_alpha, u_debug;
+GLint u_mvp, u_texmat0, u_tex0, u_use_tex0, u_use_vcolor, u_color, u_fog, u_fog_color, u_fog_range, u_alpha, u_debug, u_fade;
 std::unordered_map<GLuint, int> g_tex_kind;  // texture -> 1 RGB(A), 2 ALPHA, 3 LUMINANCE, 4 LUMINANCE_ALPHA
 std::unordered_map<GLuint, GLuint> g_spec_tex;  // diffuse GL texture -> companion luminance specular map texture
 GLint u_revz;
@@ -306,6 +312,7 @@ uniform sampler2D u_specmap;  // optional authored specular mask (iPad 2 *_spec.
 uniform int u_use_specmap;
 uniform int u_texwhite;
 uniform int u_use_tex0;   // 0 off, 1 RGB/RGBA, 2 ALPHA (RGB passes through), 3 LUMINANCE, 4 LUMINANCE_ALPHA
+uniform vec4 u_fade;       // the second texture unit's colour (see fade_color)
 uniform int u_debug;      // 1: flat magenta (geometry check)
 uniform int u_fog;        // 0 off, 1 linear, 2 exp, 3 exp2
 uniform vec4 u_fog_color;
@@ -334,6 +341,7 @@ void main() {
         else if (u_use_tex0 == 4) { c.rgb *= t.rrr; c.a *= t.a; }
         else c *= t;
     }
+    c *= u_fade;
     if (u_debug != 0) { frag = vec4(1.0, 0.0, 1.0, 1.0); return; }
     int am = int(u_alpha.x);
     if (am != 0) {
@@ -633,6 +641,14 @@ int texture_kind() {
     return it != g_tex_kind.end() ? it->second : 1;
 }
 
+// The game fades a mesh in and out with its second texture unit: everything drawn is multiplied by a constant colour
+// and opacity. Other uses of that unit are not drawn.
+constexpr float kNoFade[4] = {1, 1, 1, 1};
+const float* fade_color() {
+    const Unit& u = g_st.unit[1];
+    return u.enabled && u.env == k_COMBINE && u.combine_rgb.scales_by_constant() && u.combine_alpha.scales_by_constant() ? u.env_color : kNoFade;
+}
+
 // The alpha test of the current draw for the shader: how to compare (0: no test), and with what.
 std::array<float, 2> alpha_test() {
     int am = 0;
@@ -737,6 +753,7 @@ void apply_state() {
     const int kind = texture_kind();
     const bool tex = kind != 0;
     p_glUniform1i(u_use_tex0, kind);
+    p_glUniform4fv(u_fade, 1, fade_color());
     p_glUniform1i(u_debug, g_debug_hud && !g_st.depth_test ? 1 : 0);
     if (tex) {
         p_glActiveTexture(GL_TEXTURE0);
@@ -2602,6 +2619,7 @@ void glow(u32 n) {
         for (u32 i = 0; i < n; i++)
             for (int k = 0; k < 4; k++) col[k] += g_verts[size_t(i) * kStride + 4 + size_t(k)] / float(n);
     }
+    for (int k = 0; k < 4; k++) col[k] *= fade_color()[k];
     float tc[3] = {1, 1, 1}, cover = 1;
     bool tex = g_st.unit[0].enabled && g_st.unit[0].tex != 0 && g_arr[A_TEX0].enabled;
     if (tex) {
@@ -3657,6 +3675,7 @@ void draw_caster(const Caster& c, const Mat4& from_eye) {
         p_glUniform2f(u_alpha, c.alpha[0], c.alpha[1]);
         p_glUniform1i(u_use_vcolor, c.vertex_colors ? 1 : 0);
         p_glUniform1i(u_use_tex0, c.texture_kind);
+        p_glUniform4fv(u_fade, 1, kNoFade);
         for (GLint u : {u_revz, u_gbuf, u_fog, u_debug, u_lit, u_vc}) p_glUniform1i(u, 0);
         if (c.texture_kind) {
             p_glActiveTexture(GL_TEXTURE0);
@@ -3901,6 +3920,7 @@ bool init(bool core_profile) {
     u_fog_range = U("u_fog_range");
     u_alpha = U("u_alpha");
     u_debug = U("u_debug");
+    u_fade = U("u_fade");
     u_revz = U("u_revz");
     p_glGenVertexArrays(1, &g_vao);
     p_glGenBuffers(1, &g_vbo);
@@ -4269,7 +4289,18 @@ int ao() { return g_ao; }
 int bloom() { return g_bloom; }
 int sharpen() { return g_sharpen; }
 bool reversed_z() { return g_enabled && use_revz(); }
-void tex_env_mode(int unit, GLenum mode) { g_st.unit[unit & 1].env = mode; }
+void tex_env(int unit, GLenum pname, GLenum value) {
+    Unit& u = g_st.unit[unit & 1];
+    switch (pname) {
+    case GL_TEXTURE_ENV_MODE: u.env = value; break;
+    case k_COMBINE_RGB: u.combine_rgb.func = value; break;
+    case k_COMBINE_ALPHA: u.combine_alpha.func = value; break;
+    case k_SRC0_RGB: u.combine_rgb.src[0] = value; break;
+    case k_SRC1_RGB: u.combine_rgb.src[1] = value; break;
+    case k_SRC0_ALPHA: u.combine_alpha.src[0] = value; break;
+    case k_SRC1_ALPHA: u.combine_alpha.src[1] = value; break;
+    }
+}
 void tex_env_color(int unit, const float* rgba) { std::memcpy(g_st.unit[unit & 1].env_color, rgba, 16); }
 void blend_func(GLenum s, GLenum d) { g_st.blend_src = s, g_st.blend_dst = d; }
 void depth_func(GLenum f) { g_st.depth_func = f; }
@@ -4319,6 +4350,8 @@ void draw_elements(GLenum mode, int count, GLenum type, const void* indices) {
         return;
     }
     post_before_draw();
+    // faded out completely: nothing to see, and it must not give off light either
+    if (g_st.blend && g_st.blend_src == GL_SRC_ALPHA && !g_st.depth_write && fade_color()[3] <= 0.0f) return;
     const u8* ip = static_cast<const u8*>(indices);
     u32 lo = 0xFFFFFFFF, hi = 0;
     g_idx.resize(size_t(count));

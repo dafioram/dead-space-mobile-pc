@@ -1452,20 +1452,20 @@ void register_gles() {
 
     // ---------------------------------------------------------- texture environment
     reg("glTexEnvf", [](Ctx& c) {
-        if (c.arg(1) == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, GLenum(c.argf(2)));
+        render::tex_env(g_active_unit, c.arg(1), GLenum(c.argf(2)));
         if (!g_core_profile) glTexEnvf(c.arg(0), c.arg(1), c.argf(2));
     });
     reg("glTexEnvi", [](Ctx& c) {
-        if (c.arg(1) == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, c.arg(2));
+        render::tex_env(g_active_unit, c.arg(1), c.arg(2));
         if (!g_core_profile) glTexEnvi(c.arg(0), c.arg(1), GLint(c.arg(2)));
     });
     reg("glTexEnvfv", [](Ctx& c) {
         if (c.arg(1) == GL_TEXTURE_ENV_COLOR) render::tex_env_color(g_active_unit, c.argp<GLfloat>(2));
-        else if (c.arg(1) == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, GLenum(c.argp<GLfloat>(2)[0]));
+        else render::tex_env(g_active_unit, c.arg(1), GLenum(c.argp<GLfloat>(2)[0]));
         if (!g_core_profile) glTexEnvfv(c.arg(0), c.arg(1), c.argp<GLfloat>(2));
     });
     reg("glTexEnviv", [](Ctx& c) {
-        if (c.arg(1) == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, GLenum(c.argp<GLint>(2)[0]));
+        if (c.arg(1) != GL_TEXTURE_ENV_COLOR) render::tex_env(g_active_unit, c.arg(1), GLenum(c.argp<GLint>(2)[0]));
         if (!g_core_profile) glTexEnviv(c.arg(0), c.arg(1), c.argp<GLint>(2));
     });
     reg("glTexEnvx", [](Ctx& c) {
@@ -1473,7 +1473,7 @@ void register_gles() {
         if (p == GL_TEXTURE_ENV_COLOR || p == GL_RGB_SCALE || p == GL_ALPHA_SCALE) {
             if (!g_core_profile) glTexEnvf(c.arg(0), p, fx(c.arg(2)));
         } else {
-            if (p == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, c.arg(2));
+            render::tex_env(g_active_unit, p, c.arg(2));
             if (!g_core_profile) glTexEnvi(c.arg(0), p, GLint(c.arg(2)));
         }
     });
@@ -1486,7 +1486,7 @@ void register_gles() {
         } else if (p == GL_RGB_SCALE || p == GL_ALPHA_SCALE) {
             if (!g_core_profile) glTexEnvf(c.arg(0), p, fx(mem::r32(c.arg(2))));
         } else {
-            if (p == GL_TEXTURE_ENV_MODE) render::tex_env_mode(g_active_unit, mem::r32(c.arg(2)));
+            render::tex_env(g_active_unit, p, mem::r32(c.arg(2)));
             if (!g_core_profile) glTexEnvi(c.arg(0), p, GLint(mem::r32(c.arg(2))));
         }
     });

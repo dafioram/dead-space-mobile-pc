@@ -28,6 +28,10 @@ are documented in [Native preparation](NATIVE_PREPARATION.md).
 
 The rest of this guide describes the Native renderer's effects and implementation on current main.
 
+**Faded meshes.** The game fades a mesh with its second texture unit, which multiplies the textured colour by a constant
+colour and opacity (`GL_COMBINE`, `fade_color()`). It also draws meshes that are faded out completely: a blood-red
+overlay on the floor beside some Stores for a few frames as they open. Those are skipped, so they give off no glow either.
+
 World tints (the red alarm lighting, GameWorld::setTintOverride) reach the renderer as GL lighting
 with no lights: scene ambient x vertex colour. The native shader implements that ambient-only case.
 
