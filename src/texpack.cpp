@@ -373,6 +373,21 @@ bool load_hd_ktx(u64 raw_hash64, int max_gl_dim, std::vector<Image>& mips_out) {
     return !mips_out.empty();
 }
 
+bool interface_page_has_better(const u8* rgba, int w, int h) {
+    if (!g_enabled || (g_files.empty() && g_hd_ktx.empty())) return false;
+    if (!g_files.empty() && g_files.count(hex8(hash(rgba, w, h)))) return true;
+    const auto hd = g_hd_ktx.find(ktx::fnv1a_64_upload_hash(u32(w), u32(h), 0x1908u /*GL_RGBA*/, rgba, size_t(w) * size_t(h) * 4));
+    if (hd == g_hd_ktx.end()) return false;
+    if (g_mod_ktx.count(hd->first)) return true;
+    std::FILE* f = host_file::open(hd->second, "rb");
+    if (!f) return false;
+    u8 head[ktx::kHeaderBytes];
+    const bool read = std::fread(head, 1, sizeof head, f) == sizeof head;
+    std::fclose(f);
+    int hd_w = 0, hd_h = 0;
+    return read && ktx::size_from_header(head, sizeof head, hd_w, hd_h) && hd_w > 2 * w && hd_h > 2 * h;
+}
+
 const Image* on_upload(unsigned tex, const u8* rgba, int w, int h) {
     if (w < 1 || h < 1) return nullptr;
     const u32 hs = hash(rgba, w, h);

@@ -194,9 +194,41 @@ void test_texpack_hd_ktx_loading() {
     fs::remove_all(root, ec);
 }
 
+// Which page of an interface atlas is better left alone for a texture pack, instead of taking the iPad's double-size one.
+void test_interface_pages() {
+    const fs::path root = fs::temp_directory_path() / "deadspace-ktx-interface-tests";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const auto page = [](u8 shade) { return std::vector<u8>(8 * 8 * 4, shade); };
+    const auto name = [](const std::vector<u8>& px) { return ktx::hex16(ktx::fnv1a_64_upload_hash(8, 8, 0x1908u, px.data(), px.size())) + ".ktx"; };
+    const auto plain = page(1), twice = page(2), four_times = page(3), modded = page(4), png = page(5), broken = page(6);
+    const std::vector<u8> block = {0xFF, 0, 0, 0, 0, 0, 0, 0};
+    const fs::path hd = root / "gamedata/texture_hd", mods = root / "mods/textures/mine";
+    write_bytes(hd / name(twice), make_ktx1(tex_decode::k_ETC1_RGB8, 16, 16, 1, block));
+    write_bytes(hd / name(four_times), make_ktx1(tex_decode::k_ETC1_RGB8, 32, 32, 1, block));
+    write_bytes(hd / name(broken), {1, 2, 3});
+    write_bytes(mods / name(modded), make_ktx1(tex_decode::k_ETC1_RGB8, 8, 8, 1, block));
+    char hash[16];
+    std::snprintf(hash, sizeof hash, "%08x", texpack::hash(png.data(), 8, 8));
+    write_bytes(mods / (std::string(hash) + ".png"), {1});
+
+    const std::string base = host_file::utf8(root) + "/";
+    const auto better = [](const std::vector<u8>& px) { return texpack::interface_page_has_better(px.data(), 8, 8); };
+    texpack::init(base, true, false, host_file::utf8(hd));
+    require(!better(plain), "nothing replaces this page");
+    require(!better(twice), "an HD texture of the same size as the iPad's is no better");
+    require(better(four_times), "a larger one is");
+    require(better(modded) && better(png), "a mod always wins");
+    require(!better(broken), "a damaged file is no reason");
+    texpack::init(base, false, false, host_file::utf8(hd));
+    require(!better(four_times) && !better(modded) && !better(png), "with Texture Packs off nothing counts");
+    fs::remove_all(root, ec);
+}
+
 }  // namespace
 
 int main() {
+    test_interface_pages();
     test_fnv1a_and_hex();
     test_ktx1_parse_and_decode();
     test_texpack_hd_ktx_loading();

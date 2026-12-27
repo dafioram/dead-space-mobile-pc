@@ -26,6 +26,14 @@ Packs in `mods/textures/` are scanned in alphabetical folder-name order (later f
 
 When an iPad IPA is imported with `--ipa`, matching **iPad 2 specular maps** (`*_spec.m3g`) are also attached automatically in the **Native** renderer (including when the diffuse texture comes from a custom pack, HD KTX1, or stock Android). Textures only the iPad has (those of the Heavy Pulse Rifle, `src/ipad_assets.h`) are upgraded the same way, from the smaller version in `ios_assets/published/textures/`. Both iPad 2 HD diffuse replacements and specular maps follow **Options > Graphics > Texture Packs (Restart)**.
 
+### Sharper Interface from the iPad
+
+The iPad data also has nine interface atlases at double size (`ios_assets/published/texturepacks_ui/*~2x.m3g`): menus, HUD, RIG, Store, Bench, loading and splash screens, achievements and chapter pictures. With Texture Packs on and an iPad IPA imported, the game loads these instead of the normal ones, so everything keeps its size and place and is only sharper (`src/ui_atlas.h`).
+
+- The normal atlas is kept if a pack in `mods/textures/` replaces one of its pages, or if `gamedata/texture_hd/` has a page more than twice as large. Reanimated's loading screen and small achievement icons, at four times the size, are such pages; its other interface pages give way to the iPad's.
+- A few sprites differ between the two sizes. Those with other margins or another scale are fitted to the normal ones when the file is loaded, and three that were redrawn (the bars of sliders and scrolling lists, the red of the results screen) keep their usual look.
+- To change the interface with a pack, dump it with the setup it is for: the pages of the double-size atlases have their own IDs.
+
 ---
 
 ## Creating a PNG Texture Pack (Recommended for Modders)

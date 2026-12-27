@@ -35,6 +35,8 @@
 #include "level_index.h"
 #include "log.h"
 #include "log_path.h"
+#include "texpack.h"
+#include "ui_atlas.h"
 #include "menu_geometry.h"
 #include "options_paging.h"
 #include "render/native.h"
@@ -1765,6 +1767,35 @@ bool options_click(float x, float y) {
 
 bool main_menu_quit_added() { return g_main_menu_quit_added; }
 
+// The iPad's double-size version of an interface atlas, if there is one and nothing better for the normal one.
+std::shared_ptr<const std::vector<u8>> double_size_atlas(const std::string& p, const std::vector<u8>* once) {
+    const std::string_view name = ui_atlas::name_of(p);
+    if (name.empty() || !texpack::packs_enabled() || ipad_assets::directory().empty()) return nullptr;
+    // The game asks for the length of a file and then opens it. These are large: make them once, and do not keep them.
+    static std::mutex lock;
+    static std::pair<std::string, std::shared_ptr<const std::vector<u8>>> made;
+    std::lock_guard lk(lock);
+    if (made.first == p) return std::exchange(made, {}).second;
+    auto twice = read_file(ipad_assets::directory() + "/" + ui_atlas::double_size_file(name));
+    if (twice.empty()) return nullptr;
+    const std::vector<u8> android = once ? std::vector<u8>() : read_file(hle::g_assets_dir + "/" + p);
+    if (!once) once = &android;
+    ui_atlas::Atlas atlas;
+    int corrected = 0;
+    if (!ui_atlas::read(*once, atlas) || !ui_atlas::use_sizes_of(*once, twice, &corrected)) {
+        LOGW("interface: the iPad's double-size %s does not match the game's; using the normal one", p.c_str());
+        return nullptr;
+    }
+    for (const auto& page : atlas.pages)
+        if (texpack::interface_page_has_better(once->data() + page.pixels, page.w, page.h)) {
+            LOGI("interface: a texture pack replaces %s; not using the iPad's double-size one", p.c_str());
+            return nullptr;
+        }
+    LOGI("interface: double-size %s from the iPad (%d of %d sprites resized to fit)", p.c_str(), corrected, int(atlas.sprites.size()));
+    made = {p, std::make_shared<const std::vector<u8>>(std::move(twice))};
+    return made.second;
+}
+
 std::shared_ptr<const std::vector<u8>> asset(const std::string& path) {
     std::string p = path;
     while (!p.empty() && p[0] == '/') p.erase(0, 1);
@@ -1773,7 +1804,9 @@ std::shared_ptr<const std::vector<u8>> asset(const std::string& path) {
             return ipad ? *ipad : read_file(hle::g_assets_dir + "/" + p);
         }))
         return s;
-    if (auto s = survival::asset(p)) return s;
+    const auto from_ipad = survival::asset(p);
+    if (auto s = double_size_atlas(p, from_ipad.get())) return s;
+    if (from_ipad) return from_ipad;
     if (const auto file = ipad_assets::overlay().find(p)) {
         auto bytes = read_file(*file);
         if (!bytes.empty()) return std::make_shared<const std::vector<u8>>(std::move(bytes));

@@ -278,6 +278,11 @@ target_include_directories(ipad_assets_tests PRIVATE ../src)
 add_test(NAME ipad_assets COMMAND ipad_assets_tests)
 set_tests_properties(ipad_assets PROPERTIES TIMEOUT 60)
 
+add_executable(ui_atlas_tests ui_atlas_tests.cpp ../src/ui_atlas.cpp)
+target_include_directories(ui_atlas_tests PRIVATE ../src)
+add_test(NAME ui_atlas COMMAND ui_atlas_tests)
+set_tests_properties(ui_atlas PROPERTIES TIMEOUT 60)
+
 add_executable(sps_decode_tests sps_decode_tests.cpp)
 target_include_directories(sps_decode_tests PRIVATE ../src)
 add_test(NAME sps_decode COMMAND sps_decode_tests)
