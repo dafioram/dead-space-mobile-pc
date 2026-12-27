@@ -159,7 +159,8 @@ write-permission job. The Windows installer stays manual; see [RELEASING.md](REL
   on them. It reads the ELF file itself and needs only `pip install capstone`; binutils' `c++filt` is optional and
   only makes `-s` output readable)
 - `tools/sbin.py`: reads the game's SBIN databases (layouts and the save files): `dump`, `diff`, `verify`, `census`
-  and an in-place `set`; the format is in [SAVE_FORMAT.md](SAVE_FORMAT.md). `tests/test_sbin.py` builds its own
+  and `set`, which changes, adds and removes values, for example to
+  [make a save for a test](SAVE_FORMAT.md#making-a-save-for-a-test); the format is in [SAVE_FORMAT.md](SAVE_FORMAT.md). `tests/test_sbin.py` builds its own
   databases, so no save or asset is needed
 - `tools/save.py [FOLDER] [--all | --check]`: read-only summary of a `userdata` folder, built on `sbin.py`: missing
   achievements with their progress, and each slot's chapter, difficulty and play time. `--check` looks for values the game

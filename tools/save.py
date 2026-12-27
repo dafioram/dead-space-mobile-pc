@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Summary of a Dead Space save folder: missing achievements with their progress, and what each save slot holds,
 including its objectives and what waits for it from Survival.
-Read-only: it never writes to a save. The file format is handled by sbin.py; its `set` command edits single values.
+Read-only: it never writes to a save. The file format is handled by sbin.py; its `set` command edits values.
 
 usage:
   save.py [FOLDER] [--all]

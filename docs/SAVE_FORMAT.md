@@ -85,7 +85,7 @@ All these files use the same container as `layouts.xml.sb`; `tools/sbin.py` docu
   `Database::addUnstructuredObjectField`, `removeUnstructuredObjectField`, `getUnstructuredObjectFieldCount`.
   An object is `u16 entry count, u16 byte length` and then the entries; an entry is a field definition stored inline
   (`u16 key string + 1, u16 type, u16 offset of its value from the object start, u16 extra`) followed by the value
-  padded to an even size. The length field equals the end of the last value in all 188 objects checked.
+  padded to an even size; 4-byte values are moved on to a multiple of 4 from the start of DATA. The length field equals the end of the last value in all 188 objects checked.
 - Arrays are kind 2: `u16 element type, u16 struct index, u32 count`, then the elements. Elements are 4-byte aligned
   structs when the element type is 16 (for example `item {type, count}`).
 - Values hold object references as object indexes, strings as `string index + 1` (0 is none).
@@ -290,6 +290,30 @@ python tools/sbin.py census FILE_OR_DIR... [--by-leaf]   schema paths (or leaf n
 python tools/save.py [FOLDER] [--all]                    missing achievements, what each slot holds, its objectives
                                                          and what waits from Survival (read-only)
 python tools/save.py [FOLDER] --check                    values that do not make sense, for example after an edit
-python tools/sbin.py set FILE PATH=VALUE... -o OUT       change scalar values in place (same size; fixes the hash)
+python tools/sbin.py set FILE [PATH=VALUE | PATH+=VALUE]... [--remove PATH]... -o OUT
+                                                         change, add and remove values
 ```
-Work on copies, load them with `--no-save`, and run `verify` before using a file.
+Work on copies, load them with `--no-save`, and run `save.py --check` before using a file.
+
+### Making a save for a test
+
+`set` takes any number of changes; `--remove` is done first. `--in-place` instead of `-o` keeps the original as `.preedit`.
+
+| To get | Changes to `NN_CheckpointSave.sb` |
+|---|---|
+| A gun, loaded | `player.weapons.corer.available=1 player.weapons.corer.clip=1` |
+| More ammo | `"player.inventory.items+=AMMO_CORER 3"` (one more stack) |
+| Bench upgrades | `"bench_purchases[4]=BTN_BLANK1 BTN_BLANK2 BTN_DUR1"` (the whole list), or `+=` for one more. For the RIG also `player.upgrade_level_health` or `_o2` |
+| Another difficulty | `misc.difficulty=HARD` |
+| A level as if just entered | `actors= objectives= triggers=` (empties them) |
+| An open Power Node door | `actors.LOCK.unlocked=1` **and** `actors.DOOR.locked=0` |
+| Something lying there | `actors.NAME.recreate_type=pickup`, `.item_type=CREDITS_LARGE`, `.item_count=7777`, `.state=1` and `".transform=1 0 0 0 1 0 0 0 1 X Y Z"`, with any new NAME |
+
+**The start of another level:** set `current_level.level_id` in `NN_LevelSave.sb`, copy that file over `NN_CheckpointSave.sb`, and set
+`current_level.savetype=checkpoint` in the copy. The game then starts at the level's own starting point.
+
+- Only names the game uses can be added, so a typing error is refused. Names of actors and objectives cannot be checked.
+- One event often sets several values, as with the door. To see which, let it happen once in the game and compare: `sbin.py diff`.
+
+Each row was made this way and loaded in the game, with the Bench list of Stasis for the upgrades. A rebuilt file is laid out as the game does it: without changes, a level,
+checkpoint or settings file comes out byte for byte the same.

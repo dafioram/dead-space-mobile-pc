@@ -437,7 +437,7 @@ class SbinTest(unittest.TestCase):
         before = read(src)
         for bad in ("player.weapons.ripper.clip=-1", "player.weapons.ripper.clip=4294967296",
                     "player.inventory.credits=2147483648", "plus=256", "plus=2", "plus=-1",
-                    "savetype=never_seen_before", "player.hp=abc", "player.hp=nan", "player.hp=inf",
+                    "player.hp=abc", "player.hp=nan", "player.hp=inf",
                     "player.weapons=1", "player.nope=1", "player.transform=1"):
             r = cli("set", src, bad, "--in-place")
             self.assertEqual(r.returncode, 2, bad + r.stdout)
@@ -456,6 +456,88 @@ class SbinTest(unittest.TestCase):
         self.assertIn("player.inventory.credits: 100 -> 200", r.stdout)
         self.assertIn("player.inventory.credits: 200 -> 300", r.stdout)
         self.assertEqual(sbin.flat(sbin.SBin(read(out)))["player.inventory.credits"].value, 300)
+
+    def edited(self, *arguments, data=None):
+        """The values after `set`, by path; the result must be valid and leave everything else alone."""
+        src, out = self.write("a.sb", data or save_like()), os.path.join(self.tmp.name, "b.sb")
+        r = cli("set", src, *arguments, "-o", out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(sbin.verify_data(read(out)).errors, [])
+        before, after = ({k: n.value for k, n in sbin.flat(sbin.SBin(read(f))).items()} for f in (src, out))
+        changed = {k: after.get(k) for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
+        return changed, sbin.SBin(read(out))
+
+    def test_rebuilding_changes_nothing_by_itself(self):
+        data = save_like()
+        again = sbin.rebuild(sbin.SBin(data), {})
+        self.assertEqual({k: n.value for k, n in sbin.flat(sbin.SBin(again)).items()},
+                         {k: n.value for k, n in sbin.flat(sbin.SBin(data)).items()})
+        self.assertEqual(sbin.rebuild(sbin.SBin(again), {}), again)
+        self.assertEqual(sbin.rebuild(sbin.SBin(save_like(gap_after=2)), {}), again)  # drops what no object explains
+
+    def test_set_adds_text_and_values(self):
+        changed, db = self.edited("savetype=never_seen_before", "player.telekinesis_available=1", "misc.difficulty=HARD",
+                                  "misc.time=5000", "actors.a_door.locked=0", "actors.a_door.item_count=7")
+        self.assertEqual(changed, {"savetype": "never_seen_before", "player.telekinesis_available": 1, "misc.difficulty": "HARD",
+                                   "misc.time": 5000, "actors.a_door.locked": 0, "actors.a_door.item_count": 7})
+        types = {k: n.typ for k, n in sbin.flat(db).items()}
+        self.assertEqual([types[k] for k in ("misc.difficulty", "misc.time", "actors.a_door.locked", "actors.a_door.item_count")],
+                         [13, 5, 9, 6])
+        self.assertEqual(len(db.strs), len(set(db.strs)))
+        for i in range(len(db.ohdr)):  # as in the game's files, numbers of 4 bytes are at multiples of 4
+            for e in sbin.unstructured(db, i)[1] if db.obj(i)[0] == 1 else ():
+                self.assertFalse(e["size"] == 4 and e["key"] in ("time", "item_count", "locked") and (e["pos"] - db.doff) % 4)
+
+    def test_set_lists(self):
+        items = "player.inventory.items"
+        changed, _ = self.edited(items + "+=AMMO_CORER 3", items + "[0].count=9")
+        self.assertEqual(changed, {items + "[0].count": 9, items + "[2].type": "AMMO_CORER", items + "[2].count": 3})
+        changed, _ = self.edited("--remove", items + "[0]")
+        self.assertEqual(changed, {items + "[0].type": "AMMO_LINE_GUN", items + "[0].count": 4, items + "[1].type": None,
+                                   items + "[1].count": None})
+        changed, _ = self.edited(items + "=", items + "+=AMMO_RIPPER 1")
+        self.assertEqual(changed, {items + "[0].count": 1, items + "[1].type": None, items + "[1].count": None})
+        changed, _ = self.edited("player.upgrades=BTN_NEW", "triggers+=boss OBJ_1 -5", "triggers+=boss OBJ_2 100")
+        self.assertEqual(changed, {
+            "player.upgrades[0]": "BTN_NEW", "player.upgrades[1]": None,
+            "triggers[0].sender_name": "boss", "triggers[0].trigger_name": "OBJ_1", "triggers[0].timeout": -5,
+            "triggers[1].sender_name": "boss", "triggers[1].trigger_name": "OBJ_2", "triggers[1].timeout": 100})
+        changed, _ = self.edited("actors.box.transform=1 0 0 0 1 0 0 0 1 4 5 6.5")
+        self.assertEqual((len(changed), changed["actors.box.transform[11]"]), (12, 6.5))
+
+    def test_set_removes(self):
+        changed, _ = self.edited("--remove", "player.weapons", "--remove", "plus")
+        self.assertEqual(changed, {"plus": None, "player.weapons.ripper.clip": None, "player.weapons.ripper.available": None,
+                                   "player.weapons.ripper.slot": None})
+        changed, _ = self.edited("player.weapons=", "player.weapons.ripper.clip=2", "--remove", "plus")
+        self.assertEqual(changed, {"plus": None, "player.weapons.ripper.clip": 2, "player.weapons.ripper.available": None,
+                                   "player.weapons.ripper.slot": None})
+
+    def test_set_adds_only_what_the_game_uses(self):
+        src = self.write("a.sb", save_like())
+        for bad in ("credits=1", "player.credits=1", "player.weapons.riper.clip=1", "actors.a_door.lokced=1", "actors=1",
+                    "player.inventory.items+=AMMO_CORER", "player.inventory.items+=AMMO_CORER x", "player.inventory.items[7].count=1",
+                    "player.hp+=1", "player.inventory.items+=", "actors.box.transform=1 2 3", "misc.time=soon", "player.nope+=1"):
+            r = cli("set", src, bad, "--dry-run")
+            self.assertEqual(r.returncode, 2, bad + r.stdout)
+            self.assertNotIn("Traceback", r.stderr, bad)
+        for remove in ("player.nope", "player.inventory.items[7]", "player.inventory.items[0].count"):
+            self.assertEqual(cli("set", src, "--remove", remove, "--dry-run").returncode, 2, remove)
+        self.assertEqual(cli("set", src, "--dry-run").returncode, 2)  # nothing to do
+
+    def test_set_knows_the_other_save_files(self):
+        def file(*entries):
+            db = Db()
+            db.add(1, db.dict_body(list(entries)))
+            return db.build()
+        settings, survival = file(("profile_index", 5, 0)), file()
+        self.assertEqual(self.edited("hard_unlocked=1", data=settings)[0], {"hard_unlocked": 1})
+        self.assertEqual(self.edited("credits=500", "survival_survival_02.endless_best_score=9", data=survival)[0],
+                         {"credits": 500, "survival_survival_02.endless_best_score": 9})
+        self.assertEqual(cli("set", self.write("s.sb", settings), "credits=5", "--dry-run").returncode, 2)
+        other = self.write("o.sb", file(("Layouts", 5, 0)))  # not a save: only what is there can be changed
+        self.assertEqual(cli("set", other, "credits=5", "--dry-run").returncode, 2)
+        self.assertEqual(cli("set", other, "Layouts=5", "--dry-run").returncode, 0)
 
     def test_clean_errors_on_missing_or_corrupt_files(self):
         missing = os.path.join(self.tmp.name, "does_not_exist.sb")

@@ -9,13 +9,18 @@ usage:
   sbin.py diff A [B] [--types]            semantic diff of files or dirs (default: .bak against current)
   sbin.py verify FILE... [--coverage] [--strict]   check hashes, lengths, references, types and unexplained bytes
   sbin.py census FILE_OR_DIR... [--by-leaf]    every schema path (or leaf name) with its types and value ranges
-  sbin.py set FILE PATH=VALUE... (-o OUT | --in-place | --dry-run)   change scalar values in place
+  sbin.py set FILE [PATH=VALUE | PATH+=VALUE]... [--remove PATH]... (-o OUT | --in-place | --dry-run)
+                                          change, add and remove values
 
 dump, diff and census add what a number in a save stands for, such as  state = 0  (active); --plain leaves that out.
 
 PATH looks like  player.weapons.ripper.clip  or  inventory.items[2].count ; a key with odd characters is written
-["like.this"]. `set` only changes values that keep their size (ints, floats, bools and strings that already exist in
-the file), then fixes the DATA chunk hash. It never adds or removes anything.
+["like.this"].
+
+`set` changes any value. A value that is not in a save yet is added, if it is one the game uses. A list is written with
+spaces: bench_purchases[4]="BTN_BLANK1 BTN_BLANK2 BTN_DUR1" replaces it, += adds to it, and so do
+player.inventory.items+="AMMO_RIPPER 7" and triggers+="SENDER TRIGGER MILLISECONDS". An empty value empties a list or a group
+(actors= forgets everything that happened in the level). It does not judge the result: save.py --check does.
 
 Format (from im::serialization::Database in the game; the type names are noted as sure or inferred below):
   "SBIN" u32 version (2), then chunks: tag(4) size(4) hash(4) data, 4-byte aligned. The hash is FNV-1 (32 bit:
@@ -1240,44 +1245,307 @@ def cmd_census(args):
 # set
 # ---------------------------------------------------------------------------------------------------------------
 
-def encode_value(db, node, text):
-    """(bytes, decoded_value) to write for `text` at scalar leaf `node`; the size never changes."""
-    t = node.typ
+# Every key of the game's own save files, by type (docs/SAVE_FORMAT.md): what `set` may add. The files are told apart by a
+# root key they always have. `*` stands for any name, `[]` after a type for a list.
+_WEAPON = "clip:uint32 available:bool altmode:bool current:bool"
+_ARENA = " ".join(k + ":int32" for k in ("endless_best_time", "endless_best_score", "endless_best_combo", "endless_best_kills",
+                                         "timed_best_score", "timed_best_combo", "timed_best_kills"))
+SAVE_KEYS = {
+    "player": dict({
+        "": "dlc_modules:string[]",
+        "player": "transform:float[] hp:float upgrade_level_health:uint32 upgrade_level_o2:uint32 upgrade_level_rig:uint32 "
+                  "telekinesis_available:bool plasmasaw_available:bool tutorial_flags:int32",
+        "player.inventory": "credits:int32 nodes:int32 items:item[]",
+        "current_level": "level_id:string savetype:string next_actor_id:int32 cheat_game:bool demo_game:bool",
+        "misc": "difficulty:string time:int32 level_time:int32 gameCompleted:bool nonPlasmaCutterUsed:bool plus:bool",
+        "actors.*": "destroyed:bool transform:float[] item_type:string item_count:uint32 state:int32 recreate_type:string "
+                    "owner:string locked:bool stop_index:int32 moving:bool doors_open:bool open:bool unlocked:bool switched:bool "
+                    "docked:bool powercell:string phase:int32 activated:bool arms:bool anim:string",
+        "objectives.*": "state:int32",
+        "triggers[]": "sender_name:string trigger_name:string timeout:int32",
+    }, **{"player.weapons." + w: _WEAPON for w in ("plasmacutter", "ripper", "linegun", "corer", "stasis", "burst_rifle")}),
+    "profile_index": {
+        "": "brightness:float sfx_volume:float music_volume:float sensitivity:float language:string profile_active:bool "
+            "profile00_active:bool profile01_active:bool profile02_active:bool launched_with_active_profile:bool "
+            "subtitles_enabled:bool tutorials_enabled:bool auto_reload:bool y_flipped:bool aim_toggle_insted_hold:bool "
+            "alt_fire_toggle_mode:int32 accel_alt_facing:bool suppress_registration_notification:bool hard_unlocked:bool "
+            "notified_hard_unlocked:bool plus_unlocked:bool",
+        "dlc_modules.*": "unlocked:bool",
+    },
+    "levelCompletes": {
+        "": "kinesisHits:int32 limbDismemberments:int32 powerNodesFound:int32 meleeKills:int32 creditsSpent:int32 "
+            "grabBreaks:int32 enemyKills:int32[] enemyHits:int32[] enemyStomps:int32[] enemyDecapitations:int32[] "
+            "weaponHits:int32[] weaponKills:int32[]",
+    },
+    "": dict({"": "credits:int32 nodes:int32 valid:int32 type:int32"},  # NN_SurvivalSave.sb, which may be empty
+             **{"survival_survival_0%d" % n: _ARENA for n in (1, 2, 3, 4)}),
+}
+TYPE_NUMBER = {"bool": 9, "int32": 5, "uint32": 6, "float": 10, "string": 13, "item": 16}
+
+
+def save_keys(root):
+    """{path as a tuple, with "*" and 0 for any name and index: type} for the save file with this root, else {}."""
+    names = [k for k, _ in root.items] if root.kind == "dict" else []
+    survival = all(k in ("credits", "nodes", "valid", "type") or str(k).startswith("survival_") for k in names)
+    table = next((v for k, v in SAVE_KEYS.items() if k in names), SAVE_KEYS[""] if survival and root.kind == "dict" else {})
+    out = {}
+    for parent, keys in table.items():
+        parts = tuple(parse_path(parent.replace("[]", "[0]"))) if parent else ()
+        for entry in keys.split():
+            key, typ = entry.split(":")
+            out[parts + (key,)] = typ
+    return out
+
+
+def known_type(keys, parts):
+    """What the game keeps at this path: a type name, "{}" for named values, "{}[]" for a list of those, or None."""
+    def fits(pattern):
+        return all(isinstance(b, int) if a == 0 else a == b or a == "*" and isinstance(b, str) for a, b in zip(pattern, parts))
+    for pattern, typ in keys.items():
+        if fits(pattern) and len(pattern) == len(parts):
+            return typ
+        if fits(pattern) and len(pattern) > len(parts):
+            return "{}[]" if pattern[len(parts)] == 0 else "{}"
+    return None
+
+
+def encode_value(t, text, string_index):
+    """The bytes of the value `text` as type `t`; string_index(text) gives the place of a string, adding it if needed."""
     try:
         if t == 5:
             v = int(text, 0)
             if not -2 ** 31 <= v < 2 ** 31:
                 raise Problem("%s does not fit int32" % text)
-            return struct.pack("<i", v), v
+            return struct.pack("<i", v)
         if t == 6:
             v = int(text, 0)
             if not 0 <= v < 2 ** 32:
                 raise Problem("%s does not fit uint32" % text)
-            return struct.pack("<I", v), v
+            return struct.pack("<I", v)
         if t == 9:
             low = text.lower()
-            if low == "true":
-                v = 1
-            elif low == "false":
-                v = 0
-            else:
-                v = int(text, 0)
+            v = {"true": 1, "false": 0}[low] if low in ("true", "false") else int(text, 0)
             if v not in (0, 1):
                 raise Problem("%r is not a valid bool (expected true, false, 0 or 1)" % text)
-            return bytes([v]), v
+            return bytes([v])
         if t == 10:
             v = float(text)
             if not math.isfinite(v):
                 raise Problem("%r is not a finite float" % text)
-            raw = struct.pack("<f", v)
-            return raw, struct.unpack("<f", raw)[0]
+            return struct.pack("<f", v)
         if t == 13:
-            if text not in db.strs:
-                raise Problem("%r is not in the file's string table (adding strings is not supported)" % text)
-            return struct.pack("<H", db.strs.index(text) + 1), text
-    except ValueError:
+            return struct.pack("<H", string_index(text))
+    except (ValueError, OverflowError):
         raise Problem("%r is not a valid value for a %s" % (text, TYPE_NAME.get(t)))
-    raise Problem("type %s cannot be changed by this tool" % t)
+    raise Problem("type %s cannot be changed by this tool" % TYPE_NAME.get(t, t))
+
+
+def rebuild(db, objects, strings=()):
+    """The file with other objects, {index: (kind, bytes)}, and added strings. An index after the last one is a new object."""
+    d_off, report = db.doff, Report()
+    first = min((h >> 3 for h in db.ohdr), default=4)
+    out, headers = bytearray(db.d[d_off:d_off + first]), list(db.ohdr)
+    for i in sorted(range(len(db.ohdr)), key=lambda i: db.ohdr[i] >> 3) + sorted(k for k in objects if k >= len(db.ohdr)):
+        place = 0  # of the object within 4 bytes: the game keeps numbers of 4 bytes at multiples of 4
+        if i in objects:
+            kind, body = objects[i]
+        else:
+            extent = object_extent(db, i, report)
+            if extent is None:
+                raise Problem("the file is damaged: %s" % report.errors[0])
+            kind, body, place = db.obj(i)[0], db.d[extent[0]:extent[1]], (extent[0] - d_off) % 4
+        out += b"\xcd" * ((place - len(out)) % 4)
+        headers[i:i + 1] = [len(out) << 3 | kind]
+        out += body
+    out += bytes(-len(out) % 4)
+    chunks = {"OHDR": struct.pack("<%dI" % len(headers), *headers), "DATA": bytes(out)}
+    if strings:
+        off, size, _ = db.c["STRS"]
+        chunks["STRS"] = struct.pack("<I", len(db.strs) + len(strings)) + db.d[off + 4:off + size] + b"".join(
+            struct.pack("<I", len(s.encode())) + s.encode() for s in strings)
+        if len(db.strs) + len(strings) > 0xFFFF:
+            raise Problem("too many strings")
+    data = bytearray(db.d[:8])
+    for tag, (off, size, _) in db.c.items():
+        body = chunks.get(tag, db.d[off:off + size])
+        data += tag.encode() + struct.pack("<II", len(body), fnv1(body)) + body + bytes(-len(body) % 4)
+    return bytes(data)
+
+
+class Edit:
+    """One change of a file: Edit(data).run(...) returns the new data and a line which says what was done."""
+
+    def __init__(self, data):
+        self.db = SBin(data)
+        self.root = build_tree(self.db, 0)
+        self.keys = save_keys(self.root)
+        self.strings, self.objects = [], {}
+
+    def string_index(self, text):
+        for known, base in ((self.db.strs, 1), (self.strings, 1 + len(self.db.strs))):
+            if text in known:
+                return known.index(text) + base
+        self.strings.append(text)
+        return len(self.db.strs) + len(self.strings)
+
+    def new_object(self, kind, body):
+        index = len(self.db.ohdr) + sum(i >= len(self.db.ohdr) for i in self.objects)
+        self.objects[index] = (kind, body)
+        return struct.pack("<I", index)
+
+    # -- a dictionary is a list of (key index, type, extra, bytes) here
+    def entries(self, index):
+        return [(e["key_idx"], e["type"], e["extra"], self.db.d[e["pos"]:e["pos"] + e["size"]])
+                for e in unstructured(self.db, index)[1]]
+
+    @staticmethod
+    def dictionary(entries):
+        """The bytes of an object which starts at a multiple of 4."""
+        out = bytearray(4)
+        for key, typ, extra, value in entries:
+            out += bytes(len(out) & 1)
+            start = len(out) + 8
+            start += -start % 4 if len(value) >= 4 else 0
+            out += struct.pack("<4H", key, typ, min(start, 0xFFFF), extra)
+            out += bytes(start - len(out)) + value
+        if len(out) > 0xFFFF:
+            raise Problem("too many values in one place")
+        struct.pack_into("<HH", out, 0, len(entries), len(out))
+        return bytes(out)
+
+    def new_value(self, parts, text):
+        """(type, bytes) for a value which is not there yet."""
+        typ = known_type(self.keys, parts)
+        if typ is None:
+            raise Problem("%s is not in the file, and the game has no such value" % format_path(parts))
+        if typ.endswith("[]"):
+            number = 15 if typ == "{}[]" else TYPE_NUMBER[typ[:-2]]
+            return 15, self.new_object(2, self.list_body(parts, number, self.item_struct() if number == 16 else 0, text))
+        if typ == "{}":
+            if text:
+                raise Problem("%s holds other values; name one of them" % format_path(parts))
+            return 15, self.new_object(1, self.dictionary([]))
+        return TYPE_NUMBER[typ], encode_value(TYPE_NUMBER[typ], text, self.string_index)
+
+    # -- lists
+    def item_struct(self):
+        for i in range(len(self.db.structs)):
+            if [f[0] for f in self.db.struct_fields(i)] == ["type", "count"]:
+                return i
+        raise Problem("this save has no inventory yet, so it does not say how one is laid out")
+
+    def elements(self, parts, typ, si, text):
+        """The elements written as `text`: values, or the fields of a single struct or group in their order."""
+        words = text.split()
+        if not words:
+            return []
+        if typ not in (15, 16):
+            return [encode_value(typ, w, self.string_index) for w in words]
+        if typ == 16:
+            fields = [(name, t, off) for name, t, off in self.db.struct_fields(si)]
+        else:
+            prefix = tuple(parts) + (0,)
+            fields = [(p[-1], TYPE_NUMBER[t], None) for p, t in self.keys.items() if p[:-1] == prefix]
+        if len(words) != len(fields) or not fields:
+            raise Problem("%s needs %s" % (format_path(parts), " ".join(f[0].upper() for f in fields) or "values this tool cannot write"))
+        values = [encode_value(t, w, self.string_index) for w, (_, t, _) in zip(words, fields)]
+        if typ == 15:
+            return [self.new_object(1, self.dictionary(
+                [(self.string_index(name), t, 0, v) for (name, t, _), v in zip(fields, values)]))]
+        out = bytearray((self.db.struct_size(si) + 3) & ~3)
+        for (_, _, off), v in zip(fields, values):
+            out[off:off + len(v)] = v
+        return [bytes(out)]
+
+    def list_body(self, parts, typ, si, text, old=()):
+        elements = list(old) + self.elements(parts, typ, si, text)
+        if parts[-1] == "transform" and len(elements) != 12:
+            raise Problem("%s takes 12 numbers: 9 for the rotation, then x y z" % format_path(parts))
+        return struct.pack("<HHI", typ, si, len(elements)) + b"".join(elements)
+
+    def change_list(self, node, parts, text, keep):
+        if node.obj is None:
+            raise Problem("%s cannot be changed as a whole" % format_path(parts))
+        typ, si, n, pos, stride = array_info(self.db, node.obj)
+        known = known_type(self.keys, parts)
+        if n == 0 and known and known.endswith("[]"):  # an empty list may have any type
+            typ = 15 if known == "{}[]" else TYPE_NUMBER[known[:-2]]
+            si = self.item_struct() if typ == 16 else 0
+        old = [self.db.d[pos + i * stride:pos + (i + 1) * stride] for i in keep] if n else []
+        self.objects[node.obj] = (2, self.list_body(parts, typ, si, text, old))
+
+    # -- the changes
+    def finish(self, message, data=None):
+        db = SBin(bytes(data)) if data else self.db
+        return rebuild(db, self.objects, self.strings), message + "  (file rebuilt)"
+
+    def assign(self, parts, text):
+        node, depth = self.root, 0
+        while depth < len(parts):
+            child = dict(node.items).get(parts[depth]) if node.kind != "leaf" else None
+            if child is None:
+                break
+            node, depth = child, depth + 1
+        path = format_path(parts)
+        if depth < len(parts):
+            return self.add(node, parts, depth, text)
+        if node.kind == "array":
+            self.change_list(node, parts, text, ())
+            return self.finish("%s: %d element(s) -> %s" % (path, len(node.items), text or "empty"))
+        if node.kind == "dict":
+            if text or node.obj is None:
+                raise Problem("%s holds other values; name one of them, or leave the value empty to remove them all" % path)
+            self.objects[node.obj] = (1, self.dictionary([]))
+            return self.finish("%s: %d value(s) removed" % (path, len(node.items)))
+        if node.pos is None or not node.known:
+            raise Problem("%s is not a scalar value" % path)
+        value = encode_value(node.typ, text, self.string_index)
+        data = bytearray(self.db.d)
+        data[node.pos:node.pos + len(value)] = value
+        message = "%s: %s -> %s" % (path, show_value(node), text)
+        if self.strings:
+            return self.finish(message, data)
+        off, size, _ = self.db.c["DATA"]
+        struct.pack_into("<I", data, off - 4, fnv1(bytes(data[off:off + size])))
+        return bytes(data), "%s  (%s at file offset %d)" % (message, TYPE_NAME.get(node.typ), node.pos)
+
+    def add(self, node, parts, depth, text):
+        missing = parts[depth]
+        if node.kind == "array" or isinstance(missing, int):
+            raise Problem("no element %r in %s; += adds one" % (missing, format_path(parts[:depth]) or "the file"))
+        if node.kind != "dict" or node.obj is None or self.db.obj(node.obj)[0] != 1:
+            raise Problem("nothing can be added to %s" % (format_path(parts[:depth]) or "this file"))
+        typ, value = self.new_value(parts, text)
+        for i in range(len(parts) - 1, depth, -1):  # what it is in may be missing too
+            typ, value = 15, self.new_object(1, self.dictionary([(self.string_index(parts[i]), typ, 0, value)]))
+        self.objects[node.obj] = (1, self.dictionary(self.entries(node.obj) + [(self.string_index(missing), typ, 0, value)]))
+        return self.finish("%s: added = %s" % (format_path(parts), text or "empty"))
+
+    def append(self, parts, text):
+        try:
+            node = find(self.root, parts)
+        except Problem:
+            if not (known_type(self.keys, parts) or "").endswith("[]"):
+                raise
+            return self.assign(parts, text)
+        if node.kind != "array":
+            raise Problem("%s is not a list" % format_path(parts))
+        if not text.split():
+            raise Problem("nothing to add to %s" % format_path(parts))
+        self.change_list(node, parts, text, range(len(node.items)))
+        return self.finish("%s: added %s" % (format_path(parts), text))
+
+    def remove(self, parts):
+        parent, node = find(self.root, parts[:-1]), find(self.root, parts)
+        path = format_path(parts)
+        if parent.kind == "array":
+            self.change_list(parent, parts[:-1], "", [i for i in range(len(parent.items)) if i != parts[-1]])
+        elif parent.obj is None or self.db.obj(parent.obj)[0] != 1:
+            raise Problem("%s cannot be removed" % path)
+        else:
+            self.objects[parent.obj] = (1, self.dictionary(
+                [e for e in self.entries(parent.obj) if self.db.s(e[0]) != parts[-1]]))
+        return self.finish("%s: removed%s" % (path, " (was %s)" % show_value(node) if node.kind == "leaf" else ""))
 
 
 def cmd_set(args):
@@ -1286,30 +1554,26 @@ def cmd_set(args):
             original = f.read()
     except OSError as e:
         raise Problem("cannot read %s: %s" % (args.file, e.strerror or e))
-    data = bytearray(original)
+    data, changes = original, []
+    if not args.assignments and not args.remove:
+        raise Problem("nothing to do: give PATH=VALUE, PATH+=VALUE or --remove PATH")
     try:
-        db = SBin(original)
+        SBin(original)
     except Exception as e:
         raise Problem("cannot parse %s as SBIN (%s)" % (args.file, e))
-    root = build_tree(db, 0)
-    changes = []
+    for path in args.remove:
+        data, message = Edit(data).remove(parse_path(path))
+        changes.append(message)
     for item in args.assignments:
         if "=" not in item:
-            raise Problem("expected PATH=VALUE, got %r" % item)
+            raise Problem("expected PATH=VALUE or PATH+=VALUE, got %r" % item)
         path, text = item.split("=", 1)
-        parts = parse_path(path)
-        node = find(root, parts)
-        if node.kind != "leaf" or node.pos is None:
-            raise Problem("%s is not a scalar value" % path)
-        new_bytes, decoded = encode_value(db, node, text)
-        data[node.pos:node.pos + len(new_bytes)] = new_bytes
-        changes.append((format_path(parts), show_value(node), text, TYPE_NAME.get(node.typ), node.pos))
-        node.value = decoded
-    d_off, d_size, _ = db.c["DATA"]
-    struct.pack_into("<I", data, d_off - 4, fnv1(bytes(data[d_off:d_off + d_size])))
-    report = verify_data(bytes(data))
-    for path, old, new, tname, pos in changes:
-        print("%s: %s -> %s  (%s at file offset %d)" % (path, old, new, tname, pos))
+        edit = Edit(data)
+        data, message = edit.append(parse_path(path[:-1]), text) if path.endswith("+") else edit.assign(parse_path(path), text)
+        changes.append(message)
+    report = verify_data(data)
+    for message in changes:
+        print(message)
     if report.errors:
         for m in report.errors:
             print("ERROR after the change: " + m)
@@ -1333,7 +1597,7 @@ def cmd_set(args):
         print("give -o OUT or --in-place (or --dry-run to only look)")
         return 2
     with open(target, "wb") as f:
-        f.write(bytes(data))
+        f.write(data)
     print("wrote " + target)
     return 0
 
@@ -1383,9 +1647,10 @@ def build_parser():
     p.add_argument("paths", nargs="+")
     p.add_argument("--by-leaf", action="store_true", help="group by leaf key name instead of normalized schema path")
     p.add_argument("--plain", action="store_true", help="do not say what the numbers stand for")
-    p = sub.add_parser("set", help="change scalar values in place")
+    p = sub.add_parser("set", help="change, add and remove values")
     p.add_argument("file")
-    p.add_argument("assignments", nargs="+", metavar="PATH=VALUE")
+    p.add_argument("assignments", nargs="*", metavar="PATH=VALUE", help="change or add a value; PATH+=VALUE adds to a list")
+    p.add_argument("--remove", action="append", default=[], metavar="PATH", help="remove a value or everything under it (first)")
     dest = p.add_mutually_exclusive_group()
     dest.add_argument("-o", "--output")
     dest.add_argument("--in-place", action="store_true")
