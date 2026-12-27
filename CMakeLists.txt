@@ -40,6 +40,9 @@ find_package(SDL2 REQUIRED)
 find_package(OpenGL REQUIRED)
 find_package(ZLIB REQUIRED)
 
+# On its own because a fused multiply-add, which some compilers use by themselves on ARM64, would not match the game's results
+add_library(skinning STATIC src/skinning.cpp)
+target_compile_options(skinning PRIVATE -ffp-contract=off)
 add_executable(deadspace
     src/main.cpp
     src/log.cpp
@@ -61,6 +64,7 @@ add_executable(deadspace
     src/floor_drop_fixes.cpp
     src/solver_init.cpp
     src/headless_damage.cpp
+    src/native_skinning.cpp
     src/attack_range.cpp
     src/kinesis_hold.cpp
     src/subtitle_defaults.cpp
@@ -120,7 +124,7 @@ add_executable(deadspace
     src/jni/java_classes.cpp
 )
 target_include_directories(deadspace PRIVATE src)
-target_link_libraries(deadspace PRIVATE dynarmic OpenGL::GL profile_io)
+target_link_libraries(deadspace PRIVATE dynarmic OpenGL::GL profile_io skinning)
 execute_process(COMMAND git rev-parse --short=12 HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     OUTPUT_VARIABLE DEADSPACE_BUILD_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 if (NOT DEADSPACE_BUILD_REVISION)

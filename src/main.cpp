@@ -33,6 +33,7 @@
 #include "elf_loader.h"
 #include "game_patches.h"
 #include "native_audio.h"
+#include "native_skinning.h"
 #include "ng_plus_difficulty.h"
 #include "survival_mode.h"
 #include "survival_save.h"
@@ -267,6 +268,7 @@ int main(int argc, char** argv) {
         }
         else if (a == "--native-audio") native_audio::set_requested(true);
         else if (a == "--legacy-audio") native_audio::set_requested(false);
+        else if (a == "--no-native-skinning") native_skinning::set_enabled(false);
         else if (a == "--data") data = next();
         else if (a == "--no-save") no_save = true;
         else if (a == "--unlock-hard") unlock_hard::set_requested(true);

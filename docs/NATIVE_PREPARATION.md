@@ -48,3 +48,22 @@ opposite order where practical. `--no-save` permits temporary settings/progress
 without writing the source profile. Keep private assets, saves, logs and captures
 out of source control. Separate diagnostic/playtest branches may add `--perf`;
 this main-targeted change does not import that independent diagnostics system.
+
+## Skinning
+
+In both renderers the game moves every vertex of every character along with its bones on the CPU, in each frame. In a fight with a
+dozen enemies this was about 40% of the frame. `src/native_skinning.cpp` does it natively in place of
+`OpenGLES11Renderer::processVertexBufferPositionsSoftwareSkinnedRange` and `...NormalsSoftwareSkinnedRange`, once for each part
+of a mesh. The small functions these call are left alone: other code uses them, and calling out of the guest for each vertex
+would cost more than it saves.
+
+- **The result is the same bit for bit.** `src/skinning.cpp` does the same operations in the same order. It is compiled with
+  `-ffp-contract=off`: `VMLA` rounds after the multiplication and again after the addition, while compilers for ARM64 like to fuse
+  the two and round once. The fourth coordinate is carried from bone to bone and from vertex to vertex, as in the game.
+- **Formats:** positions as int16 or float with scale and bias, normals as int8, int16 or float, weights as uint16 or float, one to
+  four bones. The game's characters all use floats and four bones.
+- **Anything else is left to the game's own code,** which then runs as if nothing had happened: other formats or layouts, data that is not
+  mapped, output that overlaps its input, a NaN in the result, or an unusual float mode. The log says why
+  (`native skinning: left to the game's code`).
+- **Only the known library is changed:** both symbols and a hash of all eight functions involved have to match.
+- `--no-native-skinning` turns it off for a run.

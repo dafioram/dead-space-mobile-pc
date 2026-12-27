@@ -69,6 +69,7 @@ Usage: deadspace [options]
 | `--fps N` | Override the frame rate cap for this run (`0` = unlimited). Does not change the saved Frame Rate Limit setting. |
 | `--msaa N` | Override the anti-aliasing sample count for this run (`0`, `2`, `4`, or `8`). Does not change the saved Anti-Aliasing setting; **Options > Graphics** shows the level in use, and changing it there saves it. |
 | `--native-prep MODE` | Select Native renderer CPU vertex/normal preparation mode: `optimized` (default) or `reference`. Startup-only; does not select the Native renderer or affect Legacy. Invalid modes exit with code `2`. Details: [NATIVE_PREPARATION.md](NATIVE_PREPARATION.md). |
+| `--no-native-skinning` | Move the vertices of characters with the game's own ARM code instead of the port's native version, which gives the same result faster. For comparison and troubleshooting; this run only. Details: [NATIVE_PREPARATION.md](NATIVE_PREPARATION.md#skinning). |
 | `--atc-textures` | Force original-APK ATC texture decoding instead of ETC2. Normally auto-detected via `gamedata/atc_textures` during APK import; see [APK_IMPORT.md](APK_IMPORT.md#texture-format-notes). |
 | `--legacy-audio` | Use the game's original audio player instead of the port's own. Details: [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#the-two-players). |
 | `--native-audio` | Explicitly request the default host SDL2 audio mixer (accepted as a no-op). |

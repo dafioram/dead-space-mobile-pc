@@ -23,6 +23,7 @@
 #include "guest_util.h"
 #include "attack_range.h"
 #include "headless_damage.h"
+#include "native_skinning.h"
 #include "high_fps_physics.h"
 #include "kinesis_hold.h"
 #include "hle/gles.h"
@@ -1805,6 +1806,7 @@ void append_asset_list(const std::string& dir, std::vector<std::string>& names) 
 void install() {
     solver::install_joint_row_clear();
     headless_damage::install();
+    native_skinning::install();
     attack_range::install();
     kinesis_hold::install();
     if (!subtitle_defaults::install()) LOGW("subtitle defaults: unrecognized game code; defaults unchanged");
