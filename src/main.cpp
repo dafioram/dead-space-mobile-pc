@@ -936,7 +936,7 @@ int main(int argc, char** argv) {
             if (settings::get_int("show_fps", 0) && fps > 0) {
                 char txt[32];
                 std::snprintf(txt, sizeof txt, "%d FPS", int(fps + 0.5f));
-                float px = std::max(2.0f, float(g_config.screen_h / 360));
+                float px = hle::overlay_pixel(g_config.screen_h);
                 float tw = float(std::strlen(txt)) * 6 * px, x = (g_config.screen_w - tw) * 0.5f, y = 3 * px;
                 hle::overlay_rect(x - 2 * px, y - 2 * px, tw + 3 * px, 11 * px, 0x00000090u);
                 hle::overlay_text(x, y, px, txt, 0xffe060ffu);

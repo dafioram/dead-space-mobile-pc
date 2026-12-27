@@ -4175,7 +4175,7 @@ void draw(int screen_w, int screen_h) {
             const float hx = (sw - tw) * 0.5f;
             float hy = 10.0f * px;
             if (settings::get_int("show_fps", 0)) {  // sit below the FPS counter, whose box ends 12 of its pixels down
-                hy = std::max(hy, 12.0f * std::max(2.0f, float(screen_h / 360)) + 4.0f * hud_px);
+                hy = std::max(hy, 12.0f * hle::overlay_pixel(screen_h) + 4.0f * hud_px);
             }
             hle::overlay_rect(hx - 4 * hud_px, hy - 3 * hud_px, tw + 8 * hud_px, 13 * hud_px, 0x061018c8u);
             hle::overlay_text(hx, hy, hud_px, hud, hud_color);

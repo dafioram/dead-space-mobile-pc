@@ -1,6 +1,8 @@
 #pragma once
 #include <SDL_opengl.h>
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace hle {
@@ -29,6 +31,8 @@ void overlay_line(float x0, float y0, float x1, float y1, unsigned rgba);
 void overlay_rect(float x, float y, float w, float h, unsigned rgba);  // filled
 // Text with a built-in 5x7 pixel font; px = size of one font pixel. Returns the width drawn.
 float overlay_text(float x, float y, float px, const char* text, unsigned rgba);
+// Font pixel of the FPS counter and the console: whole, so that every one looks the same, and at least 2 to be readable.
+inline float overlay_pixel(int screen_h) { return std::max(2.0f, std::round(float(screen_h) / 360.0f)); }
 void overlay_draw();  // draws and clears the queued lines into the game's frame
 extern std::string g_dump_dir;  // debug: dump compressed texture payloads
 extern bool g_real_atc;
