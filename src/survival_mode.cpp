@@ -455,7 +455,7 @@ std::vector<u8> read_host_file(const std::string& path) {
 int get_best(int slot, const char* metric, int arena_num, bool timed) {
     return survival_save::get(slot, survival_core::best_key(metric, arena_num, timed));
 }
-int get_best_time_sec(int slot, int arena_num) { return get_best(slot, "best_time", arena_num, false); }
+int get_best_time_sec(int slot, int arena_num) { return get_best(slot, "best_time", arena_num, false) / 1000; }
 int get_best_score(int slot, int arena_num, bool timed) { return get_best(slot, "best_score", arena_num, timed); }
 int get_best_combo(int slot, int arena_num, bool timed) { return get_best(slot, "best_combo", arena_num, timed); }
 
@@ -467,7 +467,7 @@ void save_personal_bests_locked() {
         if (value <= get_best(g_bests_slot, metric, g_active_arena_num, timed)) return;
         survival_save::set(g_bests_slot, survival_core::best_key(metric, g_active_arena_num, timed), value);
     };
-    if (!timed) keep_best("best_time", int(g_sched.elapsed_ms() / 1000u));
+    if (!timed) keep_best("best_time", int(g_sched.elapsed_ms()));
     keep_best("best_kills", g_sched.kills());
     keep_best("best_score", g_sched.score());
     keep_best("best_combo", g_sched.best_combo());

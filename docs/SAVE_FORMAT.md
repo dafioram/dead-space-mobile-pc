@@ -14,27 +14,49 @@ build their own databases.
 | `AchievementsSave.sb` | Lifetime statistics, 40 achievement flags and one record per level (22, or 26 with the iPad Survival arenas). No slot number: profile-wide. |
 | `NN_LevelSave.sb` | The state at the start of a level (`savetype` is `new_level`). `NN` is the slot, 00..02. |
 | `NN_CheckpointSave.sb` | The state at the last checkpoint (`savetype` is `checkpoint`); adds the actor and objective records. |
-| `NN_SurvivalSave.ini` | Written by the port, as text: the slot's best Survival results (`endless_best_score_01`, ...), and the `credits` and Power Nodes (`nodes`) waiting for its Story. |
+| `NN_SurvivalSave.sb` | The iPad's file for Survival, written by the port: the slot's best results in each arena, and the Credits and Power Nodes waiting for its Story. See [below](#survival-nn_survivalsavesb). |
 
 `settings.sb` has `profile_index`, `profile_active` and `profile00_active`, `profile01_active`, `profile02_active`;
 the game library has matching `Settings::setProfileActive`, `isProfileActive`, `setProfileIndex`, `clearProfile`.
 Slots 01 and 02 have not been seen yet. The port writes `NAME.bak` (the previous version) before replacing a file, which makes
 a free before/after pair: `python tools/sbin.py diff NN_LevelSave.sb`.
 
-`NN_SurvivalSave.ini` stands in for the iPad's `NN_SurvivalSave.sb`, which the Android library has no code for. Only
-`src/survival_save.cpp` knows the file, so that is the place to change when the port writes the iPad's format. Up to v1.4.1 the
-values were in `port_settings.ini`; each start takes over what it finds there (the better result; Credits are added once).
-Deleting a slot in the game empties its file.
+## Survival: `NN_SurvivalSave.sb`
 
-The `nodes` are those picked up in Survival, where every Brute drops one (`GameObject::pickRandomPickup`). `credits` and
-`nodes` are banked together when the run ends, added when the slot's Story is loaded, and set to 0 by the Story's next save.
-The iPad's file has both values too, but its game only ever sets `nodes` to 0, so there the nodes are lost with the run.
-In the iPad's file `credits`, `nodes`, `valid` and the best results are int32; each arena's results are in an object of
-their own, `survival_{0}`. That is read from its code; no such file has been seen yet.
+The Android library has no code for this file; `src/survival_save.cpp` reads and writes it. All values are int32.
+
+| Where | Key | Meaning |
+|---|---|---|
+| root | `credits` | Credits waiting for the slot's Story |
+| root | `nodes` | Power Nodes waiting for the slot's Story |
+| root | `valid` | 1 as soon as anything was saved (iPad: `SaveGame::HasSurvivalData`) |
+| root | `type` | iPad only: the mode picked last. Not used by the port, but kept if it is there |
+| root | `survival_survival_01` ... `_04` | an object for each arena that was played |
+| arena | `endless_best_time` (milliseconds), `endless_best_score`, `endless_best_combo` | best results in Endless |
+| arena | `timed_best_score`, `timed_best_combo` | best results in 5 Minutes to Kill |
+| arena | `endless_best_kills`, `timed_best_kills` | port only; the iPad does not keep them |
+
+- The arena's object is named `survival_{0}` with the level's id, which is itself `survival_01`: hence the doubled name.
+- `credits` and `nodes` are banked together when the run ends, added when the slot's Story is loaded, and set to 0 by the
+  Story's next save. The nodes are those picked up in Survival, where every Brute drops one
+  (`GameObject::pickRandomPickup`). The iPad's game only ever sets `nodes` to 0, so there they are lost with the run.
+- Deleting a slot in the game leaves an empty root object, as on the iPad.
+- A damaged file, or one with anything other than the above kinds of values, is left alone: an error is logged, and nothing
+  is saved for that slot's Survival until the file is removed or replaced by its `.bak`.
+
+**How sure this is.** The names, types and structure are read from the iPad's code (`SaveGame::SetSurvivalEndlessBestScore`,
+`AddSurvivalCredits`, `ClearSurvivalNodes` and others). The same calls made in the Android library, which has the same
+serializer, give a file the port reads; and the library loads the port's file and saves it again byte for byte the same.
+No file from a real iPad has been seen yet.
+
+**Older versions.** Up to v1.4.1 these values were in `port_settings.ini` (`survival_slot_N_*`, with `N` from 0, and
+`survival_pending_credits_slot_N`), and for a short time in development in `NN_SurvivalSave.ini`. Each start takes over what
+it finds there: the better result counts (their best time was in seconds), Credits and nodes are added once. The text file is
+then renamed to `.ini.bak`.
 
 ## Container (SBIN version 2) - sure
 
-All four files use the same container as `layouts.xml.sb`; `tools/sbin.py` documents it at the top.
+All these files use the same container as `layouts.xml.sb`; `tools/sbin.py` documents it at the top.
 
 - Chunks `tag(4) size(4) hash(4) data`, each 4-byte aligned. The **hash is FNV-1** (32 bit: multiply by `0x01000193`,
   then xor the byte) over the data only. There is no whole-file checksum, so an edit needs the DATA hash fixed and

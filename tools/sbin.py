@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Reader, checker and small editor for EA IronMonkey "SBIN" binary databases: layouts.xml.sb, stringdata and the
-game's own save files (settings.sb, AchievementsSave.sb, NN_CheckpointSave.sb, NN_LevelSave.sb).
+game's own save files (settings.sb, AchievementsSave.sb, NN_CheckpointSave.sb, NN_LevelSave.sb, NN_SurvivalSave.sb).
 
 usage:
   sbin.py FILE [LAYOUT_ID] [--tree] [--anchors] [--grep REGEX]   inspect layouts.xml.sb (file or .ipa)
