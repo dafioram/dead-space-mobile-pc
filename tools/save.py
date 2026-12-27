@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Summary of a Dead Space save folder: missing achievements with their progress, and what each save slot holds.
+"""Summary of a Dead Space save folder: missing achievements with their progress, and what each save slot holds,
+including its objectives and what waits for it from Survival.
 Read-only: it never writes to a save. The file format is handled by sbin.py; its `set` command edits single values.
 
 usage:
@@ -203,9 +204,25 @@ def weapon_lines(player):
     return ["     guns, loaded + spare: " + (", ".join(guns) or "none"), "     other gear: " + (", ".join(gear) or "none")]
 
 
+def objective_lines(save):
+    """How far the level is. The checkpoint lists its objectives by their internal names; a level save has none."""
+    states = {name: o.get("state") for name, o in (save.get("objectives") or {}).items()}
+    if not states:
+        return []
+    named = lambda state: [name for name, value in states.items() if sbin.OBJECTIVE_STATES.get(value) == state]
+    return ["     objectives: %d of %d done, active: %s" % (len(named("done")), len(states), ", ".join(named("active")) or "none")]
+
+
+def survival_lines(folder, slot):
+    """The Credits and Power Nodes from Survival that the slot's Story has not been given yet."""
+    data = read(os.path.join(folder, "%02d_SurvivalSave.sb" % slot)) or {}
+    waiting = [text % data[key] for key, text in (("credits", "%d Credits"), ("nodes", "%d Power Nodes")) if data.get(key)]
+    return ["     waiting from Survival: " + ", ".join(waiting)] if waiting else []
+
+
 def slot_lines(folder, slot, active, done):
     if not active:
-        return ["  %d  empty" % (slot + 1)]
+        return ["  %d  empty" % (slot + 1)] + survival_lines(folder, slot)
     saves = [read(os.path.join(folder, "%02d_%s.sb" % (slot, kind))) for kind in ("CheckpointSave", "LevelSave")]
     saves = [s for s in saves if s]
     if not saves:
@@ -227,7 +244,7 @@ def slot_lines(folder, slot, active, done):
     where = LEVELS.get(level, "?") if level else "Finished"
     line = "  %d  %-11s %-20s %-10s %8s  %s" % (slot + 1, where, level or "", DIFFICULTIES.get(difficulty, difficulty),
                                                 play_time(time), ", ".join(notes))
-    return [line.rstrip()] + weapon_lines(save.get("player") or {})
+    return [line.rstrip()] + weapon_lines(save.get("player") or {}) + objective_lines(save) + survival_lines(folder, slot)
 
 
 def owned(player):
@@ -319,6 +336,25 @@ def check_progress(level, misc, player):
             yield UNUSUAL, "reached %s with only %s of play time" % (LEVELS[level], play_time(misc.get("time", 0)))
 
 
+def check_states(save):
+    for name, objective in (save.get("objectives") or {}).items():
+        if objective.get("state", 1) not in sbin.OBJECTIVE_STATES:
+            yield IMPOSSIBLE, "objective %s has the unknown state %s" % (name, objective["state"])
+    for name, actor in (save.get("actors") or {}).items():
+        if "state" in actor and actor["state"] not in sbin.PICKUP_STATES:  # only pickups have one
+            yield IMPOSSIBLE, "pickup %s has the unknown state %s" % (name, actor["state"])
+    unknown = (save.get("player") or {}).get("tutorial_flags", 0) & ~sum(sbin.TUTORIAL_FLAGS)
+    if unknown:
+        yield IMPOSSIBLE, "tutorial_flags has bits the game never sets (0x%x)" % (unknown & 0xFFFFFFFF)
+
+
+def check_survival(data):
+    for name, values in [("", data)] + [(key + ".", value) for key, value in data.items() if isinstance(value, dict)]:
+        for key, value in values.items():
+            if isinstance(value, int) and value < 0:
+                yield IMPOSSIBLE, "%s%s is negative (%d)" % (name, key, value)
+
+
 def check_save(save, kind):
     current, misc = save.get("current_level") or {}, save.get("misc") or {}
     player, purchases = save.get("player") or {}, save.get("bench_purchases") or []
@@ -333,6 +369,7 @@ def check_save(save, kind):
         yield IMPOSSIBLE, "is a New Game+, but the game was never finished"
     if current.get("cheat_game"):
         yield UNUSUAL, "the game marked it as started with a debug option (cheat_game)"
+    yield from check_states(save)
     yield from check_bench(purchases, player)
     if player:  # a level save made before the player first appeared has none
         yield from check_player(player, purchases)
@@ -409,6 +446,7 @@ def check(folder):
     settings = load("settings.sb", lambda data: ()) or {}
     load("AchievementsSave.sb", check_achievements)
     for slot in range(3):
+        load("%02d_SurvivalSave.sb" % slot, check_survival)  # an unused slot can have one too
         if not settings.get("profile%02d_active" % slot):
             continue
         start = load("%02d_LevelSave.sb" % slot, lambda data: check_save(data, "new_level"))
@@ -417,7 +455,7 @@ def check(folder):
             findings = list(check_pair(start, checkpoint))
             if findings:
                 add("slot %d" % (slot + 1), findings)
-        elif not start and not checkpoint and not any(name.startswith("%02d_" % slot) for name, _ in results):
+        elif not start and not checkpoint and not any(name in ("%02d_LevelSave.sb" % slot, "%02d_CheckpointSave.sb" % slot) for name, _ in results):
             add("slot %d" % (slot + 1), [(IMPOSSIBLE, "is in use, but has no save files")])
     return results
 

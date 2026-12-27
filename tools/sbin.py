@@ -11,6 +11,8 @@ usage:
   sbin.py census FILE_OR_DIR... [--by-leaf]    every schema path (or leaf name) with its types and value ranges
   sbin.py set FILE PATH=VALUE... (-o OUT | --in-place | --dry-run)   change scalar values in place
 
+dump, diff and census add what a number in a save stands for, such as  state = 0  (active); --plain leaves that out.
+
 PATH looks like  player.weapons.ripper.clip  or  inventory.items[2].count ; a key with odd characters is written
 ["like.this"]. `set` only changes values that keep their size (ints, floats, bools and strings that already exist in
 the file), then fixes the DATA chunk hash. It never adds or removes anything.
@@ -28,10 +30,12 @@ Format (from im::serialization::Database in the game; the type names are noted a
         fields as FIEL) - followed by the value, padded to an even size.
   STRS  u32 count, then (u32 len, bytes) strings; string fields store index+1 (0 = none)
   ENUM, SYMB  present but empty in everything seen so far
-Value types. Sure: 5 int32, 6 uint32 (the game has TypeConversion::write<unsigned> and write/read<int>), 9 bool or int8
-(its `signed char`), 10 float, 13 string (u16 index+1), 15 object reference (u32 object index), 16 struct elements in
-arrays, 17 array reference. Inferred only from TYPE_SIZE (1..4 and 7/8 look like signed/unsigned pairs of 1, 2 and 8
-bytes; 11 double; 12 u16 enum): shown as raw hex, never decoded.
+Value types, from the game's TypeConversion::convertNumeric and Database::getFieldSize: 1 int8, 2 uint8, 3 int16, 4 uint16,
+5 int32, 6 uint32, 7 int64, 8 uint64, 9 bool, 10 float, 11 double, 12 a 16-bit number (probably a character; not used by
+any file), 13 string (u16 index+1), 14 raw bytes, 15 object reference (u32 object index), 16 a struct in place, 17 array
+reference, 18 a value of an enum, 19 a bit field of an enum, 20 symbol (u16). `extra` is the size for 14, the struct for 16
+and the enum for 18 and 19. Saves only have 5, 6, 9, 10, 13, 15 (arrays too) and 16 (as
+array elements), with 0 as `extra`.
 """
 import argparse
 import math
@@ -46,7 +50,12 @@ TYPE_SIZE = {1: 1, 2: 1, 3: 2, 4: 2, 5: 4, 6: 4, 7: 8, 8: 8, 9: 1, 10: 4, 11: 8,
 HDR_SIZE = {0: 2, 1: 4, 2: 8}
 
 # Value types this tool decodes (see the module docstring). Anything else is shown as raw hex with a "?" mark.
-TYPE_NAME = {5: "int32", 6: "uint32", 9: "bool", 10: "float", 13: "string", 15: "object", 16: "struct", 17: "array"}
+TYPE_NAME = {1: "int8", 2: "uint8", 3: "int16", 4: "uint16", 5: "int32", 6: "uint32", 7: "int64", 8: "uint64", 9: "bool",
+             10: "float", 11: "double", 12: "char16", 13: "string", 14: "bytes", 15: "object", 16: "struct", 17: "array",
+             18: "enum", 19: "flags", 20: "symbol"}
+NUMBER_FORMAT = {1: "<b", 2: "<B", 3: "<h", 4: "<H", 5: "<i", 6: "<I", 7: "<q", 8: "<Q", 9: "<B", 10: "<f", 11: "<d",
+                 12: "<H", 18: "<i", 19: "<i", 20: "<H"}
+NO_OBJECT = 0xFFFFFFFF  # a reference to nothing
 ARRAY_ELEM_SIZE = {5: 4, 6: 4, 9: 1, 10: 4, 13: 2, 15: 4, 17: 4}
 KIND_NAME = {0: "struct", 1: "unstructured", 2: "array"}
 REQUIRED_CHUNKS = ("STRU", "FIEL", "OHDR", "DATA", "STRS")
@@ -98,6 +107,19 @@ class SBin:
         _, first, count = self.structs[i]
         return [(self.s(self.fields[f][0]), self.fields[f][1], self.fields[f][2]) for f in range(first, first + count)]
 
+    def struct_extras(self, i):
+        """The `extra` of each of struct_fields(i)."""
+        _, first, count = self.structs[i]
+        return [self.fields[f][3] for f in range(first, first + count)]
+
+    def field_size(self, typ, extra=0, depth=0):
+        """Bytes a value takes in place, or None if that is unknown."""
+        if typ == 14:
+            return extra
+        if typ == 16:
+            return self.struct_size(extra, depth + 1) if extra < len(self.structs) and depth < 8 else None
+        return TYPE_SIZE.get(typ)
+
     def obj(self, idx):
         h = self.ohdr[idx]
         return h & 7, self.doff + (h >> 3)
@@ -120,8 +142,9 @@ class SBin:
                 out[name] = ("t%d" % t, self.d[q:q + TYPE_SIZE.get(t, 4)].hex())
         return out
 
-    def struct_size(self, si):
-        return max((off + TYPE_SIZE.get(t, 4) for _, t, off in self.struct_fields(si)), default=0)
+    def struct_size(self, si, depth=0):
+        return max((off + (self.field_size(t, extra, depth) or 4)
+                    for (_, t, off), extra in zip(self.struct_fields(si), self.struct_extras(si))), default=0)
 
     def read_array(self, idx):
         kind, p = self.obj(idx)
@@ -405,19 +428,15 @@ class Node:
             setattr(self, k, v)
 
 
-def read_scalar(db, typ, pos):
+def read_scalar(db, typ, pos, size=0):
     """(value, known) of one scalar at an absolute position."""
     d = db.d
-    if typ == 5:
-        return struct.unpack_from("<i", d, pos)[0], True
-    if typ == 6:
-        return struct.unpack_from("<I", d, pos)[0], True
-    if typ == 9:
-        return d[pos], True
-    if typ == 10:
-        return struct.unpack_from("<f", d, pos)[0], True
     if typ == 13:
         return db.s(struct.unpack_from("<H", d, pos)[0]), True
+    if typ in NUMBER_FORMAT:
+        return struct.unpack_from(NUMBER_FORMAT[typ], d, pos)[0], True
+    if typ == 14:
+        return d[pos:pos + size].hex(), True
     return d[pos:pos + TYPE_SIZE.get(typ, 4)].hex(), False
 
 
@@ -435,7 +454,7 @@ def unstructured_at(db, p, label="object"):
             break
         key, typ, off, extra = struct.unpack_from("<4H", d, q)
         vp = p + off
-        size = TYPE_SIZE.get(typ)
+        size = db.field_size(typ, extra)
         e = {"key_idx": key, "key": db.s(key), "type": typ, "offset": off, "extra": extra, "pos": vp, "size": size,
              "entry_pos": q}
         entries.append(e)
@@ -480,14 +499,11 @@ def build_tree(db, idx=0, _stack=None):
         for e in entries:
             if e["size"] is None:
                 break
-            node.items.append((e["key"], leaf_or_ref(db, e["type"], e["pos"], e["size"], stack)))
+            node.items.append((e["key"], leaf_or_ref(db, e["type"], e["pos"], e["size"], stack, e["extra"])))
         return node
     if kind == 0:
         si = struct.unpack_from("<H", db.d, p)[0]
-        node = Node("dict", obj=idx)
-        for name, t, off in db.struct_fields(si):
-            node.items.append((name, leaf_or_ref(db, t, p + 2 + off, TYPE_SIZE.get(t, 4), stack)))
-        return node
+        return struct_node(db, si, p + 2, stack, obj=idx)
     if kind == 2:
         et, si, n, dp, stride = array_info(db, idx)
         node = Node("array", obj=idx, elem_type=et)
@@ -498,25 +514,32 @@ def build_tree(db, idx=0, _stack=None):
         for i in range(n):
             ep = dp + i * stride
             if et == 16:
-                el = Node("dict")
-                for name, t, off in db.struct_fields(si):
-                    el.items.append((name, leaf_or_ref(db, t, ep + off, TYPE_SIZE.get(t, 4), stack)))
-                node.items.append((i, el))
+                node.items.append((i, struct_node(db, si, ep, stack)))
             else:
                 node.items.append((i, leaf_or_ref(db, et, ep, stride, stack)))
         return node
     return Node("leaf", typ=None, value="<kind %d>" % kind, known=False)
 
 
-def leaf_or_ref(db, typ, pos, size, stack):
+def struct_node(db, si, pos, stack, obj=None, depth=0):
+    """The fields of struct `si` at absolute position `pos`."""
+    node = Node("dict", obj=obj)
+    for (name, t, off), extra in zip(db.struct_fields(si), db.struct_extras(si)):
+        node.items.append((name, leaf_or_ref(db, t, pos + off, db.field_size(t, extra) or 4, stack, extra, depth)))
+    return node
+
+
+def leaf_or_ref(db, typ, pos, size, stack, extra=0, depth=0):
+    if typ == 16 and extra < len(db.structs) and depth < 8:
+        return struct_node(db, extra, pos, stack, depth=depth + 1)
     if typ == 15 or typ == 17:  # a reference to another object
-        ref = struct.unpack_from("<i", db.d, pos)[0] if typ == 17 else struct.unpack_from("<I", db.d, pos)[0]
-        if typ == 17 and ref < 0:
+        ref = struct.unpack_from("<i" if typ == 17 else "<I", db.d, pos)[0]
+        if ref < 0 or ref == NO_OBJECT:
             return Node("leaf", typ=typ, value=None, pos=pos, size=size)
         child = build_tree(db, ref, stack)
         child.pos, child.size = pos, size
         return child
-    value, known = read_scalar(db, typ, pos)
+    value, known = read_scalar(db, typ, pos, size)
     return Node("leaf", typ=typ, value=value, pos=pos, size=size, known=known)
 
 
@@ -600,13 +623,66 @@ def leaves(node, parts=()):
             yield from leaves(child, parts + (k,))
 
 
+# What the numbers in a save stand for, by schema path (docs/SAVE_FORMAT.md). All of it is read from the game's code.
+TUTORIAL_FLAGS = {0x1: "look", 0x4: "Kinesis", 0x8: "zero-g jump", 0x10: "fire mode", 0x20: "Stasis", 0x40: "aim",
+                  0x80: "shoot switch", 0x100: "melee", 0x200: "stomp box", 0x400: "locator", 0x800: "RIG",
+                  0x1000: "quick turn", 0x2000: "Store", 0x4000: "Bench", 0x8000: "Power Node"}
+OBJECTIVE_STATES = {0: "active", 1: "not started", 2: "done"}
+PICKUP_STATES = {0: "dropping", 1: "ready to take", 3: "locked"}  # 2, taken, is never saved: the actor is `destroyed`
+DIFFICULTIES = {0: "NORMAL", 1: "HARD", 2: "SOFT", 3: "DIFF_NIGHT"}
+MILLISECONDS = object()
+MEANINGS = {
+    "objectives.*.state": OBJECTIVE_STATES,
+    "actors.*.state": PICKUP_STATES,
+    "player.tutorial_flags": TUTORIAL_FLAGS,
+    "levelCompletes[].difficulty": DIFFICULTIES,
+    "misc.time": MILLISECONDS,
+    "misc.level_time": MILLISECONDS,
+    "triggers[].timeout": MILLISECONDS,
+}
+UNUSED = "never used by the game"
+KEY_NOTES = {"upgrades": UNUSED, "tutorials_seen": UNUSED}
+
+
+def duration(ms):
+    seconds = ms / 1000.0
+    if seconds < 60:
+        return "%g s" % seconds
+    return "%dh %02dm %02ds" % (seconds // 3600, seconds // 60 % 60, seconds % 60)
+
+
+def flag_names(value):
+    names = [name for bit, name in TUTORIAL_FLAGS.items() if value & bit]
+    rest = value & ~sum(TUTORIAL_FLAGS)
+    return names + (["unknown 0x%x" % rest] if rest else [])
+
+
+def meaning(parts, node):
+    """What the value at this path stands for, or None."""
+    path = schema_path(parts)
+    if node.kind != "leaf":
+        return KEY_NOTES.get(path)
+    if not node.known or not isinstance(node.value, int):
+        return None
+    table = MEANINGS.get(path)
+    if table is None and re.fullmatch(r"survival_\w+\.endless_best_time", path):
+        table = MILLISECONDS
+    if table is None:
+        return None
+    if table is MILLISECONDS:
+        return duration(node.value) if node.value >= 0 else None
+    if table is TUTORIAL_FLAGS:
+        return ", ".join(flag_names(node.value)) or "none"
+    return table.get(node.value, "unknown")
+
+
 def show_value(node, types=False):
     v = node.value
     if node.kind != "leaf":
         return ""
     if node.typ == 13:
         s = "None" if v is None else repr(v)
-    elif node.typ == 10:
+    elif node.typ in (10, 11):
         s = "%g" % v
     elif v is None:
         s = "None"
@@ -621,37 +697,40 @@ def show_value(node, types=False):
 
 # ---- dump -----------------------------------------------------------------------------------------------------
 
-def print_tree(node, out, indent=0, name=None, types=False, ids=False):
+def print_tree(node, out, indent=0, name=None, types=False, ids=False, parts=(), plain=False):
     pad = "  " * indent
     tag = (" #%d" % node.obj) if ids and node.obj is not None else ""
+    note = None if plain else meaning(parts, node)
+    note = "  (%s)" % note if note else ""
     if node.kind == "leaf":
-        out.append("%s%s = %s" % (pad, name, show_value(node, types)) if name is not None else pad + show_value(node, types))
+        out.append(pad + ("%s = " % name if name is not None else "") + show_value(node, types) + note)
         return
     inline = (node.kind == "array" and name is not None and len(node.items) <= 16 and
               all(c.kind == "leaf" for _, c in node.items))
     if inline:
         body = " ".join(show_value(c, False) for _, c in node.items) if node.items else ""
         suffix = "  [%s]" % TYPE_NAME.get(node.elem_type, "t%s" % node.elem_type) if types else ""
-        out.append("%s%s[%d]%s = %s%s" % (pad, name, len(node.items), tag, body, suffix))
+        out.append(("%s%s[%d]%s = %s%s%s" % (pad, name, len(node.items), tag, body, suffix, note)))
         return
     if name is not None:
         extra = "[%d]" % len(node.items) if node.kind == "array" else ""
-        out.append("%s%s%s%s:" % (pad, name, extra, tag))
+        out.append("%s%s%s%s:%s" % (pad, name, extra, tag, note))
         indent += 1
     for k, child in node.items:
         if node.kind == "array":
-            print_tree(child, out, indent, "[%d]" % k, types, ids)
+            print_tree(child, out, indent, "[%d]" % k, types, ids, parts + (k,), plain)
         else:
-            print_tree(child, out, indent, k, types, ids)
+            print_tree(child, out, indent, k, types, ids, parts + (k,), plain)
 
 
 def cmd_dump(args):
     db = load(args.file)
-    root = build_tree(db, 0)
+    root, parts = build_tree(db, 0), ()
     if args.path:
-        root = find(root, parse_path(args.path))
+        parts = tuple(parse_path(args.path))
+        root = find(root, parts)
     out = []
-    print_tree(root, out, 0, None if root.kind != "leaf" else args.path, args.types, args.ids)
+    print_tree(root, out, 0, None if root.kind != "leaf" else args.path, args.types, args.ids, parts, args.plain)
     print("\n".join(out))
     return 0
 
@@ -705,13 +784,24 @@ def nodes_equal(na, nb):
     return na.value == nb.value
 
 
-def diff_pair(a_path, b_path, types=False, quiet_same=False):
+def changed_flags(old, new):
+    """What changed between two values of tutorial_flags."""
+    before, after = flag_names(old), flag_names(new)
+    return ", ".join(["+" + n for n in after if n not in before] + ["-" + n for n in before if n not in after])
+
+
+def diff_pair(a_path, b_path, types=False, quiet_same=False, plain=False):
     fa, fb = flat_for_diff(load(a_path)), flat_for_diff(load(b_path))
     lines = []
+
+    def noted(path, node, text):
+        note = None if plain else meaning(parse_path(path), node)
+        return "%s (%s)" % (text, note) if note else text
+
     for path, nb in fb.items():
         na = fa.get(path)
         if na is None:
-            lines.append("+ %s = %s" % (path, show_diff_node(nb, types)))
+            lines.append("+ %s = %s" % (path, noted(path, nb, show_diff_node(nb, types))))
         elif not nodes_equal(na, nb):
             float_fmt = "%g"
             if na.kind == "leaf" and nb.kind == "leaf" and na.typ == 10 and nb.typ == 10 and na.known and nb.known:
@@ -719,11 +809,15 @@ def diff_pair(a_path, b_path, types=False, quiet_same=False):
                     float_fmt = "%.9g"
             suffix = "" if (na.kind == nb.kind and na.typ == nb.typ) else "   (type %s -> %s)" % (
                 na.typ if na.kind == "leaf" else na.kind, nb.typ if nb.kind == "leaf" else nb.kind)
-            lines.append("~ %s: %s -> %s%s" % (
-                path, show_diff_node(na, types, float_fmt), show_diff_node(nb, types, float_fmt), suffix))
+            old, new = show_diff_node(na, types, float_fmt), show_diff_node(nb, types, float_fmt)
+            if path == "player.tutorial_flags" and not suffix and not plain:
+                new += " (%s)" % changed_flags(na.value, nb.value)
+            else:
+                old, new = noted(path, na, old), noted(path, nb, new)
+            lines.append("~ %s: %s -> %s%s" % (path, old, new, suffix))
     for path, na in fa.items():
         if path not in fb:
-            lines.append("- %s = %s" % (path, show_diff_node(na, types)))
+            lines.append("- %s = %s" % (path, noted(path, na, show_diff_node(na, types))))
     if lines or not quiet_same:
         print("--- %s\n+++ %s" % (a_path, b_path))
         for line in lines:
@@ -753,7 +847,7 @@ def cmd_diff(args):
                 raise Problem("no *.sb files with a .bak sibling in %s" % args.a)
             total, changed = 0, 0
             for a_path, b_path in pairs:
-                n = diff_pair(a_path, b_path, args.types, quiet_same=True)
+                n = diff_pair(a_path, b_path, args.types, quiet_same=True, plain=args.plain)
                 if n:
                     changed += 1
                     total += n
@@ -764,7 +858,7 @@ def cmd_diff(args):
         if not os.path.exists(a_path):
             print("%s does not exist; give two files to compare" % a_path, file=sys.stderr)
             return 2
-        return 1 if diff_pair(a_path, args.a, args.types) else 0
+        return 1 if diff_pair(a_path, args.a, args.types, plain=args.plain) else 0
 
     b_is_dir = os.path.isdir(args.b)
     if a_is_dir != b_is_dir:
@@ -783,7 +877,7 @@ def cmd_diff(args):
                 changed += 1
                 total += 1
             else:
-                n = diff_pair(fa_map[rel], fb_map[rel], args.types, quiet_same=True)
+                n = diff_pair(fa_map[rel], fb_map[rel], args.types, quiet_same=True, plain=args.plain)
                 if n:
                     changed += 1
                     total += n
@@ -791,7 +885,7 @@ def cmd_diff(args):
             len(all_rels), changed, total, "" if total == 1 else "s"))
         return 1 if total else 0
 
-    return 1 if diff_pair(args.a, args.b, args.types) else 0
+    return 1 if diff_pair(args.a, args.b, args.types, plain=args.plain) else 0
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -908,7 +1002,7 @@ def verify_data(data, coverage=False):
     if p != s_off + s_size:
         report.warn("STRS: %d unexplained byte(s) after the %d strings" % (s_off + s_size - p, len(db.strs)))
     for fi, (name, typ, off, extra) in enumerate(db.fields):
-        if typ not in TYPE_SIZE and typ not in (16,):
+        if typ not in TYPE_NAME:
             report.warn("field definition %d: unknown type %d" % (fi, typ))
     extents, referenced, extras, types_seen = {}, set(), 0, {}
 
@@ -919,6 +1013,8 @@ def verify_data(data, coverage=False):
                 return
         else:
             ref = struct.unpack_from("<I", data, pos)[0]
+            if ref == NO_OBJECT:
+                return
         if ref >= len(db.ohdr):
             report.error("%s: reference to missing object %d" % (label, ref))
         else:
@@ -930,9 +1026,9 @@ def verify_data(data, coverage=False):
             report.error("%s: string index %d out of range" % (label, sidx))
 
     def check_struct_fields(si, base_pos, label):
-        for fname, ftype, foff in db.struct_fields(si):
+        for (fname, ftype, foff), extra in zip(db.struct_fields(si), db.struct_extras(si)):
             fpos = base_pos + foff
-            fsize = TYPE_SIZE.get(ftype)
+            fsize = db.field_size(ftype, extra)
             if fsize is None:
                 continue
             if fpos + fsize > d_end:
@@ -968,7 +1064,7 @@ def verify_data(data, coverage=False):
                     report.note("object %d key %s: type %d is not decoded (shown raw)" % (idx, e["key"], e["type"]))
                 if e["extra"]:
                     extras += 1
-                    report.note("object %d key %s: extra field is %d (zero everywhere else)" % (idx, e["key"], e["extra"]))
+                    report.note("object %d key %s: extra field is %d (0 in every save seen)" % (idx, e["key"], e["extra"]))
                 if e["type"] in (15, 17):
                     check_ref(e["type"], e["pos"], "object %d key %s" % (idx, e["key"]))
                 elif e["type"] == 13:
@@ -1118,6 +1214,9 @@ def cmd_census(args):
             st["n"] += 1
             st["types"].add(TYPE_NAME.get(node.typ, "t%s" % node.typ))
             v = node.value
+            note = None if args.plain or args.by_leaf else meaning(parts, node)
+            if note and isinstance(MEANINGS.get(key), dict) and MEANINGS[key] is not TUTORIAL_FLAGS:
+                st.setdefault("names", {})[node.value] = note
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 st["lo"] = v if st["lo"] is None else min(st["lo"], v)
                 st["hi"] = v if st["hi"] is None else max(st["hi"], v)
@@ -1130,6 +1229,8 @@ def cmd_census(args):
         st = stats[key]
         rng = "" if st["lo"] is None else "  range %g..%g" % (st["lo"], st["hi"])
         vals = "" if st["lo"] is not None else "  e.g. " + ", ".join(sorted(st["values"])[:4])
+        if st.get("names"):
+            vals = "  (%s)" % ", ".join("%d %s" % x for x in sorted(st["names"].items()))
         print("%-*s %6d  %-18s%s%s" % (width, key, st["n"], "/".join(sorted(st["types"])), rng, vals))
     return 0 if not bad else 1
 
@@ -1266,10 +1367,12 @@ def build_parser():
     p.add_argument("path", nargs="?")
     p.add_argument("--types", action="store_true", help="show value types")
     p.add_argument("--ids", action="store_true", help="show object indexes")
+    p.add_argument("--plain", action="store_true", help="do not say what the numbers stand for")
     p = sub.add_parser("diff", help="semantic diff of two files or directories (default: .bak against current)")
     p.add_argument("a")
     p.add_argument("b", nargs="?")
     p.add_argument("--types", action="store_true")
+    p.add_argument("--plain", action="store_true", help="do not say what the numbers stand for")
     p = sub.add_parser("verify", help="check hashes, lengths, references and unexplained bytes")
     p.add_argument("files", nargs="+")
     p.add_argument("--coverage", action="store_true", help="also print how every DATA gap was explained")
@@ -1278,6 +1381,7 @@ def build_parser():
     p = sub.add_parser("census", help="schema paths (or leaf names), types and value ranges over many files")
     p.add_argument("paths", nargs="+")
     p.add_argument("--by-leaf", action="store_true", help="group by leaf key name instead of normalized schema path")
+    p.add_argument("--plain", action="store_true", help="do not say what the numbers stand for")
     p = sub.add_parser("set", help="change scalar values in place")
     p.add_argument("file")
     p.add_argument("assignments", nargs="+", metavar="PATH=VALUE")

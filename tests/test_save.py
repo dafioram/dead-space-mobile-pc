@@ -40,7 +40,7 @@ def slot_save(level, time, difficulty="HARD", completed=0, other_gun=0, plus=0):
 
 
 def full_save(kind="checkpoint", level="03_water_02", player=(), misc=(), weapons=(), items=(), credits=100,
-              bench=(), cheat=0):
+              bench=(), cheat=0, objectives=(), actors=(), flags=0):
     """A believable slot save (Chapter 7, everything found up to there); the arguments change single values."""
     db = Db()
     root = db.reserve()
@@ -54,7 +54,7 @@ def full_save(kind="checkpoint", level="03_water_02", player=(), misc=(), weapon
     inventory = db.add(1, db.dict_body([("credits", 5, credits), ("nodes", 5, 1),
                                         ("items", 17, db.add(2, db.array_body(16, len(stacks), rows, item)))]))
     values = {"upgrade_level_rig": (6, 1), "upgrade_level_health": (6, 1), "upgrade_level_o2": (6, 0), "hp": (10, 225.0),
-              "telekinesis_available": (9, 1), "plasmasaw_available": (9, 1)}
+              "telekinesis_available": (9, 1), "plasmasaw_available": (9, 1), "tutorial_flags": (5, flags)}
     for key, value in dict(player).items():
         values[key] = (values[key][0], value)
     person = db.add(1, db.dict_body([("weapons", 15, db.add(1, db.dict_body(guns))), ("inventory", 15, inventory)]
@@ -68,8 +68,10 @@ def full_save(kind="checkpoint", level="03_water_02", player=(), misc=(), weapon
     for key, value in dict(misc).items():
         facts[key] = (facts[key][0], value)
     current = [("cheat_game", 9, cheat), ("savetype", 13, kind)] + ([] if level is None else [("level_id", 13, level)])
+    records = lambda states: db.add(1, db.dict_body([(name, 15, db.add(1, db.dict_body([("state", 5, state)])))
+                                                     for name, state in dict(states).items()]))
     db.put(root, 1, db.dict_body([
-        ("player", 15, person), ("current_level", 15, db.add(1, db.dict_body(current))),
+        ("objectives", 15, records(objectives)), ("actors", 15, records(actors)), ("player", 15, person), ("current_level", 15, db.add(1, db.dict_body(current))),
         ("misc", 15, db.add(1, db.dict_body([(key, typ, value) for key, (typ, value) in facts.items()]))),
         ("bench_purchases", 17, db.add(2, db.array_body(17, len(lists), struct.pack("<%di" % len(lists), *lists))))]))
     return db.build()
@@ -151,6 +153,41 @@ class SaveTest(unittest.TestCase):
         out = self.run_tool()[1]
         self.assertIn("     guns, loaded + spare: none\n", out)
         self.assertIn("     other gear: none\n", out)
+
+    def survival(self, slot, **values):
+        db = Db()
+        root = db.reserve()
+        best = db.add(1, db.dict_body([("endless_best_score", 5, values.pop("score", 100))]))
+        db.put(root, 1, db.dict_body([(k, 5, v) for k, v in values.items()] + [("survival_survival_01", 15, best)]))
+        self.write("%02d_SurvivalSave.sb" % slot, db.build())
+
+    def test_shows_objectives_and_what_waits_from_survival(self):
+        self.write("settings.sb", settings(1, 1, 0))
+        self.write("00_CheckpointSave.sb", full_save(objectives=[("OBJ_1", 2), ("OBJ_2", 0), ("OBJ_3", 1)]))
+        self.write("01_CheckpointSave.sb", full_save(objectives=[("OBJ_1", 2)]))
+        self.survival(0, credits=12209, nodes=2)
+        self.survival(1, credits=0, nodes=0)
+        self.survival(2, credits=50, nodes=0)
+        out = self.run_tool()[1]
+        self.assertIn("     objectives: 1 of 3 done, active: OBJ_2\n     waiting from Survival: 12209 Credits, 2 Power Nodes\n", out)
+        self.assertIn("     objectives: 1 of 1 done, active: none\n", out)
+        self.assertIn("  3  empty\n     waiting from Survival: 50 Credits\n", out)
+        self.assertEqual(out.count("waiting from Survival"), 2)
+
+    def test_check_finds_unknown_states(self):
+        self.checked(objectives=[("OBJ_1", 2), ("OBJ_2", 0)], actors=[("node", 3)], flags=0xFFFD)
+        self.checked("impossible  objective OBJ_1 has the unknown state 3", objectives=[("OBJ_1", 3)])
+        self.checked("impossible  pickup node has the unknown state 2", actors=[("node", 2)])
+        self.checked("impossible  tutorial_flags has bits the game never sets (0x10002)", flags=0x10006)
+
+    def test_check_survival_file(self):
+        self.write("settings.sb", settings(1, 0, 0))
+        self.survival(0, credits=-5, nodes=1, score=-1)
+        code, out = self.run_tool(self.userdata, "--check")[:2]
+        self.assertEqual(code, 1)
+        for text in ("credits is negative (-5)", "survival_survival_01.endless_best_score is negative (-1)",
+                     "slot 1:\n  impossible  is in use, but has no save files"):
+            self.assertIn(text, out)
 
     def test_no_warning_for_achievements_already_earned(self):
         self.write("AchievementsSave.sb", achievements({"SPEED_RUN": 1, "KILL_BOSS_PLASMA_CUTTER": 1}))

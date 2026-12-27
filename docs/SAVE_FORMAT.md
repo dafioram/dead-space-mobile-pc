@@ -74,14 +74,31 @@ All these files use the same container as `layouts.xml.sb`; `tools/sbin.py` docu
 
 | Type | Meaning | Status |
 |---|---|---|
-| 5 | int32 | sure (the game has `TypeConversion::read<int>` / `write<int>`) |
-| 6 | uint32 | inferred: the game has `write<unsigned>`, and the type numbers pair up by size (1/2, 3/4, 5/6, 7/8). Used for `clip`, `upgrade_level_*`, `item_count` |
-| 9 | bool / int8 | sure it is one byte (`signed char`); only 0 and 1 seen |
-| 10 | float | sure |
-| 13 | string | sure |
-| 15 | object reference | sure |
-| 16 / 17 | struct elements / array reference | sure (used by layouts) |
-| 1-4, 7, 8, 11, 12, 18-20 | sizes are in the tool's table; meanings unknown | never seen in a save |
+| 5 | int32 | **in saves** |
+| 6 | uint32 | **in saves**: `clip`, `upgrade_level_*`, `item_count` |
+| 9 | bool | **in saves**; one byte, only 0 and 1 seen |
+| 10 | float | **in saves** |
+| 13 | string | **in saves** |
+| 15 | object reference | **in saves**, for arrays too |
+| 17 | array reference | in the scene, layout and achievement files; saves use 15 |
+| 16 | a struct in place; `extra` says which | in saves only as the elements of an array (`items`); in the scene files also for single values, such as positions |
+| 1 / 2 | int8 / uint8 | not used by any file seen |
+| 3 / 4 | int16 / uint16 | 3 is used in `level_index.sb` |
+| 7 / 8 | int64 / uint64 | not used by any file seen |
+| 11 | double | not used by any file seen |
+| 12 | a 16-bit number, **probably** a character | not used by any file seen |
+| 14 | raw bytes; `extra` is how many | not used by any file seen |
+| 18 | a value of an enum; `extra` says which (`ENUM` chunk) | `achievements.sb`: `weapon_type`, ... |
+| 19 | a bit field of an enum; `extra` says which | `level_index.sb`: `Flags` |
+| 20 | symbol (index into the `SYMB` chunk) | not used by any file seen |
+
+All **sure** but 12: the number types are from the loads in `TypeConversion::convertNumeric` (`0x344944`), the sizes from
+`Database::getFieldSize`, 14 and 16 to 20 from `BoundStructLayout::bindFields` / `deserialize` and `read<Symbol>`. With
+them `sbin.py` explains every byte of all 98 game and save files it was tried on. The save code can only write 5, 6, 9, 10,
+13 and 15 (`Object::getFieldTypeForWrite`).
+
+`extra` (the last u16 of every field definition, here and in the layout FIEL chunk) belongs to types 14, 16, 18 and 19, and
+to 17 where the struct of the elements is known. It is 0 for all others, and so in every save.
 
 ### What the leftover bytes are - sure, and nothing is unexplained
 
@@ -99,31 +116,41 @@ All these files use the same container as `layouts.xml.sb`; `tools/sbin.py` docu
   `{level, difficulty, complete}` objects into the same array slot `levelCompletes[level]` instead of appending,
   overwriting `difficulty` `0`, `1`, and `2` with `3` (`DIFF_NIGHT`) and leaving `22 × 3 = 66` orphaned objects behind.
 
-`extra` (the last u16 of every field definition, here and in the layout FIEL chunk) is 0 in every entry seen. Its
-purpose is **unknown**.
-
 ## Vocabulary
 
 Names are exactly as stored. Meanings are what the key name and the game's own function names suggest unless marked.
+The lists of keys are complete: they come from every place in the Android library that writes to a save object.
 
 **Level and checkpoint saves** (same shape; the checkpoint's `actors` and `objectives` are filled, the level save's are empty)
 
 - Root keys: `player`, `dlc_modules`, `tutorials_seen`, `upgrades`, `bench_purchases`, `current_level`, `actors`,
   `objectives`, `triggers`, `misc`.
-- `current_level`: `level_id` (string, for example `03_water_02`), `savetype` (`new_level` or `checkpoint`; other values
-  **unknown**), `next_actor_id` (counter behind the generated actor names `uan_NNNN`), `cheat_game` (1 when the game was started by a
+- `current_level`: `level_id` (string, for example `03_water_02`), `savetype` (`new_level`, `checkpoint`, or `null` for
+  neither: `SaveGame::setSaveType`), `next_actor_id` (counter behind the generated actor names `uan_NNNN`), `cheat_game` (1 when the game was started by a
   debug option such as a level jump), `demo_game`. In a finished game `level_id` is an empty
   string until New Game+ is started (`markLevelEnd` writes the next level, and there is none).
 - `misc`: `difficulty` (string; `SOFT` seen in saves; `SaveGame::getDifficultyString` / `getDifficulty` in the game
   library map `-1=NONE`, `0=NORMAL` (Medium), `1=HARD`, `2=SOFT` (Easy), `3=DIFF_NIGHT` (Nightmare) — see
-  [DIFFICULTY_AND_HEALTH.md](DIFFICULTY_AND_HEALTH.md)), `time` and `level_time` (int32 milliseconds;
-  **unknown** whether `level_time` restarts per level - both were equal, probably because the test profile jumped
-  levels), `gameCompleted` (bool; read by `LayerMainMenu` / `ProfileButton` for completed-slot New Game+ flow),
+  [DIFFICULTY_AND_HEALTH.md](DIFFICULTY_AND_HEALTH.md)), `time` and `level_time` (int32 milliseconds; `level_time` was
+  meant per level, but nothing ever sets it back, so the two are equal), `gameCompleted` (bool; read by `LayerMainMenu` / `ProfileButton` for completed-slot New Game+ flow),
   `nonPlasmaCutterUsed`, `plus` (new game plus).
 - `player`: `transform` (12 floats: a 3x3 basis in rows, then the position in the last three - **inferred** from
   `SaveGame::serializeTransform`/`deserializeTransform` and a diff after moving), `hp` (float), `upgrade_level_health`,
   `upgrade_level_o2`, `upgrade_level_rig` (uint32), `telekinesis_available`, `plasmasaw_available`, `tutorial_flags` (int32 bit
-  mask, **unknown** bit meanings), `weapons` and `inventory`.
+  mask, see below), `weapons` and `inventory`.
+- `player.tutorial_flags`: what the player has done, for the tutorials to end on (`setTutorialFlag` and its users). A
+  tutorial clears its bits when it starts.
+
+  | Bit | Set when the player | Bit | Set when the player |
+  |---|---|---|---|
+  | `0x1` | looks around | `0x100` | uses melee |
+  | `0x2` | never used | `0x200` | hits a stomp box |
+  | `0x4` | throws or lets go of a Kinesis object | `0x400` | uses the locator |
+  | `0x8` | jumps in zero-g | `0x800` | opens the RIG |
+  | `0x10` | changes the fire mode | `0x1000` | makes a quick turn |
+  | `0x20` | slows a door with Stasis | `0x2000` | opens the Store |
+  | `0x40` | aims (cleared when the weapon is lowered) | `0x4000` | opens the Bench |
+  | `0x80` | hits a shoot switch | `0x8000` | picks up the first Power Node |
 - `player.weapons`: `plasmacutter`, `ripper`, `linegun`, `corer`, `stasis`, each with `clip` (uint32), `available`, `altmode`,
   `current`. `player.inventory`: `credits`, `nodes` (int32) and `items`, an array of `{type, count}` (ammo stacks).
   `clip` is what is loaded; the spare rounds are only in `items`, and one gun can have several stacks there.
@@ -138,18 +165,35 @@ Names are exactly as stored. Meanings are what the key name and the game's own f
 - `bench_purchases`: 6 arrays of `BTN_*` strings (`BTN_CAP1`, `BTN_DMG1`, `BTN_REL1`, `BTN_DUR1`, `BTN_HP1`, ...); the index
   is `Bench::UpgradeType` (`SaveGame::getBenchPurchases`): 0 Plasma Cutter, 1 Ripper, 2 Line Gun, 3 Corer, 4 Stasis,
   5 RIG. **Sure** for all but Stasis, whose list was always empty (it is the one left over). `BTN_BLANKn` are the empty
-  nodes of a tree. `upgrades` is 6 empty arrays here; its purpose is **unknown**.
+  nodes of a tree. `upgrades` (6 empty arrays) and `tutorials_seen` are leftovers: `SaveGame::setDatabase` creates them, and
+  nothing reads or fills them.
 - Limits of the game, read from its running tweaks and code: clips hold 10 / 8 / 5 / 1 rounds (Plasma Cutter, Ripper,
   Line Gun, Corer) plus 2 / 2 / 1 / 1 per `BTN_CAPn`; ammo stacks hold 15 / 7 / 6 / 4, with room for one stack plus one
   per `BTN_CAPn`; health is 200 plus 25 per `BTN_HPn`. `upgrade_level_health` (0..4) and `upgrade_level_o2` (0..2) equal the
   number of `BTN_HPn` / `BTN_AIRn` bought; `upgrade_level_rig` (0..3) is the suit from the Store.
 - A level save made before the player first appears has an empty `player`.
-- `actors`: a dictionary keyed by actor name; entries use `destroyed`, `locked`, `state` (int32), `transform`,
-  `recreate_type`, `item_type`, `item_count`. The writers are `GameObject::setActorRecordDestroyed`, `setActorRecordOwner`,
-  `setActorRecordRecreateType` and `SaveGame::getActorRecord`. **Unknown:** the meaning of `state` values.
-- `objectives`: a dictionary keyed by objective name with a `state` of 0, 1 or 2 (**inferred**: inactive, active, done).
-- `triggers` is an array; `SaveGame::getTrigger(int, string&, string&, int&)` suggests four fields. Empty so far.
-- `dlc_modules` (`markDLCModuleApplied`) and `tutorials_seen` were empty.
+- `actors`: a dictionary keyed by actor name (`uan_NNNN` for those without one). What an entry holds depends on the kind of
+  object. **Seen** in a save so far: `destroyed`, `locked`, `transform`, `recreate_type` and the pickup keys; the others are
+  from the code only.
+
+  | Object | Keys |
+  |---|---|
+  | any | `destroyed`, `transform` |
+  | pickup | `item_type`, `item_count`, `state` (0 dropping, 1 ready to take, 3 locked; 2, taken, is not saved), and if it was dropped during play `recreate_type` and `owner` |
+  | door, locator, covered shoot switch | `locked` |
+  | lift | `locked`, `stop_index`, `moving`, `doors_open` |
+  | locker | `open` |
+  | Power Node lock | `unlocked` |
+  | control panel, shoot switch | `switched` |
+  | power cell / its dock | `docked` / `powercell` (the name of the cell in it) |
+  | boss | `phase` (1 to 4), `activated` |
+  | corpse | `arms`, `anim` |
+
+- `objectives`: a dictionary keyed by objective name with a `state`: **0 active, 1 not started, 2 done**
+  (`Objective::activate`, `init`, `complete`).
+- `triggers`: delayed triggers that had not gone off yet (`GameWorld::saveCheckpoint`): `sender_name`, `trigger_name` and
+  `timeout` (int32 milliseconds left).
+- `dlc_modules`: the names of the purchases this slot has been given (`markDLCModuleApplied`). Empty so far.
 
 **AchievementsSave.sb**
 
@@ -193,7 +237,9 @@ Names are exactly as stored. Meanings are what the key name and the game's own f
 **settings.sb**: `brightness`, `sfx_volume`, `music_volume`, `sensitivity` (floats), `language`, `profile_index`,
 `profile_active`, `profile00_active`..`profile02_active`, `launched_with_active_profile`, `subtitles_enabled`,
 `tutorials_enabled`, `auto_reload`, `y_flipped`, `aim_toggle_insted_hold` (sic), `alt_fire_toggle_mode` (int32, 0
-seen). From the game library (`Settings::unlockHard`, `Settings::unlockedHard`, `Settings::unlockedNewgamePlus`,
+seen; it switches one of the touch controls, **not traced** further). From the code only: `accel_alt_facing` (bool, a tilt control),
+`suppress_registration_notification` (bool) and `dlc_modules`, a dictionary of purchases, each with `unlocked` (bool):
+`loot`, `attack`, `defense`, node packs (`nodes_1`, `_2`, `_3`, `_5`, `_10`, `_15`, `_20`), `nodes_1_registration`. From the game library (`Settings::unlockHard`, `Settings::unlockedHard`, `Settings::unlockedNewgamePlus`,
 checked by `LayerDifficulty::stateTransition`), three additional bool keys are written when unlocked (absent in a fresh
 file, not yet verified against a completed save): `hard_unlocked`, `notified_hard_unlocked`, and `plus_unlocked`.
 Launching the port with `--unlock-hard` invokes the game's own `Settings::unlockHard()` and
@@ -201,20 +247,22 @@ Launching the port with `--unlock-hard` invokes the game's own `Settings::unlock
 
 ## Still open
 
-1. `extra`; types 1-4, 7, 8, 11, 12, 18-20; whether 6 is really unsigned (edit a value above 2^31 and look at what the game does).
-2. The enum values behind `state`, objective states, `tutorial_flags` and `savetype`. Two ways in: diff a save after one
-   deliberate change, or read the game's own code (the actor-record functions).
+1. What type 12 is for, and what exactly `alt_fire_toggle_mode` and `accel_alt_facing` do.
+2. The actor keys known only from the code (lifts, lockers, switches, power cells, the boss, corpses): find them in saves made
+   beside such an object. Diffing a save after one deliberate change shows each of them.
 3. What the game does with slots 01 and 02, with a missing key, and with a type it does not expect.
 4. Whether an Android-origin save and a port-written one differ in anything but values.
 
 ## Tools
 
 ```
-python tools/sbin.py dump FILE [PATH] [--types]          tree, or one subtree
+python tools/sbin.py dump FILE [PATH] [--types]          tree, or one subtree; also says what states and flags stand for
 python tools/sbin.py diff A [B] [--types]                semantic diff of files or dirs (default: .bak against current)
 python tools/sbin.py verify FILE... [--coverage]         hashes, lengths, references, unexplained bytes
 python tools/sbin.py census FILE_OR_DIR... [--by-leaf]   schema paths (or leaf names), types and value ranges
-python tools/save.py [FOLDER] [--all]                    missing achievements and what each slot holds (read-only)
+                                                         (dump, diff and census: --plain for the numbers alone)
+python tools/save.py [FOLDER] [--all]                    missing achievements, what each slot holds, its objectives
+                                                         and what waits from Survival (read-only)
 python tools/save.py [FOLDER] --check                    values that do not make sense, for example after an edit
 python tools/sbin.py set FILE PATH=VALUE... -o OUT       change scalar values in place (same size; fixes the hash)
 ```

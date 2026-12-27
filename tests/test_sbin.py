@@ -179,6 +179,75 @@ class SbinTest(unittest.TestCase):
         self.assertIn("[uint32]", cli("dump", path, "player.weapons", "--types", check=True).stdout)
         self.assertEqual(cli("dump", path, "player.nope").returncode, 2)
 
+    def with_states(self, objective, pickup, flags, time=4698315):
+        db = Db()
+        entry = lambda *e: db.add(1, db.dict_body(list(e)))
+        root = db.reserve()
+        db.put(root, 1, db.dict_body([
+            ("objectives", 15, entry(("OBJ_1", 15, entry(("state", 5, objective))))),
+            ("actors", 15, entry(("node", 15, entry(("state", 5, pickup))))),
+            ("player", 15, entry(("tutorial_flags", 5, flags))),
+            ("misc", 15, entry(("time", 5, time), ("state", 5, 1))),
+            ("tutorials_seen", 17, db.add(2, db.array_body(13, 0, b"")))]))
+        return db.build()
+
+    def test_says_what_the_numbers_stand_for(self):
+        path = self.write("a.sb", self.with_states(0, 3, 0x8005))
+        out = cli("dump", path).stdout
+        for line in ("    state = 0  (active)", "    state = 3  (locked)", "  tutorial_flags = 32773  (look, Kinesis, Power Node)",
+                     "  time = 4698315  (1h 18m 18s)", "  state = 1\n", "tutorials_seen[0] =   (never used by the game)"):
+            self.assertIn(line, out)
+        self.assertEqual(cli("dump", path, "objectives.OBJ_1.state", "--types").stdout.strip(),
+                         "objectives.OBJ_1.state = 0  [int32]  (active)")
+        self.assertNotIn("(", cli("dump", path, "--plain").stdout)
+        self.assertIn("(0 active)", cli("census", path).stdout)
+        odd = cli("dump", self.write("odd.sb", self.with_states(7, 2, 0x10002))).stdout
+        self.assertIn("state = 7  (unknown)", odd)
+        self.assertIn("(unknown 0x10002)", odd)
+
+    def test_diff_says_what_changed(self):
+        a, b = self.write("a.sb", self.with_states(1, 1, 0x5)), self.write("b.sb", self.with_states(0, 1, 0xC, 5000))
+        out = cli("diff", a, b).stdout
+        self.assertIn("~ objectives.OBJ_1.state: 1 (not started) -> 0 (active)", out)
+        self.assertIn("~ player.tutorial_flags: 5 -> 12 (+zero-g jump, -look)", out)
+        self.assertIn("~ misc.time: 4698315 (1h 18m 18s) -> 5000 (5 s)", out)
+        self.assertIn("~ objectives.OBJ_1.state: 1 -> 0\n", cli("diff", a, b, "--plain").stdout)
+
+    def test_decodes_the_types_only_other_files_have(self):
+        db = Db()
+        point = db.struct_def("point", [("x", 10, 0), ("y", 10, 4), ("z", 10, 8)])
+        numbers = [(1, "<b", -5), (2, "<B", 200), (3, "<h", -300), (4, "<H", 60000), (7, "<q", -2 ** 40), (8, "<Q", 2 ** 63),
+                   (11, "<d", 0.5), (12, "<H", 65), (18, "<i", 3), (19, "<i", 6), (20, "<H", 1)]
+        fields, body = [], bytearray()
+        for typ, fmt, value in numbers:
+            body += b"\0" * (-len(body) % struct.calcsize(fmt))
+            fields.append(("t%d" % typ, typ, len(body)))
+            body += struct.pack(fmt, value)
+        fields += [("raw", 14, len(body)), ("at", 16, len(body) + 3)]
+        body += b"\1\2\3" + struct.pack("<3f", 1, 2, 3)
+        thing = db.struct_def("thing", fields)
+        db.fields[-2] = db.fields[-2][:3] + (3,)  # extra: the size of the raw bytes, and which struct is in place
+        db.fields[-1] = db.fields[-1][:3] + (point,)
+        db.add(1, db.dict_body([("thing", 15, 1)]))
+        db.add(0, struct.pack("<H", thing) + bytes(body))
+        data = db.build()
+        file = sbin.SBin(data)
+        self.assertEqual(file.struct_size(thing), len(body))
+        node = dict(sbin.build_tree(file).items)["thing"]
+        got = {key: child for key, child in node.items}
+        for typ, _, value in numbers:
+            self.assertEqual((got["t%d" % typ].value, got["t%d" % typ].known), (value, True))
+        self.assertEqual(got["raw"].value, "010203")
+        self.assertEqual([(key, child.value) for key, child in got["at"].items], [("x", 1.0), ("y", 2.0), ("z", 3.0)])
+        self.assertEqual(sbin.verify_data(data).errors, [])
+
+    def test_a_reference_to_nothing_is_no_error(self):
+        db = Db()
+        db.add(1, db.dict_body([("nobody", 15, 0xFFFFFFFF)]))
+        data = db.build()
+        self.assertEqual(sbin.verify_data(data).errors, [])
+        self.assertIsNone(dict(sbin.build_tree(sbin.SBin(data)).items)["nobody"].value)
+
     def test_diff_reports_changes_and_defaults_to_the_bak(self):
         old = self.write("s.sb.bak", save_like(credits=100, clip=16))
         new = self.write("s.sb", save_like(credits=250, clip=13))
@@ -238,8 +307,8 @@ class SbinTest(unittest.TestCase):
         bad_length = patched(root + 2, struct.pack("<H", 99))  # the length field must match the entries
         self.assertIn("length field 99", cli("verify", self.write("len.sb", bad_length)).stdout)
         first_entry = root + 4
-        unknown_type = patched(first_entry + 2, struct.pack("<H", 14))
-        self.assertIn("unknown type 14", cli("verify", self.write("type.sb", unknown_type)).stdout)
+        unknown_type = patched(first_entry + 2, struct.pack("<H", 21))
+        self.assertIn("unknown type 21", cli("verify", self.write("type.sb", unknown_type)).stdout)
         dangling = patched(first_entry + 8, struct.pack("<I", 4000))  # player -> object 4000
         self.assertIn("missing object 4000", cli("verify", self.write("ref.sb", dangling)).stdout)
         bad_string = patched(root + 4 + 12 + 8, struct.pack("<H", 500))  # savetype -> string 500
