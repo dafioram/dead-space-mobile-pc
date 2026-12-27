@@ -149,7 +149,8 @@ public:
         }
     }
 
-    // Sounds with a position get their direction by headphone_3d instead of panning. Can be changed while they play.
+    // Sounds with a position, except Vandal's own, get their direction by headphone_3d instead of panning. Can be changed
+    // while they play.
     void set_headphone_3d(bool on) {
         std::lock_guard<std::mutex> lk(mu_);
         headphone_3d_ = on;
@@ -270,8 +271,8 @@ public:
         slot->target_l = sg.left;
         slot->target_r = sg.right;
         slot->unpanned = slot->target_unpanned = sg.unpanned;
-        slot->positioned = mode > 0 && !pos.is_zero();
-        slot->wet = headphone_3d_ && slot->positioned ? 1.0f : 0.0f;
+        slot->directed = mode > 0 && !pos.is_zero() && !headphone_3d::own_sound(event_name);
+        slot->wet = headphone_3d_ && slot->directed ? 1.0f : 0.0f;
         aim_locked(*slot);
         slot->ears.jump();
         ++stats_.sfx_started;
@@ -477,7 +478,7 @@ private:
         float max_range = kDefaultMaxRange;
         float cur_l = 0.0f, cur_r = 0.0f;
         float target_l = 0.0f, target_r = 0.0f;
-        bool positioned = false;
+        bool directed = false;  // by headphone_3d, if that is on
         float unpanned = 0.0f, target_unpanned = 0.0f;
         float wet = 0.0f;  // 0: panned, 1: headphone_3d
         headphone_3d::Voice ears;
@@ -488,7 +489,7 @@ private:
     }
 
     void aim_locked(Voice& v) {
-        if (!v.positioned) return;
+        if (!v.directed) return;
         v.ears.aim(headphone_3d::ears(headphone_3d::direction(listener_fwd_.x, listener_fwd_.z, v.pos.x - listener_pos_.x,
                                                               v.pos.y - listener_pos_.y, v.pos.z - listener_pos_.z)));
     }
@@ -525,7 +526,7 @@ private:
         // ~5 ms gain ramp per sample to eliminate clicks on stop/pan/volume changes.
         const float ramp = 1.0f / std::max(1.0f, float(output_rate_) * 0.005f);
         const std::uint32_t loop_start = std::min(c.loop_start, c.frame_count > 0 ? c.frame_count - 1 : 0);
-        const float wet_target = headphone_3d_ && v.positioned ? 1.0f : 0.0f;
+        const float wet_target = headphone_3d_ && v.directed ? 1.0f : 0.0f;
         const headphone_3d::Rate ear_rate{float(output_rate_)};
 
         for (std::size_t f = 0; f < frames; ++f) {

@@ -322,14 +322,15 @@ double loudness(const std::vector<float>& x) {
 }
 
 // A tone, or a click with hz = 0, from `pos`; the listener is at the origin and looks along +z (+x is to the left).
-Heard hear(float hz, audio_mixer::Vec3 pos, bool headphones = true, int mode = 2, std::uint32_t rate = 48000) {
+Heard hear(float hz, audio_mixer::Vec3 pos, bool headphones = true, int mode = 2, std::uint32_t rate = 48000,
+           const char* name = "tone") {
     auto clip = std::make_shared<audio_mixer::Clip>();
     clip->sample_rate = rate, clip->channels = 1, clip->frame_count = rate / 2;
     for (std::uint32_t i = 0; i < clip->frame_count; i++)
         clip->samples.push_back(hz > 0.0f ? 0.5f * float(std::sin(6.283185307 * hz * i / rate)) : i == 100 ? 1.0f : 0.0f);
     audio_mixer::Mixer mixer(rate);
     mixer.set_headphone_3d(headphones);
-    mixer.play_sfx("tone", clip, mode, pos, 5.0f, 30.0f);
+    mixer.play_sfx(name, clip, mode, pos, 5.0f, 30.0f);
     std::vector<std::int16_t> out(rate / 4 * 2);
     mixer.mix_s16(out.data(), rate / 4);
     Heard h;
@@ -380,6 +381,14 @@ void test_headphone_leaves_the_rest_alone() {
     const Vec3 left{4, 0, 0};
     require_ok(hear(500, left, true, 0).left == hear(500, left, false, 0).left, "sounds without a position are not touched");
     require_ok(hear(500, {}, true).right == hear(500, {}, false).right, "nor are those at no position");
+    for (const char* own : {"deadspace/player/attack/attack", "deadspace/player/movement/stomp", "deadspace/plasma_cutter/fire",
+                            "deadspace/line_gun/line_gun_fire", "deadspace/ripper/fire", "deadspace/stasis/stasis"}) {
+        const Heard on = hear(500, left, true, 2, 48000, own), off = hear(500, left, false, 2, 48000, own);
+        require_ok(on.left == off.left && on.right == off.right, "nor are Vandal's own");
+    }
+    for (const char* other : {"deadspace/slasher/attack", "deadspace/line_gun/line_gun_mine_explode", "deadspace/ripper_blade/spinning",
+                              "deadspace/stasis/stasis_impact", "deadspace/props/door/door_open"})
+        require_ok(hear(500, left, true, 2, 48000, other).right != hear(500, left, false, 2, 48000, other).right, "all others are");
     const auto line = make_dc_clip(4800, 0.5f, 48000, 1);
     std::vector<std::int16_t> a(2048), b(2048);
     for (const bool on : {false, true}) {

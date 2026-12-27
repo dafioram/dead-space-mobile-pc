@@ -99,8 +99,8 @@ is changed the way a head and ears change it (`src/headphone_3d.h`):
   the monsters' growls have most of their sound below 1 kHz.
 - **From straight ahead** nothing changes. Up and down are not told apart.
 
-Directions are those seen from the camera, and loudness over distance stays as it was. Dialogue, music and sounds without a
-position, such as most weapons, are not touched. It is meant for headphones: on speakers leave it off, and turn off any virtual surround
+Directions are those seen from the camera, and loudness over distance stays as it was. Dialogue, music, sounds without a
+position and Vandal's own (grunts, stomps, the weapon in hand) are not touched. It is meant for headphones: on speakers leave it off, and turn off any virtual surround
 of the headset or of Windows, which would do the same thing a second time.
 
 ## What is played, and how loud

@@ -12,8 +12,21 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
+#include <string_view>
 
 namespace headphone_3d {
+
+// Vandal's own sounds: grunts, stomps, the menus and the weapon in hand. The player is Vandal, so these keep the stereo
+// panning, although Vandal stands left of the camera's middle. What has left the hand (blade, mine, a Stasis hit) is not
+// one of them.
+inline bool own_sound(std::string_view event) {
+    if (event.starts_with("deadspace/line_gun/line_gun_mine")) return false;
+    for (const std::string_view own : {"deadspace/player/", "deadspace/ui/", "deadspace/plasma_cutter/", "deadspace/plasma_saw/",
+                                       "deadspace/ripper/", "deadspace/line_gun/", "deadspace/corer/"})
+        if (event.starts_with(own)) return true;
+    return event == "deadspace/stasis/stasis";
+}
 
 struct Direction {
     float side = 0.0f;   // -1 left, 1 right
