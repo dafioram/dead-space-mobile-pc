@@ -1492,6 +1492,9 @@ bool make_target(Target& t, int w, int h, GLint fmt = GL_RGBA8) {
 
 void cache_post_uniforms();
 
+constexpr GLenum k_RGBA32UI = 0x8D70, k_RGBA_INTEGER = 0x8D99;
+GLuint g_light_grid = 0;  // upload_light_grid
+
 // Creates the programs and render targets (framebuffer / texture bindings are left changed).
 bool post_init() {
     if (g_post_state != 0) return g_post_state > 0;
@@ -1630,6 +1633,12 @@ bool post_init() {
         LOGW("post-processing: render targets incomplete; disabled");
         return false;
     }
+    glGenTextures(1, &g_light_grid);
+    glBindTexture(GL_TEXTURE_2D, g_light_grid);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, k_RGBA32UI, light_grid::kColumns, light_grid::kRows, 0, k_RGBA_INTEGER, GL_UNSIGNED_INT, nullptr);
+    glBindTexture(GL_TEXTURE_2D, 0);
     static const float tri[6] = {-1, -1, 3, -1, -1, 3};  // one triangle covering the screen
     p_glGenVertexArrays(1, &g_post_vao);
     p_glBindVertexArray(g_post_vao);
@@ -1842,10 +1851,9 @@ void do_reload_shaders() {
     if (g_reload_done) g_reload_done("shaders: " + std::to_string(ok_count) + " of 8 post shaders reloaded" + result);
 }
 
-// Which lights each part of the picture has to look at (light_grid.h), as a texture for the final pass: a texel per cell.
-void bind_light_grid(GLenum unit) {
+// Which lights each part of the picture has to look at (light_grid.h), into the texture on the active unit: a texel per cell.
+void upload_light_grid() {
     static_assert(light_grid::kColumns == 32 && light_grid::kRows == 18 && light_grid::kMaxLights == 128, "kFinalFS has these numbers in it");
-    static GLuint tex = 0;
     static light_grid::Grid grid;
     light_grid::Sphere spheres[light_grid::kMaxLights];
     const int n = int(std::min(g_frame_lights.size(), size_t(light_grid::kMaxLights)));
@@ -1854,18 +1862,7 @@ void bind_light_grid(GLenum unit) {
         spheres[i] = {l.pos[0], l.pos[1], l.pos[2], l.radius};
     }
     light_grid::build(spheres, n, g_world_proj.m, grid);
-    constexpr GLenum k_RGBA32UI = 0x8D70, k_RGBA_INTEGER = 0x8D99;
-    p_glActiveTexture(unit);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    if (!tex) {
-        glGenTextures(1, &tex);
-        glBindTexture(GL_TEXTURE_2D, tex);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexImage2D(GL_TEXTURE_2D, 0, k_RGBA32UI, light_grid::kColumns, light_grid::kRows, 0, k_RGBA_INTEGER, GL_UNSIGNED_INT, grid.data());
-        return;
-    }
-    glBindTexture(GL_TEXTURE_2D, tex);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, light_grid::kColumns, light_grid::kRows, k_RGBA_INTEGER, GL_UNSIGNED_INT, grid.data());
 }
 
@@ -2005,6 +2002,10 @@ void run_post() {
             glBindTexture(GL_TEXTURE_2D, texs[u]);
             p_glUniform1i(g_post_u.fin_tex[u], u);
         }
+        // Without lights too: on unit 0, beside u_scene, a sampler of another type is an error, and strict drivers then draw nothing.
+        p_glActiveTexture(GL_TEXTURE0 + 14);
+        glBindTexture(GL_TEXTURE_2D, g_light_grid);
+        p_glUniform1i(g_post_u.fin_grid, 14);
         p_glUniform2f(g_post_u.fin_px, 1.0f / g_scene.w, 1.0f / g_scene.h);
         p_glUniform1f(g_post_u.fin_sharp, kSharp[g_sharpen]);
         p_glUniform1f(g_post_u.fin_bloom, kBloom[g_bloom]);
@@ -2043,8 +2044,7 @@ void run_post() {
                 p_glUniform1i(g_post_u.fin_revz, use_revz() ? 1 : 0);
             }
             if (nl) {
-                bind_light_grid(GL_TEXTURE0 + 14);
-                p_glUniform1i(g_post_u.fin_grid, 14);
+                upload_light_grid();  // (its unit is still the active one)
                 p_glUniform2f(g_post_u.fin_cells, float(light_grid::kColumns) / float(g_scene.w), float(light_grid::kRows) / float(g_scene.h));
                 p_glUniform4fv(g_post_u.fin_lpos, nl, lp);
                 p_glUniform4fv(g_post_u.fin_lcol, nl, lc);
