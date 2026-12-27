@@ -45,7 +45,8 @@ with no lights: scene ambient x vertex colour. The native shader implements that
   buffer and native draws use reversed-Z (near = 1, far = 0, needs glClipControl / GL 4.5).
 - **Post-processing** (`bloom`, `sharpen`, 0-3, default 1 = Low each): applied to the 3D scene just
   before the game draws its HUD, so HUD, menus and text are never touched. Bloom: bright areas
-  (lights, glowing suit parts, screens) are blurred at 1/2, 1/4 and 1/8 resolution and added back.
+  (lights, glowing suit parts, screens) are blurred at 1/2, 1/4 and 1/8 resolution (above 1080p at
+  those of 1080p, so that the glow is as wide) and added back.
   Sharpening: an unsharp mask limited to the local brightness range, so it adds no halos.
 - **Ambient occlusion** (`ambient_occlusion`, 0-3, default 0 = Off): soft shading in corners, recesses
   and where characters' parts overlap, computed at half resolution from full-resolution depth and the

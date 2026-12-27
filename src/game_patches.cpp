@@ -24,6 +24,7 @@
 #include "attack_range.h"
 #include "floor_step.h"
 #include "headless_damage.h"
+#include "pickup_label.h"
 #include "high_fps_physics.h"
 #include "kinesis_hold.h"
 #include "hle/gles.h"
@@ -1820,6 +1821,7 @@ void append_asset_list(const std::string& dir, std::vector<std::string>& names) 
 void install() {
     solver::install_joint_row_clear();
     headless_damage::install();
+    pickup_label::install(g_config.screen_h);
     attack_range::install();
     if (!floor_step::install()) LOGW("floor steps: unrecognized game code; steps and slopes can hold the player up at high frame rates");
     kinesis_hold::install();

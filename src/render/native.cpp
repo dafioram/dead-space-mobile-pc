@@ -891,10 +891,10 @@ in vec2 a_p;
 out vec2 uv;
 void main() { uv = a_p * 0.5 + 0.5; gl_Position = vec4(a_p, 0.0, 1.0); }
 )";
-// 2x2 box downsample keeping only bright areas (soft threshold on the brightest channel)
+// Box downsample keeping only bright areas (soft threshold on the brightest channel)
 const char* kBrightFS = R"(#version 130
 uniform sampler2D u_src;
-uniform vec2 u_px;  // source texel size
+uniform vec2 u_px;  // half the size of a pixel of the result
 in vec2 uv;
 out vec4 frag;
 void main() {
@@ -1522,8 +1522,9 @@ bool post_init() {
     int w = g_config.screen_w, h = g_config.screen_h;
     bool ok = make_target(g_scene, w, h);
     for (int i = 0; i < 3; i++) {
-        ok &= make_target(g_ba[i], w >> (i + 1), h >> (i + 1));
-        ok &= make_target(g_bb[i], w >> (i + 1), h >> (i + 1));
+        const auto size = lighting_math::bloom_size(w, h, i);
+        ok &= make_target(g_ba[i], size.w, size.h);
+        ok &= make_target(g_bb[i], size.w, size.h);
     }
     const int ao_w = ao_math::half_res_dim(w), ao_h = ao_math::half_res_dim(h);
     ok &= make_target(g_aoa, ao_w, ao_h);
@@ -1981,7 +1982,9 @@ void run_post() {
             post_pass(g_p_aoblur, g_aoa, g_aob.tex, 0.0f, 1.0f / g_aoa.h, g_post_u.aoblur_src, g_post_u.aoblur_dir);
         }
         if (g_bloom > 0) {
-            post_pass(g_p_bright, g_ba[0], g_scene.tex, 1.0f / g_scene.w, 1.0f / g_scene.h, g_post_u.bright_src, g_post_u.bright_px);
+            // its four samples have to cover the whole part of the scene that becomes one pixel: 2 x 2, above 1080p more
+            const float per_w = std::max(1.0f, 0.5f * g_scene.w / g_ba[0].w), per_h = std::max(1.0f, 0.5f * g_scene.h / g_ba[0].h);
+            post_pass(g_p_bright, g_ba[0], g_scene.tex, per_w / g_scene.w, per_h / g_scene.h, g_post_u.bright_src, g_post_u.bright_px);
             for (int i = 0; i < 3; i++) {
                 if (i > 0) post_pass(g_p_down, g_ba[i], g_ba[i - 1].tex, 1.0f / g_ba[i - 1].w, 1.0f / g_ba[i - 1].h, g_post_u.down_src, g_post_u.down_px);
                 post_pass(g_p_blur, g_bb[i], g_ba[i].tex, 1.0f / g_ba[i].w, 0.0f, g_post_u.blur_src, g_post_u.blur_dir);

@@ -452,7 +452,7 @@ bool event(const SDL_Event& e) {
 
 void draw(int w, int h) {
     if (!g_open) return;
-    float px = std::max(2.0f, std::floor(h / 360.0f));  // font pixel
+    float px = hle::overlay_pixel(h);
     float line_h = 10 * px, pad = 3 * px;
     std::vector<std::string> lines;
     {
