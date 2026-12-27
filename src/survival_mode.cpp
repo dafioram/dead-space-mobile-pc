@@ -1340,7 +1340,9 @@ void on_player_to_serialized(cpu::Ctx&) {
     }
 }
 
-void on_inventory_add_item(cpu::Ctx& c) {
+// GameObjectPlayable::pickup(Item&, bool): what the player takes from the ground. Inventory::addItem would be too late: the
+// game also calls it for the 100 Power Nodes that debugGiveAllWeapons gives when a level starts from a save with cheat_game set.
+void on_player_pickup(cpu::Ctx& c) {
     // The iPad saves and clears a "nodes" value next to the waiting Credits, but nothing there ever adds to it, so
     // the node each Brute drops is lost with the run. Count them; the run's hero is a copy that is never saved.
     if (!g_active.load(std::memory_order_relaxed)) return;
@@ -3498,9 +3500,9 @@ void install() {
         if (!cpu::hook_entry(fn, "Inventory::fromSerialized", on_inventory_from_serialized))
             LOGW("[survival] could not hook Inventory::fromSerialized");
     }
-    if (fn_inventory_add_item) {
-        if (!cpu::hook_entry(fn_inventory_add_item, "Inventory::addItem", on_inventory_add_item))
-            LOGW("[survival] could not hook Inventory::addItem");
+    if (u32 fn = elf::find("_ZN18GameObjectPlayable6pickupER4Itema")) {
+        if (!cpu::hook_entry(fn, "GameObjectPlayable::pickup", on_player_pickup))
+            LOGW("[survival] could not hook GameObjectPlayable::pickup");
     }
     if (u32 fn = elf::find("_ZN8Settings12clearProfileEi")) {
         if (!cpu::hook_entry(fn, "Settings::clearProfile", on_settings_clear_profile))
