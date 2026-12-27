@@ -1,3 +1,6 @@
+# Several tests check with assert(), which the release build types leave out.
+add_compile_options(-UNDEBUG)
+
 find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 find_package(ZLIB REQUIRED)
 
