@@ -41,8 +41,8 @@ repeat) and never turn the page; on the bottom buttons they move between them. C
 the port and scroll vertically (mouse wheel, drag, or moving past the last visible row; a bar on the
 right shows scroll position):
 
-- **General**, **Game**, **Camera**: the game's own options, with a **Voices** volume added to **General** (see
-  [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#settings-and-options)).
+- **General**, **Game**, **Camera**: the game's own options, with a **Voices** volume and **Headphone 3D** (No/Yes,
+  default No) added to **General** (see [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#settings-and-options)).
 - **Graphics**: **Anti-Aliasing** (MSAA Off/2x/4x/8x), **Renderer** (Legacy / Native), Native
   renderer options (**Texture Filtering**, **Bloom**, **Sharpening**, **Ambient Occlusion**,
   **Dynamic Lights**, **Specular Highlights**, **Shadows**, **Light Shadows**, **Light Contrast**,
@@ -86,7 +86,7 @@ Technical details:
   `dynamic_lights`, `specular`, `shadows`, `light_shadows`, `light_contrast`, `vignette`,
   `texture_packs`, `vsync`, `show_fps`, `companion_*` (see
   [COMPANION_WINDOW.md](COMPANION_WINDOW.md#settings)), `fps_limit`, `pad_sensitivity`, `melee_sound`, `melee_arrow`,
-  `voice_volume`, `unlock_ng_plus_difficulty` (see
+  `voice_volume`, `headphone_3d`, `unlock_ng_plus_difficulty` (see
   [DIFFICULTY_AND_HEALTH.md](DIFFICULTY_AND_HEALTH.md#choosing-a-difficulty-for-new-game)), `bind_<control>` (SDL key
   names, e.g. `Left Shift`, `CapsLock`) and `padbind_<action>` (canonical button names such as `A`,
   `RB`, `Touchpad`, displayed using the active controller family's labels).

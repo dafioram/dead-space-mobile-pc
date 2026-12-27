@@ -82,11 +82,26 @@ read EA-XAS1, and nothing but the log said so. Now, before the game starts (`src
 |---|---|---|
 | Options > General | Sound FX, Music | Volumes, stored in `settings.sb` as `sfx_volume` and `music_volume`. |
 | Options > General | Voices (`voice_volume`, 0 to 100) | Volume of dialogue, audio logs and suit announcements (`type == 2`). In `port_settings.ini`, because `settings.sb` has no place for it. Until Options is first opened they follow Sound FX, as in the original; from then on they are separate. |
+| Options > General | Headphone 3D (`headphone_3d`) | Gives sound effects a direction for headphones, see [below](#headphone-3d). Off by default. Native player only. |
 | Options > Controls | Melee/Stomp Sound (`melee_sound`) | The extra swipe sound for a melee or Stomp. Off by default; the attack itself is always heard. |
 | `port_settings.ini` | `audio_buffer_frames` | Native player's buffer, 256 to 4096 frames, rounded up to a power of two. `0` or absent lets the device choose. Raise it if the sound crackles; the delay grows with it. |
 | Command line | `--legacy-audio` | Use the original player. |
 | Command line | `--native-audio` | The default; has no effect. |
 | Command line | `--dump-audio FILE` | Write what is played to `FILE` as raw 16-bit stereo at 44,100 Hz. Works with both players. |
+
+## Headphone 3D
+
+With stereo panning a monster behind sounds exactly like one ahead. With this option each sound effect that has a position
+is changed the way a head and ears change it (`src/headphone_3d.h`):
+
+- **From the side** it reaches the far ear up to 0.66 ms later, 4 dB quieter and with weaker high tones.
+- **From behind** high tones are weaker in both ears, by up to 14 dB. This starts at about 500 Hz, lower than for real ears, because
+  the monsters' growls have most of their sound below 1 kHz.
+- **From straight ahead** nothing changes. Up and down are not told apart.
+
+Directions are those seen from the camera, and loudness over distance stays as it was. Dialogue, music and sounds without a
+position, such as most weapons, are not touched. It is meant for headphones: on speakers leave it off, and turn off any virtual surround
+of the headset or of Windows, which would do the same thing a second time.
 
 ## What is played, and how loud
 
