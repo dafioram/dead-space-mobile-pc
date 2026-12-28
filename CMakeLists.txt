@@ -65,6 +65,7 @@ add_executable(deadspace
     src/attack_range.cpp
     src/floor_step.cpp
     src/kinesis_hold.cpp
+    src/ripper_blade.cpp
     src/subtitle_defaults.cpp
     src/audio_voices.cpp
     src/native_audio.cpp
