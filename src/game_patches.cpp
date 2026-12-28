@@ -38,6 +38,7 @@
 #include "render/native.h"
 #include "rig_credits.h"
 #include "rig_story.h"
+#include "ripper_blade.h"
 #include "sbin.h"
 #include "settings.h"
 #include "solver_init.h"
@@ -1833,6 +1834,7 @@ void install() {
     attack_range::install();
     if (!floor_step::install()) LOGW("floor steps: unrecognized game code; steps and slopes can hold the player up at high frame rates");
     kinesis_hold::install();
+    if (!ripper_blade::install()) LOGW("ripper blade: unrecognized game code; a body can push the blade through the floor");
     if (!subtitle_defaults::install()) LOGW("subtitle defaults: unrecognized game code; defaults unchanged");
     if (native_audio::requested()) {
         if (!native_audio::install()) LOGW("native audio: unavailable; falling back to legacy audio");
