@@ -117,6 +117,13 @@ inline bool zones_overlap(const Zone& a, const Zone& b) {
     return true;
 }
 
+// Everything else that is used with E is 4 m at most, and E works all around its body. The two gondolas of chapter 10 are 35 m
+// long and carry the player: E started the ride anywhere on board. They are used at the marker on their terminal.
+constexpr float kLargestWholeBody = 6.0f;
+inline bool only_part_is_used(const objs::Box& body) {
+    return body.hi.x - body.lo.x > kLargestWholeBody || body.hi.y - body.lo.y > kLargestWholeBody || body.hi.z - body.lo.z > kLargestWholeBody;
+}
+
 // Large objects can extend into reach even when their origin is far away.
 // Measure from the closest point of the interaction zone, not the object's pivot.
 inline bool zone_within_radius(const objs::Box& zone, objs::Vec3 point, float radius) {

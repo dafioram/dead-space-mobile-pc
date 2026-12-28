@@ -62,6 +62,7 @@ const ClassRule kRules[] = {
 // game puts the tap icon, e.g. a console's screen): kNoBodyWidth square, from kNoBodyBelow under
 // the marker to kNoBodyAbove over it, along the marker's model axes. Without markers,
 // around the object's position (which is at the floor) up to kNoBodyHeight.
+// The same goes for objects so large that only a part of them can be meant (see only_part_is_used).
 constexpr float kNoBodyWidth = 1.0f, kNoBodyBelow = 1.2f, kNoBodyAbove = 0.4f, kNoBodyHeight = 2.0f;
 const ClassRule* rule_for(const std::string& cls) {
     for (auto& r : kRules)
@@ -76,9 +77,10 @@ View view_of(u32 player, float look_yaw) {
 std::vector<Zone> zones_of(u32 obj, const ClassRule* rule) {
     Box b = objs::bounds(obj);
     std::vector<Zone> zones;
-    if (objs::empty(b)) {
+    const bool no_body = objs::empty(b);
+    const auto regions = no_body || only_part_is_used(b) ? objs::regions(obj) : decltype(objs::regions(obj)){};
+    if (no_body || !regions.empty()) {
         float h = kNoBodyWidth * 0.5f;
-        auto regions = objs::regions(obj);
         if (regions.empty()) {
             Vec3 p = objs::pos(obj);
             b = {{p.x - h, p.y, p.z - h}, {p.x + h, p.y + kNoBodyHeight, p.z + h}};

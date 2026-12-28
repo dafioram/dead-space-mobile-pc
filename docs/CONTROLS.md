@@ -178,8 +178,8 @@ The game can only pick up an item that shows its hologram, which it does within 
 
 Plain shoot switches are not used with Interact (shoot them); covered ones are opened with Interact.
 The nearby-object search measures distance to the interaction zone, not the object's origin, so
-controls on large objects (such as a gondola) work at the object's edge even when the origin is far
-away. The `F10` interaction overlay uses the same zone-based check (see
+controls on large objects work even when the origin is far away. Objects longer than 6 m, which are
+only the two gondolas, are used at their terminal and not all around their body. The `F10` interaction overlay uses the same zone-based check (see
 [Debug views](debug_menu.md#debug-views)).
 
 ## See also

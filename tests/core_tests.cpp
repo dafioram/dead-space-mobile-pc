@@ -246,6 +246,11 @@ void test_interaction_geometry() {
     objs::Box point{{1, 2, 3}, {1, 2, 3}};
     require(interact::zone_within_radius(point, {1, 2, 3}, 0), "support point-sized zones");
     require(!interact::zone_within_radius(platform, {0, 0, 0}, -1), "reject negative search radii");
+    // Bodies as they are in the game
+    require(interact::only_part_is_used({{-20.56f, -0.92f, -13.43f}, {14.56f, 8.17f, 6.91f}}), "a gondola is used at its terminal, not anywhere on board");
+    require(!interact::only_part_is_used({{0, 0, 0}, {3.2f, 2.8f, 4.0f}}), "the largest lift is used all around its body");
+    require(!interact::only_part_is_used({{0, 0, 0}, {2.4f, 2.7f, 0.7f}}), "and so is a door");
+    require(interact::only_part_is_used({{0, 0, 0}, {1, 1, 6.1f}}) && interact::only_part_is_used({{0, 0, 0}, {1, 6.1f, 1}}), "any side counts");
     require(!interact::zone_within_radius(objs::Box{{2, 0, 0}, {1, 1, 1}}, {0, 0, 0}, 13), "reject inverted bounds");
     float nan = std::numeric_limits<float>::quiet_NaN();
     float infinity = std::numeric_limits<float>::infinity();
