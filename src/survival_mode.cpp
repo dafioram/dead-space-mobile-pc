@@ -268,6 +268,7 @@ std::string g_ipad_ui_frontend_path;
 std::string g_ipad_ui_ingame_path;
 std::string g_ipad_checkpoints_path;
 int g_startup_arena = 0;
+bool g_startup_new_game = false;
 int g_startup_wait_frames = -1;  // --survival N: frames the title screen must still be up before it launches; -1 = done
 
 std::mutex g_mu;
@@ -3548,6 +3549,11 @@ void set_startup_arena(int n) {
 
 int startup_arena() { return g_startup_arena; }
 
+void set_startup_new_game() {
+    g_startup_new_game = true;
+    g_startup_wait_frames = kStartupLaunchFrames;
+}
+
 std::shared_ptr<const std::vector<u8>> asset(const std::string& normalized_path) {
     if (g_arena_count == 0) return nullptr;
     std::lock_guard lk(g_mu);
@@ -3789,7 +3795,15 @@ void game_frame(u32 world, u32 player) {
         mem::range_mapped(g_main_menu + kMainMenuStateOffset, 4) &&
         mem::r32(g_main_menu + kMainMenuStateOffset) == static_cast<u32>(MainMenuState::MainMenu) &&
         g_startup_wait_frames-- == 0) {
-        launch_arena(g_startup_arena);
+        if (g_startup_new_game) {
+            const u32 fn_new_game = elf::find("_ZN11Application12startNewGameEa");
+            if (fn_new_game && fn_app_inst)
+                cpu::call(fn_new_game, {cpu::call(fn_app_inst, {}), 0u});  // (0: not New Game+)
+            else
+                LOGW("cannot start a new game by itself; choose Play in the menu");
+        } else {
+            launch_arena(g_startup_arena);
+        }
     }
 
     // Handle deferred arena or chapter launches on the main/game thread.

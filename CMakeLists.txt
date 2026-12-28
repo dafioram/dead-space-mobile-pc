@@ -86,6 +86,7 @@ add_executable(deadspace
     src/ammo_pickup.cpp
     src/limb_use.cpp
     src/oxygen_use.cpp
+    src/custom_map.cpp
     src/limb_cleanup.cpp
     src/limb_cleanup_rules.cpp
     src/lights.cpp

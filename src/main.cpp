@@ -19,6 +19,7 @@
 
 #include "apk.h"
 #include "cli_help.h"
+#include "custom_map.h"
 #include "cli_arguments.h"
 #include "config.h"
 #include "crash.h"
@@ -236,7 +237,8 @@ int main(int argc, char** argv) {
     save_io::ProfileLock profile_lock;
     bool no_save = false;
     bool optimized_native_prep = true;
-    std::string assets, lib, data, logfile, shot_dir, apk_path, ipa_path, dev_dir, game_dir;
+    std::string assets, lib, data, logfile, shot_dir, apk_path, ipa_path, dev_dir, game_dir, map_path;
+    bool level_arg = false, map_arg = false;
     bool file_option_error = false;
     std::vector<u64> shot_frames;
     int fps_arg = -1;  // --fps N overrides the Frame Rate Limit setting
@@ -303,7 +305,14 @@ int main(int argc, char** argv) {
         else if (a == "--msaa") msaa_arg = std::stoi(next());
         else if (a == "--trace-input") input::set_trace(true);
         else if (a == "--trace-jni") jni::set_trace(true);
-        else if (a == "--level") patches::set_level_override(next());
+        else if (a == "--level") {
+            level_arg = true;
+            patches::set_level_override(next());
+        }
+        else if (a == "--map") {
+            map_arg = true;
+            map_path = next();
+        }
         else if (a == "--survival") {
             int val = 0;
             if (!render::gl_caps::parse_positive_int(next(), val) || val < 1 || val > 4) {
@@ -444,6 +453,7 @@ int main(int argc, char** argv) {
     if (lib.empty())
         lib = game_dir.empty() ? first_existing({gamedata + "/libDeadSpace.so", assets + "/guest_libs/libDeadSpace.so"})
                                : first_existing({gamedata + "/libDeadSpace.so"});
+    const bool data_given = !data.empty();
     const profile_folder::Choice saves = profile_folder::choose(base, data, profile_folder::launcher_data());
     data = saves.path;
     if (saves.reason == profile_folder::Reason::launcher)
@@ -469,7 +479,39 @@ int main(int argc, char** argv) {
 #endif
         return 1;
     }
-    if (no_save) {
+    const auto refuse_map = [&](const std::string& why) {
+        LOGE("--map: %s", why.c_str());
+        std::fprintf(stderr, "--map: %s\n", why.c_str());
+        if (dev_dir.empty()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space", ("Cannot start the map.\n\n" + why).c_str(), nullptr);
+        return 2;
+    };
+    if (map_arg) {
+        if (level_arg || survival_arg > 0) return refuse_map("--map cannot be used together with --level or --survival.");
+        if (data_given) {
+            const std::string own = profile_folder::choose(base, "", profile_folder::launcher_data()).path;
+            if (!custom_map::saves_are_apart(data, own) || !custom_map::saves_are_apart(data, base + "userdata"))
+                return refuse_map("This --data folder has your own saves. Give another one, for example --data mapsaves, or leave --data out: then nothing is kept.");
+        }
+        const auto model_exists = [&](const std::string& model) {
+            std::error_code error;
+            return std::filesystem::is_regular_file(host_file::path(assets + "/published/models/" + model), error);
+        };
+        if (const std::string why = custom_map::open(map_path, model_exists); !why.empty()) return refuse_map(why);
+    }
+    if (map_arg && !data_given) {
+        // The map alone: straight into it, and nothing is kept. The player's slots are not copied; they may all be in use.
+        try {
+            temporary_profile.prepare_empty();
+            std::error_code none;  // no settings yet: defaults
+            std::filesystem::copy_file(save_io::utf8_path(data) / "port_settings.ini", temporary_profile.data_path() / "port_settings.ini", none);
+            data = save_io::path_utf8(temporary_profile.data_path());
+            no_save = true;
+            survival::set_startup_new_game();
+            LOGI("--map: nothing of this session is kept (%s); use --data to keep saves", logging::display_path(data).c_str());
+        } catch (const std::exception& error) {
+            return refuse_map(std::string("Cannot make a temporary folder for its saves: ") + error.what());
+        }
+    } else if (no_save) {
         try {
             temporary_profile.prepare(save_io::utf8_path(data));
             LOGI("save protection: original userdata %s will not receive game/settings writes", logging::display_path(data).c_str());

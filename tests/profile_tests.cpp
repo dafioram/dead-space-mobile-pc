@@ -98,6 +98,16 @@ void test_missing_and_concurrent_profiles() {
     try { a.prepare(source, f.root / "scratch"); } catch (const std::logic_error&) { rejected = true; }
     require(rejected && read(a.data_path() / "save") == "a", "preparing twice must not discard or reuse an active profile");
     require(!fs::exists(b.data_path() / "save"), "simultaneous sessions are isolated");
+    {
+        TemporaryProfile empty;
+        empty.prepare_empty(f.root / "scratch");
+        require(fs::is_directory(empty.data_path()) && fs::is_empty(empty.data_path()) && empty.data_path() != a.data_path(), "a session of its own with nothing in it");
+        rejected = false;
+        try { empty.prepare_empty(f.root / "scratch"); } catch (const std::logic_error&) { rejected = true; }
+        require(rejected && fs::is_directory(empty.data_path()), "an active one is not replaced");
+        write(empty.data_path() / "save", "e");
+    }
+    require(fs::exists(a.data_path() / "save"), "and it is removed alone");
     auto b_path = b.data_path();
     require(!a.discard() && fs::exists(b_path), "cleanup cannot remove a different session");
 }

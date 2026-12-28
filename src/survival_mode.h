@@ -48,6 +48,8 @@ void on_level_load(const std::string& level_id);
 // Startup request from CLI (--survival 1..4): launches that arena as soon as the title screen is up.
 void set_startup_arena(int number_1_to_4);
 int startup_arena();
+// Leaves the title screen the same way, for a new Story game in the slot that is selected (--map).
+void set_startup_new_game();
 
 // Launches Survival arena 1..4 immediately (safe from console or menu).
 bool launch_arena(int number_1_to_4, bool timed = false);
