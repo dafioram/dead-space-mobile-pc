@@ -30,6 +30,7 @@
 #include "hle/gles.h"
 #include "hle/hle.h"
 #include "input.h"
+#include "custom_map.h"
 #include "level_index.h"
 #include "log.h"
 #include "menu_geometry.h"
@@ -1763,6 +1764,11 @@ bool main_menu_quit_added() { return g_main_menu_quit_added; }
 std::shared_ptr<const std::vector<u8>> asset(const std::string& path) {
     std::string p = path;
     while (!p.empty() && p[0] == '/') p.erase(0, 1);
+    if (auto s = custom_map::asset(p, [&] {
+            const auto ipad = survival::asset(p);
+            return ipad ? *ipad : read_file(hle::g_assets_dir + "/" + p);
+        }))
+        return s;
     if (auto s = survival::asset(p)) return s;
     bool layouts = p == "published/layoutdata/layouts.xml.sb";
     bool sound_base_file = p == "published/sounds/soundBase.sb";
@@ -1823,6 +1829,7 @@ void install() {
     headless_damage::install();
     pickup_label::install(g_config.screen_h);
     pickup_label::install_panels();
+    custom_map::install();
     attack_range::install();
     if (!floor_step::install()) LOGW("floor steps: unrecognized game code; steps and slopes can hold the player up at high frame rates");
     kinesis_hold::install();

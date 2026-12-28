@@ -20,6 +20,7 @@
 
 #include "config.h"
 #include "cpu.h"
+#include "custom_map.h"
 #include "devmode.h"
 #include "elf_loader.h"
 #include "game_patches.h"
@@ -2891,8 +2892,9 @@ void bind_spawn_zones_locked(u32 world) {
 // fills in only missing essentials (Plasma Cutter + 1 full clip + 1 spare clip, Plasma Saw,
 // Stasis), ensures a valid equipped weapon, and refills Health & Stasis to max. Kinesis is our
 // addition: the iPad does not grant it, so there an empty slot plays without it.
-void apply_survival_starter_kit(u32 player) {
-    if (player < kMinValidGuestPtr) return;
+// True if the Plasma Cutter was not there before.
+bool apply_starter_kit(u32 player) {
+    if (player < kMinValidGuestPtr) return false;
     bool granted_cutter = false;
 
     if (mem::range_mapped(player + kPlayerPlasmaCutterOffset, 4)) {
@@ -2985,8 +2987,21 @@ void apply_survival_starter_kit(u32 player) {
         cpu::call(fn_player_set_stasis, {player, max_stasis});
     }
 
-    LOGI("[survival] initialized Survival loadout (profile_carryover=%d starter_cutter_granted=%d, health/stasis full)",
-         g_used_profile_loadout ? 1 : 0, granted_cutter ? 1 : 0);
+    return granted_cutter;
+}
+
+// --map: a new game has nothing yet, as the first level hands it out along the way. A map of one's own may not, so the player
+// gets the same as in an empty Survival slot. A checkpoint has it already.
+void equip_for_map(u32 player) {
+    if (!custom_map::active() || is_non_story_session() || patches::current_level() != custom_map::kStandsInFor ||
+        !mem::range_mapped(player + kPlayerWeaponsBaseOffset, 4 * 4))
+        return;
+    for (u32 i = 0; i < 4; ++i) {  // Plasma Cutter, Ripper, Line Gun, Corer
+        const u32 gun = mem::r32(player + kPlayerWeaponsBaseOffset + i * 4u);
+        if (gun < kMinValidGuestPtr || !mem::range_mapped(gun + kWeaponOwnedOffset, 1) || mem::r8(gun + kWeaponOwnedOffset) != 0) return;
+    }
+    apply_starter_kit(player);
+    LOGI("--map: the player has the Survival starter kit");
 }
 
 // Starts a level with no profile to carry over, on fresh in-memory save data (disk writes stay suppressed).
@@ -3784,6 +3799,8 @@ void game_frame(u32 world, u32 player) {
         turn_select_page(g_main_menu, dir, g_pending_page_step_back);
     }
 
+    if (world && player) equip_for_map(player);
+
     // --survival N: launch as the menu does, once the title screen has been up for a moment.
     if (g_startup_wait_frames >= 0 && !world && g_main_menu >= kMinValidGuestPtr &&
         mem::range_mapped(g_main_menu + kMainMenuStateOffset, 4) &&
@@ -3847,7 +3864,9 @@ void game_frame(u32 world, u32 player) {
         }
     }
     if (need_starter_kit) {
-        apply_survival_starter_kit(player);
+        const bool granted_cutter = apply_starter_kit(player);
+        LOGI("[survival] initialized Survival loadout (profile_carryover=%d starter_cutter_granted=%d, health/stasis full)",
+             g_used_profile_loadout ? 1 : 0, granted_cutter ? 1 : 0);
     }
 
     // Do not advance survival timers or spawn enemies while paused or menus are open.
