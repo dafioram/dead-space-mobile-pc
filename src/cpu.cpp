@@ -59,6 +59,16 @@ std::mutex g_hle_lock;
 std::vector<HleEntry> g_hle;  // index = SVC number
 std::unordered_map<u32, HookSite> g_hook_sites;  // guest addr -> installed hook_entry site
 
+// What CallSVC needs of g_hle, readable without g_hle_lock: every GL, libc and pthread call of the guest
+// goes through it. Entries are only ever added. `extra` is replaced as a whole when a hook is chained and
+// the old list is left alone, as another thread may still be walking it.
+struct SvcTarget {
+    std::atomic<HleFn> fn{nullptr};
+    std::atomic<const std::vector<HleFn>*> extra{nullptr};
+};
+constexpr u32 kMaxSvc = mem::STUB_SIZE / 8;
+std::array<SvcTarget, kMaxSvc> g_svc{};
+
 std::atomic<u32> g_next_tid{1000};
 std::atomic<bool> g_gl_trace_on{false};  // debug GL call trace
 
@@ -72,6 +82,14 @@ public:
         cfg.arch_version = Dynarmic::A32::ArchVersion::v7;
         cfg.page_table = mem::g_page_table;
         cfg.absolute_offset_page_table = false;
+#if defined(_WIN32) && defined(__x86_64__)
+        // Guest memory is one 4 GiB region, so a guest access can be a single host access at g_base + address
+        // instead of a page table lookup. An access to an unmapped page faults; Dynarmic catches that, calls the
+        // Memory* callback below as before, and recompiles the block to use the page table for that access.
+        // Only for hosts with 4 KiB pages, as on x86-64 Windows. With larger ones (Apple Silicon, some ARM64 Linux) an unmapped
+        // guest page that shares a host page with a mapped one does not fault, and a bad access would go unnoticed.
+        cfg.fastmem_pointer = reinterpret_cast<uintptr_t>(mem::g_base);
+#endif
         cfg.enable_cycle_counting = false;
         cfg.code_cache_size = cache_size;
         cfg.define_unpredictable_behaviour = true;
@@ -168,15 +186,7 @@ public:
             jit->HaltExecution();
             return;
         }
-        HleFn fn = nullptr;
-        std::vector<HleFn> extra;
-        {
-            std::lock_guard lk(g_hle_lock);
-            if (swi < g_hle.size()) {
-                fn = g_hle[swi].fn;
-                if (!g_hle[swi].extra_hooks.empty()) extra = g_hle[swi].extra_hooks;
-            }
-        }
+        const HleFn fn = swi < kMaxSvc ? g_svc[swi].fn.load(std::memory_order_acquire) : nullptr;
         if (!fn) {
             LOGE("bad SVC %06x at %08x", swi, jit->Regs()[15]);
             std::abort();
@@ -194,8 +204,10 @@ public:
                      mem::r32(r[13]), mem::r32(r[13] + 4), mem::r32(r[13] + 8), mem::r32(r[13] + 12));
             }
         }
+        const std::vector<HleFn>* extra = g_svc[swi].extra.load(std::memory_order_acquire);
         fn(c);
-        for (HleFn next : extra) {
+        if (!extra) return;
+        for (HleFn next : *extra) {
             if (c.reg(12) != 0) break;  // earlier hook called skip_function()
             next(c);
         }
@@ -351,6 +363,7 @@ u32 register_hle(const std::string& name, HleFn fn) {
         std::abort();
     }
     g_hle.push_back({name, fn});
+    g_svc[idx].fn.store(fn, std::memory_order_release);
     write_stub(idx);
     return mem::STUB_BASE + idx * 8;
 }
@@ -423,6 +436,7 @@ bool hook_entry(u32 addr, const std::string& name, HleFn fn) {
                 auto& entry = g_hle[it->second.svc_idx];
                 entry.name += " + " + name;
                 entry.extra_hooks.push_back(fn);
+                g_svc[it->second.svc_idx].extra.store(new std::vector<HleFn>(entry.extra_hooks), std::memory_order_release);
                 return true;
             }
             g_hook_sites.erase(it);
