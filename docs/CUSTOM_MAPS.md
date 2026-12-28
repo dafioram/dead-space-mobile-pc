@@ -28,6 +28,34 @@ The end of the map leads to the main menu.
 
 `--map` cannot be combined with `--level` or `--survival`.
 
+## Maps to try
+
+The game files contain maps that the game never uses. They are known to work with `--map`, so they are a good first test before a map of
+your own. Run the commands from the folder with `deadspace.exe`.
+
+| Map | What is in it |
+|---|---|
+| `00_test_freakout` | Mostly dark rooms with the hallucination effects |
+| `telekinesis_test` | Objects to grab and throw with Kinesis |
+| `ui_test` | A small mine room with a Store and other things to use |
+| `00_test_ag` | A short Water Plant corridor with floating debris |
+| `00_test_respawn` | iPad only: a bright hospital area with 19 enemy spawn points. Nothing starts the waves |
+
+```powershell
+.\deadspace.exe --map "gamedata\assets\published\maps\ui_test.scene.sb"
+```
+
+`00_test_respawn` needs the imported iPad files and is in their folder:
+
+```powershell
+.\deadspace.exe --map "gamedata\ios_assets\published\maps\00_test_respawn.scene.sb"
+```
+
+Do not use `00_test`: it crashes while loading, in the animation of a door.
+
+The story levels open in the same way, from their beginning and without touching your progress. Their names are in
+[debug_menu.md](debug_menu.md#playable-level-ids), and [ZERO_G_ROOMS.md](ZERO_G_ROOMS.md#where-they-are) lists the ones with Zero-G.
+
 ## What the map has to contain
 
 - It is a compiled scene, like the files in `gamedata/assets/published/maps`.
