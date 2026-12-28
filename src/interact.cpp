@@ -2,6 +2,7 @@
 #include "ammo_pickup.h"
 #include "door_lock.h"
 #include "limb_use.h"
+#include "oxygen_use.h"
 #include "telekinesis_release.h"
 #include "game_layout.h"
 #include "outcome.h"
@@ -148,20 +149,29 @@ bool send_use(u32 obj) {
 // What would the game do on E for this candidate? Only checked for candidates that can actually be selected.
 Outcome outcome_of(const Cand& c, u32 player_object) {
     if (!c.selectable || !c.in_hitbox) return Outcome::unverified;
-    if (c.cls == "GameObjectPickup") return pickup::ammo_outcome(c.obj, player_object);
+    if (c.cls == "GameObjectPickup") {
+        // Every update the game switches a drop on or off with its hologram, and there are only so many of those (see
+        // pickup_label.h). A drop without one refuses E.
+        if (!objs::use_enabled(c.obj)) return Outcome::declines;
+        return pickup::ammo_outcome(c.obj, player_object);
+    }
+    if (c.cls == "GameObjectO2") return oxygen::station_outcome(c.obj, player_object);
     if (c.cls == "GameObjectDoor") return door::open_outcome(c.obj);
     if (c.cls == "GameObjectLimb") return limb::use_outcome();
     return Outcome::unverified;
 }
 
 const char* outcome_text(const Cand& c) {
-    const bool is_door = c.cls == "GameObjectDoor", is_limb = c.cls == "GameObjectLimb";
+    const bool is_door = c.cls == "GameObjectDoor", is_limb = c.cls == "GameObjectLimb", is_oxygen = c.cls == "GameObjectO2";
     switch (c.outcome) {
+    case Outcome::needed: return "oxygen station: the player is losing air; preferred to everything else";
     case Outcome::declines:
-        return is_door   ? "door: E would be refused or ignored (locked, or not closed); other usable objects are preferred"
+        return is_oxygen ? "oxygen station: not losing air, E would have no effect"
+               : c.cls == "GameObjectPickup" && !objs::use_enabled(c.obj) ? "pickup: switched off, it has no hologram"
+               : is_door   ? "door: E would be refused or ignored (locked, or not closed); other usable objects are preferred"
                : is_limb ? "limb: E has no effect on it; other usable objects are preferred"
                          : "ammo pickup: the game would refuse it";
-    case Outcome::acts: return is_door ? "door: closed and unlocked" : "ammo pickup: accepts at least part";
+    case Outcome::acts: return is_oxygen ? "oxygen station: losing air, but nearly full" : is_door ? "door: closed and unlocked" : "ammo pickup: accepts at least part";
     default: return "";
     }
 }
@@ -223,6 +233,9 @@ void report_all(const std::vector<Cand>& cands, const View& v) {
 
 }  // namespace
 
+// The game also reports success for what it then does nothing with, e.g. ammo there is no room for.
+const char* result_text(bool ok, Outcome before) { return !ok ? "refused" : before == Outcome::declines ? "no effect" : "accepted"; }
+
 bool use(u32 player, u32 world, float look_yaw, bool report, bool combined_kinesis) {
     if (!player || !world) return false;
     if (combined_kinesis) {
@@ -251,7 +264,7 @@ bool use(u32 player, u32 world, float look_yaw, bool report, bool combined_kines
         return false;
     }
     bool ok = send_use(c->obj);
-    emit(report, fmt("E: %s %s %08x -> %s", via_kinesis ? "telekinesis" : "use", c->cls.c_str(), c->obj, ok ? "accepted" : "refused"));
+    emit(report, fmt("E: %s %s %08x -> %s", via_kinesis ? "telekinesis" : "use", c->cls.c_str(), c->obj, result_text(ok, c->outcome)));
     return ok;
 }
 

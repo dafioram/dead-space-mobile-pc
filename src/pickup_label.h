@@ -18,6 +18,11 @@ inline constexpr int texture_size(int screen_h) {
     return size;
 }
 
+// How many items can have one at a time. The game stops at 4, and an item without one cannot be picked up: with a pile of drops
+// around the player, some did not react. They are made when needed, and drawn once per item. More than 8 would hide the scene.
+inline constexpr int kGamePanels = 4, kPanels = 8;
+
 // Called after library loading and before any guest execution. Any other library is left unchanged.
 bool install(int screen_h);
+bool install_panels();
 }  // namespace pickup_label

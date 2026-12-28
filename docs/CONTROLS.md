@@ -170,6 +170,12 @@ around the spot where the game shows their tap icon.
   grabbing a kinesis target within ~9 m straight ahead (or releasing if already carrying); the
   dedicated `F` / `B` / `Circle` kinesis binding still works if pressed.
 
+Among the objects in reach, Interact passes over those that would do nothing: ammo there is no room for, drops that are
+switched off, locked doors and severed limbs. They only get the press when nothing else is there. An oxygen station goes
+first while Vandal is losing air and has less than 90% left.
+
+The game can only pick up an item that shows its hologram, which it does within 2 m. It has 4 of them; the port allows 8 at a time.
+
 Plain shoot switches are not used with Interact (shoot them); covered ones are opened with Interact.
 The nearby-object search measures distance to the interaction zone, not the object's origin, so
 controls on large objects (such as a gondola) work at the object's edge even when the origin is far

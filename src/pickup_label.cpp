@@ -39,4 +39,18 @@ bool install(int screen_h) {
     LOGI("item labels: up to %.0f pixels tall, drawn at %d x %d", double(limit(screen_h)), size, size);
     return true;
 }
+
+bool install_panels() {
+    // LayerGameWorld::getPickupQuad: all are in use, and there are at least 4 -> none for this item. The list itself can grow.
+    constexpr u32 kFull = 0xb2fc8;
+    constexpr u32 kCompare = 0xe3500000;  // CMP r0, #; followed by BLE -> make another one
+    const u32 address = mem::ELF_BASE + kFull;
+    if (elf::find("_ZN14LayerGameWorld13getPickupQuadEv") != mem::ELF_BASE + 0xb2f3c || !mem::range_mapped(address, 8) ||
+        mem::r32(address) != (kCompare | u32(kGamePanels - 1)) || mem::r32(address + 4) != 0xda000029) {
+        LOGW("item labels: unsupported library; only %d items at a time can be picked up", kGamePanels);
+        return false;
+    }
+    mem::w32(address, kCompare | u32(kPanels - 1));
+    return true;
+}
 }  // namespace pickup_label
