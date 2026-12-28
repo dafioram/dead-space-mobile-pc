@@ -499,14 +499,14 @@ int main(int argc, char** argv) {
         if (const std::string why = custom_map::open(map_path, model_exists); !why.empty()) return refuse_map(why);
     }
     if (map_arg && !data_given) {
-        // The map alone: straight into it, and nothing is kept. The player's slots are not copied; they may all be in use.
+        // The map alone: nothing is kept. The player's slots are not copied. The game begins a new game by itself when there are
+        // no saves at all, so it goes straight into the map.
         try {
             temporary_profile.prepare_empty();
             std::error_code none;  // no settings yet: defaults
             std::filesystem::copy_file(save_io::utf8_path(data) / "port_settings.ini", temporary_profile.data_path() / "port_settings.ini", none);
             data = save_io::path_utf8(temporary_profile.data_path());
             no_save = true;
-            survival::set_startup_new_game();
             LOGI("--map: nothing of this session is kept (%s); use --data to keep saves", logging::display_path(data).c_str());
         } catch (const std::exception& error) {
             return refuse_map(std::string("Cannot make a temporary folder for its saves: ") + error.what());

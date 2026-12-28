@@ -69,9 +69,9 @@ Developer options (see docs/debug_menu.md):
   --dev DIR                 Enable the file-command interface in DIR.
   --level MAP               Override the next loaded map (not a save editor).
   --map FILE                Play a map file (NAME.scene.sb) that is not in the game,
-                             e.g. from a level editor. Starts in it at once and
-                             keeps no saves. With --data and a folder of its own it
-                             starts in the menu, and saves are kept there.
+                             e.g. from a level editor, with the Survival starter kit.
+                             Starts in it at once and keeps no saves. With --data and
+                             a folder of its own, saves are kept there.
   --survival N               Debug quick launch of Survival arena N, skipping the menus
                              (1-4: Miner Threat, Boom Room, Waterworks, No Pressure;
                              needs iPad assets). Normal play: Play > Survival.

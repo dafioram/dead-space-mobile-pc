@@ -7,7 +7,8 @@ editor. Your APK, the imported game files and your own saves are not changed.
 .\deadspace.exe --map "C:\maps\my_corridor.scene.sb"
 ```
 
-The game starts in the map at once, without the menu. Checkpoints work until you quit; after that **nothing is kept**. Your control and
+The game starts in the map at once, without the menu. You have the same as in an empty Survival slot: the Plasma Cutter with a spare
+clip, the Plasma Saw, Kinesis and Stasis. Checkpoints work until you quit; after that **nothing is kept**. Your control and
 graphics settings are used, but changes to them are not kept either.
 
 ## Keeping the saves
@@ -16,9 +17,10 @@ graphics settings are used, but changes to them are not kept either.
 .\deadspace.exe --data mapsaves --map "C:\maps\my_corridor.scene.sb"
 ```
 
-With `--data` and a folder of its own (it is created), the game starts in the menu: choose **Play**, an empty slot and **Story**.
+With `--data` and a folder of its own (it is created), the first start goes into the map too, in the first slot. Later the game starts in
+the menu.
 
-- **Coming back:** start with the same `--data` and the same `--map`, and choose the slot again.
+- **Coming back:** start with the same `--data` and the same `--map`, and choose **Play**, the slot and **Story**.
 - **Another map, or a changed one:** begin in an empty slot, or use another folder. A checkpoint holds positions in the old map.
 - A folder that has your own saves is refused.
 
