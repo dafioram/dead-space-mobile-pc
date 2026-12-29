@@ -325,6 +325,8 @@ private:
     std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges_;
 };
 
+inline constexpr int kMaxItemsOnGround = 10;
+
 // What a Survival run gives to the Story of its save slot.
 struct Rewards {
     int credits = 0;

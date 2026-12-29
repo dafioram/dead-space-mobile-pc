@@ -203,6 +203,8 @@ constexpr int kStoryToastMs = 4000;
 constexpr u32 kTweaksMinUpdateRangeOffset = 0x374u;
 constexpr u32 kTweaksMaxEnemiesOffset = 0x1068u;
 constexpr u32 kTweaksMaxWithBruteOffset = 0x106cu;
+constexpr u32 kTweaksMaxItemsOffset = 0x1084u;  // on the ground; only read in Survival (GameObjectPickup::doSpawnArc)
+constexpr u32 kPlayerSinceHitOffset = 0x2d0u;   // milliseconds
 constexpr float kSurvivalUpdateRangeMeters = 120.0f;
 constexpr u32 kGameWorldPathFinderOffset = 0x360u;
 constexpr int kStartupLaunchFrames = 30;
@@ -1232,6 +1234,25 @@ void clear_profile_chapter_replay_flags() {
             mem::w8(save + kSaveGameChapterReplayOffset, 0);
         }
     }
+}
+
+// More than the iPad's 4: the oldest item that goes may be a Power Node, which is kept for Story here.
+void set_item_limit() {
+    if (!fn_tweaks_get) return;
+    const u32 limit = cpu::call(fn_tweaks_get) + kTweaksMaxItemsOffset;
+    if (mem::range_mapped(limit, 4)) mem::w32(limit, survival_core::kMaxItemsOnGround);
+}
+
+// GameObjectPlayable::updateAutoHealthRefill(int ms): in Endless, only combos restore health, as on the iPad.
+void on_health_refill(cpu::Ctx& c) {
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    {
+        std::lock_guard lk(g_mu);
+        if (g_sched.is_timed()) return;
+    }
+    const u32 since_hit = c.reg(0) + kPlayerSinceHitOffset;
+    mem::w32(since_hit, mem::r32(since_hit) + c.reg(1));  // all else that it does
+    cpu::skip_function(c, 0);
 }
 
 // GameWorld::updateObjectsPostCamera clamps camera/fog range to 50 m and then takes
@@ -3265,6 +3286,10 @@ void install() {
                 LOGW("[survival] could not hook %s", label);
         }
     }
+    if (u32 fn = elf::find("_ZN18GameObjectPlayable22updateAutoHealthRefillEi")) {
+        if (!cpu::hook_entry(fn, "GameObjectPlayable::updateAutoHealthRefill", on_health_refill))
+            LOGW("[survival] could not hook GameObjectPlayable::updateAutoHealthRefill");
+    }
     if (u32 fn = elf::find("_ZN18GameObjectPlayable3dieENS_11DeathMethodE")) {
         if (!cpu::hook_entry(fn, "GameObjectPlayable::die", on_player_die))
             LOGW("[survival] could not hook GameObjectPlayable::die");
@@ -3376,7 +3401,7 @@ void install() {
     //   choice of checkpoint or chapter, and Restart and Quit ask with the texts for Survival.
     // - GameObject::pickRandomCreditsPickup finds none: what would have been Credits, which are lost with the run, is
     //   ammo instead.
-    // - GameObjectPickup::doSpawnArc: with more than 4 items on the ground, the oldest one goes.
+    // - GameObjectPickup::doSpawnArc: with too many items on the ground, the oldest one goes (see set_item_limit).
     // - ActionDeathSequence::update: a body goes after 2 seconds instead of 10.
     for (const auto& sym : elf::g_game.symbols) {
         if (sym.size == 0) continue;
@@ -3773,6 +3798,7 @@ void on_level_load(const std::string& level_id) {
     g_active.store(true, std::memory_order_relaxed);
     g_pending_survival.store(false, std::memory_order_relaxed);
     apply_survival_update_range(true);
+    set_item_limit();
     LOGI("[survival] started arena %d: %s (%s, %zu waves, %zu spawn zones)", arena->number, arena->title,
          mode == survival_core::Mode::Timed ? "5 Minutes to Kill" : "Endless", plan.waves.size(), plan.zones.size());
 }
