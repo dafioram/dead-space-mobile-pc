@@ -155,6 +155,8 @@ write-permission job. The Windows installer stays manual; see [RELEASING.md](REL
 - `src/high_fps_physics.h`: high-FPS Bullet lockstep and zero-G landing guard
 - `src/floor_step.*`: walking over low steps and onto slopes at any frame rate (see [STEPS_AND_SLOPES.md](STEPS_AND_SLOPES.md))
 - `src/weapon_cooldowns.*`: a cooldown of its own for each gun, for any slot of the player's weapon index
+- `src/fire_mode_switch.*`: lets Alt Fire turn the Ripper back while it is still switching, as the other guns do, and keeps the
+  Ripper and the Line Gun from firing during the switch
 - `src/ripper_blade.*`: keeps the Ripper's held blade above the floor while a body presses on it
 - `src/input.*`, `src/menu_nav.*`: keyboard, mouse and controller; menu navigation
 - `src/sbin.*`, `src/sound_base_patch.*`, `src/game_patches.*`: patches the game's menu data (SBIN databases: the
