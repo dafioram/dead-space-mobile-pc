@@ -156,6 +156,7 @@ and ARM64 Debian (including software Mesa `llvmpipe` on Android).
 - [Texture packs and modding guide (PNG & HD KTX1)](docs/TEXTURE_PACKS.md)
 - [Command-line options](docs/cli_options.md)
 - [Playing a map of your own](docs/CUSTOM_MAPS.md)
+- [Survival compared with the iPad version](docs/SURVIVAL.md)
 - [Debug views, console and developer interface](docs/debug_menu.md)
 - [APK import and isolated tests](docs/APK_IMPORT.md), [APK inventory](docs/ANDROID_ASSET_SUPPORT.md)
 - [Save/load reliability](docs/SAVE_LOAD_RELIABILITY.md), [save file format](docs/SAVE_FORMAT.md)
