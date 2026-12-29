@@ -64,7 +64,11 @@ bool load(const std::string& path, u32 base, Module& m, const Resolver& resolve)
         LOGE("cannot open %s", path.c_str());
         return false;
     }
-    std::vector<u8> file((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::vector<u8> file;
+    if (!host_file::read_rest(f, file)) {
+        LOGE("cannot read %s", path.c_str());
+        return false;
+    }
     if (file.size() < sizeof(Ehdr)) return false;
     auto* eh = reinterpret_cast<const Ehdr*>(file.data());
     if (std::memcmp(eh->ident, "\x7f" "ELF", 4) != 0 || eh->ident[4] != 1 || eh->machine != 40) {

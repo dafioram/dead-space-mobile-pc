@@ -47,6 +47,22 @@ try{
     logging::close_file();auto logged=read(log);
     require(logged.find("synthetic Unicode log")!=std::string::npos&&logged.find("not a 32-bit ARM ELF")!=std::string::npos,"real log and ELF file-open paths handle Unicode");
     require(logged.find("cannot open")==std::string::npos,"Unicode library was opened successfully");
+    // A library that opens but cannot be read, as on a failing disk
+    auto broken=folder/"broken.so";{std::ofstream out(broken,std::ios::binary);char header[52]{};out.write(header,sizeof header);}
+#ifdef _WIN32
+    HANDLE held=CreateFileW(broken.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,0,nullptr);
+    require(held!=INVALID_HANDLE_VALUE&&LockFile(held,0,0,1,0),"synthetic read error");
+#elif defined(__linux__)
+    fs::remove(broken);fs::create_symlink("/proc/self/mem",broken);
+#endif
+#if defined(_WIN32) || defined(__linux__)
+    auto read_log=folder/"read.log";logging::open_file(host_file::utf8(read_log).c_str());
+    require(!elf::load(host_file::utf8(broken),0x10000000,module,[](const std::string&,bool,bool){return u32(0);}),"unreadable library refused");
+    logging::close_file();require(read(read_log).find("cannot read")!=std::string::npos,"and the log says why");
+#endif
+#ifdef _WIN32
+    CloseHandle(held);
+#endif
     std::vector<u8> rgba(8*8*4);for(size_t i=0;i<rgba.size();++i)rgba[i]=u8(i);
     char hash[16];std::snprintf(hash,sizeof hash,"%08x",texpack::hash(rgba.data(),8,8));
     auto pack=folder/"mods"/"textures"/fs::path(u8"\u66ff\u6362");fs::create_directories(pack);
