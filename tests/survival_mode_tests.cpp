@@ -1226,6 +1226,16 @@ void test_android_select_art_fallback() {
     require(survival_core::menu_arrow_scale(400.0f) < 0.7f, "5:4 shrinks them");
 }
 
+void test_code_ranges() {
+    survival_core::CodeRanges ranges;
+    require(ranges.empty() && !ranges.contains(0) && !ranges.contains(0x1000), "nothing is in no ranges");
+    ranges.add(0x1000, 0x20);
+    ranges.add(0x3000, 4);
+    require(!ranges.empty() && ranges.contains(0x1000) && ranges.contains(0x101f) && ranges.contains(0x3003), "from the first byte to the last");
+    require(!ranges.contains(0xfff) && !ranges.contains(0x1020) && !ranges.contains(0x2000) && !ranges.contains(0x3004) && !ranges.contains(0),
+            "and nothing beside or between them");
+}
+
 }  // namespace
 
 int main() {
@@ -1244,6 +1254,7 @@ int main() {
     test_patch_android_play_layout();
     test_survival_ai_pathing_and_spawn_helpers();
     test_run_end_watch();
+    test_code_ranges();
     test_retail_select_layouts_and_results_stats();
     test_android_select_art_fallback();
     std::cout << "survival_mode_tests passed\n";

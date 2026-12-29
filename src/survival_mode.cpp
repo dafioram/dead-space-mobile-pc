@@ -313,7 +313,6 @@ survival_core::Mode g_pending_launch_mode = survival_core::Mode::Endless;
 std::string g_pending_launch_chapter;
 std::string g_pending_chapter_level;
 std::string g_active_chapter_level;
-bool g_pending_results_replay = false;
 u32 g_layer_game_world = 0;
 survival_core::RunEndWatch g_run_end;  // (this and the next two: game thread only)
 u32 g_run_end_last_ticks = 0;
@@ -432,8 +431,7 @@ u32 g_slasher_chase_can_attack_ret2 = 0;
 u32 g_follow_path_can_see2_ret = 0;
 u32 g_wander_los_ret1 = 0;
 u32 g_wander_los_ret2 = 0;
-u32 g_brute_intro_begin = 0;
-u32 g_brute_intro_end = 0;
+survival_core::CodeRanges g_survival_rules;  // the game's code that has rules of its own for Survival and is told of it
 u32 g_brute_intro_animend_begin = 0;
 u32 g_brute_intro_animend_end = 0;
 
@@ -1596,10 +1594,6 @@ void on_game_world_string_event(cpu::Ctx& c) {
 
     const std::string id = read_guest_wstring(ev + kStringIdEventNameOffset);
     if (id == "BTN_REPLAY") {
-        {
-            std::lock_guard lk(g_mu);
-            g_pending_results_replay = true;
-        }
         cpu::call(fn_gw_state_transition, {layer, static_cast<u32>(GameWorldState::RestartLevel)});
         cpu::skip_function(c, 1);
     } else if (id == "BTN_LEVELS") {
@@ -1609,7 +1603,6 @@ void on_game_world_string_event(cpu::Ctx& c) {
             std::lock_guard lk(g_mu);
             timed = g_sched.is_timed();
             arena_num = std::clamp(g_active_arena_num, 1, int(survival_core::kArenas.size()));
-            g_pending_results_replay = false;
         }
         g_return_to_menu_state =
             static_cast<u32>(timed ? MainMenuState::SurvivalSelectTimed : MainMenuState::SurvivalSelectEndless);
@@ -1617,10 +1610,6 @@ void on_game_world_string_event(cpu::Ctx& c) {
         cpu::call(fn_gw_state_transition, {layer, static_cast<u32>(GameWorldState::QuitToMainMenu)});
         cpu::skip_function(c, 1);
     } else if (id == "BTN_HOME") {
-        {
-            std::lock_guard lk(g_mu);
-            g_pending_results_replay = false;
-        }
         g_return_to_menu_state = 0;
         cpu::call(fn_gw_state_transition, {layer, static_cast<u32>(GameWorldState::QuitToMainMenu)});
         cpu::skip_function(c, 1);
@@ -1638,21 +1627,19 @@ void on_game_world_fade_out_finished(cpu::Ctx& c) {
     if (layer < kMinValidGuestPtr || !mem::range_mapped(layer + kGameWorldStateOffset, 4)) return;
     const u32 action = mem::r32(layer + kGameWorldStateOffset);
 
-    // Handle BTN_REPLAY on Survival Results: reload the current Survival arena cleanly after fade-out.
-    if (g_active.load(std::memory_order_relaxed) && action == static_cast<u32>(GameWorldState::RestartLevel)) {
-        bool do_replay = false;
+    // Replay on the results page and Restart in the pause menu: load the arena again. The game would only put its objects
+    // back, and the run would go on with the time, the score and the spawn points of before, which are gone.
+    if (g_active.load(std::memory_order_relaxed) &&
+        (action == static_cast<u32>(GameWorldState::RestartLevel) ||
+         action == static_cast<u32>(GameWorldState::RestartCheckpoint))) {
         int arena_num = 0;
         survival_core::Mode mode = survival_core::Mode::Endless;
         {
             std::lock_guard lk(g_mu);
-            if (g_pending_results_replay && g_active_arena_num > 0) {
-                do_replay = true;
-                g_pending_results_replay = false;
-                arena_num = g_active_arena_num;
-                mode = g_sched.mode();
-            }
+            arena_num = g_active_arena_num;
+            mode = g_sched.mode();
         }
-        if (do_replay) {
+        if (arena_num > 0) {
             trigger_level_load_now(arena_num, mode);
             cpu::skip_function(c, 0);
             return;
@@ -1689,10 +1676,6 @@ void on_main_menu_init_widgets(cpu::Ctx& c) {
     // and restore SaveGame::m_isChapterReplay to 0 so Story Mode resumes normally.
     g_results_freeze.store(false, std::memory_order_relaxed);
     g_layer_game_world = 0;
-    {
-        std::lock_guard lk(g_mu);
-        g_pending_results_replay = false;
-    }
     reset_story_reward_state(true);
     if (!g_pending_survival.load(std::memory_order_relaxed) &&
         !g_pending_chapter_replay.load(std::memory_order_relaxed)) {
@@ -2692,18 +2675,10 @@ void on_pathfinder_find_shortest_path(cpu::Ctx& c) {
 }
 
 void on_gamemode_map_get_mode(cpu::Ctx& c) {
-    // ActionIntroSequenceBrute::start/onAnimWindow* already contain EA's native Survival check
-    // (world->m_gameMode->getMode() == GameModeType::Survival) to skip camera hijacking, FOV
-    // overrides, and player freezing while the Waterworks Brute jumps down and roars. Return
-    // Survival only for those callers so Android's stripped LayerGameWorld paths stay untouched.
-    if (g_active.load(std::memory_order_relaxed)) {
-        const u32 lr = c.lr();
-        if (lr >= g_brute_intro_begin && lr < g_brute_intro_end) {
-            c.ret(static_cast<u32>(GameModeType::Survival));
-            return;
-        }
-    }
-    c.ret(static_cast<u32>(GameModeType::Map));
+    // The game still has some of the iPad's rules for Survival (world->m_gameMode->getMode() == GameModeType::Survival).
+    // Return Survival only for the callers listed in install(), so Android's stripped LayerGameWorld paths stay untouched.
+    const bool survival = g_active.load(std::memory_order_relaxed) && g_survival_rules.contains(c.lr());
+    c.ret(static_cast<u32>(survival ? GameModeType::Survival : GameModeType::Map));
 }
 
 void on_brute_intro_cleanup(cpu::Ctx& c) {
@@ -3043,7 +3018,6 @@ void trigger_level_load_now(int arena_num, survival_core::Mode mode) {
         g_next_launch_mode = mode;
         g_pending_chapter_level.clear();
         g_active_chapter_level.clear();
-        g_pending_results_replay = false;
     }
     g_results_freeze.store(false, std::memory_order_relaxed);
     g_layer_game_world = 0;
@@ -3086,7 +3060,6 @@ void trigger_chapter_load_now(const std::string& level_id) {
     {
         std::lock_guard lk(g_mu);
         g_pending_chapter_level = level_id;
-        g_pending_results_replay = false;
     }
     g_results_freeze.store(false, std::memory_order_relaxed);
     g_layer_game_world = 0;
@@ -3380,24 +3353,25 @@ void install() {
             LOGW("[survival] ActionDecideLurker::resume could not be hooked");
     }
 
-    // Locate ActionIntroSequenceBrute code ranges for non-blocking Survival Brute intros.
-    u32 intro_lo = ~0u, intro_hi = 0;
+    // Code that is told of Survival:
+    // - ActionIntroSequenceBrute::start/onAnimWindow* do not take over the camera, change the field of view or freeze the
+    //   player while the Waterworks Brute jumps down and roars.
+    // - GameMode::isMode, which only Hud calls: Restart in the pause menu asks once and starts the arena again, without the
+    //   choice of checkpoint or chapter, and Restart and Quit ask with the texts for Survival.
     for (const auto& sym : elf::g_game.symbols) {
         if (sym.size == 0) continue;
-        if (sym.name == "_ZN2ai24ActionIntroSequenceBrute5startEv" ||
+        if (sym.name == "_ZN8GameMode6isModeENS_12GameModeTypeE.clone.3" ||
+            sym.name == "_ZN2ai24ActionIntroSequenceBrute5startEv" ||
             sym.name == "_ZN2ai24ActionIntroSequenceBrute17onAnimWindowStartERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP12AnimPlayer3D" ||
             sym.name == "_ZN2ai24ActionIntroSequenceBrute15onAnimWindowEndERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP12AnimPlayer3D" ||
             sym.name == "_ZN2ai24ActionIntroSequenceBrute18onAnimWindowUpdateERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP12AnimPlayer3Df") {
-            intro_lo = std::min(intro_lo, sym.addr);
-            intro_hi = std::max(intro_hi, sym.addr + sym.size);
+            g_survival_rules.add(sym.addr, sym.size);
         } else if (sym.name == "_ZN2ai24ActionIntroSequenceBrute9onAnimEndEP12AnimPlayer3Daa") {
             g_brute_intro_animend_begin = sym.addr;
             g_brute_intro_animend_end = sym.addr + sym.size;
         }
     }
-    if (intro_lo < intro_hi) {
-        g_brute_intro_begin = intro_lo;
-        g_brute_intro_end = intro_hi;
+    if (!g_survival_rules.empty()) {
         if (u32 fn = elf::find("_ZNK11GameModeMap7getModeEv")) {
             if (!cpu::replace_function(fn, "GameModeMap::getMode", on_gamemode_map_get_mode))
                 LOGW("[survival] could not replace GameModeMap::getMode");
@@ -3657,10 +3631,6 @@ void on_level_load(const std::string& level_id) {
     g_pending_menu_back.store(false, std::memory_order_relaxed);
     g_results_freeze.store(false, std::memory_order_relaxed);
     g_layer_game_world = 0;
-    {
-        std::lock_guard lk(g_mu);
-        g_pending_results_replay = false;
-    }
     reset_story_reward_state(false);
 
     const auto* arena = survival_core::find_arena_by_id(level_id);
@@ -3773,7 +3743,6 @@ bool launch_arena(int n, bool timed) {
     g_pending_launch_arena = n;
     g_pending_launch_mode = timed ? survival_core::Mode::Timed : survival_core::Mode::Endless;
     g_pending_launch_chapter.clear();
-    g_pending_results_replay = false;
     g_pending_survival.store(true, std::memory_order_relaxed);
     return true;
 }

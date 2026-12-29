@@ -309,6 +309,22 @@ inline bool should_wait_for_farther_zone(float nearest_pick_dist, bool farther_z
     return nearest_pick_dist < min_dist && farther_zone_busy && alive_enemies > 0;
 }
 
+// Functions of the game, to tell which of them made a call by its return address.
+class CodeRanges {
+public:
+    void add(std::uint32_t begin, std::uint32_t size) { ranges_.push_back({begin, size}); }
+    bool contains(std::uint32_t address) const {
+        for (const auto& [begin, size] : ranges_) {
+            if (address - begin < size) return true;
+        }
+        return false;
+    }
+    bool empty() const { return ranges_.empty(); }
+
+private:
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges_;
+};
+
 // What a Survival run gives to the Story of its save slot.
 struct Rewards {
     int credits = 0;
