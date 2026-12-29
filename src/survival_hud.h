@@ -28,7 +28,7 @@ void reset();  // a new run, or none
 void tick(int ms, int combo);
 
 // What was earned, and the enemy (or 0) that it was earned from. These may be called from hooks.
-void combo_hit(int combo, bool timed, std::uint32_t object, survival_core::EnemyKind kind);
+void combo_hit(int combo, bool timed, bool heals, std::uint32_t object, survival_core::EnemyKind kind);
 void kill(bool timed, std::uint32_t object, survival_core::EnemyKind kind, int brute_credits, bool quick);
 
 // How far down the screen the display reaches, as a part of the screen's height.

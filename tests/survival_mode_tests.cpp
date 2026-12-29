@@ -515,6 +515,17 @@ void test_ipad_scoring_and_credits() {
         require(one.score() == points && survival_core::kill_score(kind) == points, "points per enemy type");
     }
 
+    // On Nightmare combos pay their Credits but no health; the next run is not affected
+    {
+        Scheduler hard;
+        hard.reset(plan, Mode::Endless);
+        hard.set_heals(false);
+        for (int hit = 1; hit <= 50; ++hit) require(hard.record_hit() == 0, "no combo health on Nightmare");
+        require(hard.credits_earned() == 6650 + 5000, "the same Credits on Nightmare");
+        hard.reset(plan, Mode::Endless);
+        require(hard.heals(), "a new run heals until told otherwise");
+    }
+
     // Combo levels: 10/20/30/40/50 hits, once each. Endless pays Credits and health.
     Scheduler sched;
     sched.reset(plan, Mode::Endless);
@@ -1283,9 +1294,11 @@ void test_results_count_up() {
 void test_when_sounds_play() {
     using namespace survival_sounds;
     using List = std::vector<Sound>;
-    require(for_hit(9, false).empty() && for_hit(11, true).empty() && for_hit(51, false).empty(), "an ordinary hit is silent");
-    require(for_hit(10, false) == List{Sound::health, Sound::credits} && for_hit(40, true) == List{Sound::time, Sound::credits}, "a level");
-    require(for_hit(50, false) == List{Sound::health, Sound::credits, Sound::combo_max}, "the last level");
+    require(for_hit(9, false, true).empty() && for_hit(11, true, true).empty() && for_hit(51, false, true).empty(), "an ordinary hit is silent");
+    require(for_hit(10, false, true) == List{Sound::health, Sound::credits} && for_hit(40, true, true) == List{Sound::time, Sound::credits}, "a level");
+    require(for_hit(50, false, true) == List{Sound::health, Sound::credits, Sound::combo_max}, "the last level");
+    require(for_hit(10, false, false) == List{Sound::credits} && for_hit(10, true, false) == List{Sound::time, Sound::credits},
+            "no health sound on Nightmare");
     require(is_loss(10, 0) && is_loss(80, 0) && !is_loss(9, 0) && !is_loss(12, 12) && !is_loss(0, 0), "a lost combo");
     require(alarm_wanted(true, 20000) && alarm_wanted(true, 1) && !alarm_wanted(true, 20001) && !alarm_wanted(true, 0) && !alarm_wanted(false, 5000), "the alarm");
 }

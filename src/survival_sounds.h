@@ -13,11 +13,14 @@ namespace survival_sounds {
 enum class Sound { credits, time, health, combo_lost, combo_max };
 
 // When they play, from GameModeSurvival, HudTime and HudComboCredits (version 1.3.11)
-inline std::vector<Sound> for_hit(int combo, bool timed) {
+inline std::vector<Sound> for_hit(int combo, bool timed, bool heals) {
     const auto& levels = survival_core::Scheduler::kComboLevels;
     for (const auto& level : levels) {
         if (combo != level.hits) continue;
-        std::vector<Sound> out{timed ? Sound::time : Sound::health, Sound::credits};
+        std::vector<Sound> out;
+        if (timed) out.push_back(Sound::time);
+        else if (heals) out.push_back(Sound::health);
+        out.push_back(Sound::credits);
         if (combo == levels.back().hits) out.push_back(Sound::combo_max);
         return out;
     }

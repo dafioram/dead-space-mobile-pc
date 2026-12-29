@@ -22,6 +22,7 @@
 #include "cpu.h"
 #include "custom_map.h"
 #include "devmode.h"
+#include "difficulty.h"
 #include "elf_loader.h"
 #include "game_patches.h"
 #include "guest_util.h"
@@ -414,6 +415,8 @@ u32 g_gw_state_trans_btn_no_ret = 0;
 u32 fn_settings_inst = 0;
 u32 fn_settings_profile_active = 0;
 u32 fn_settings_get_profile = 0;
+u32 fn_settings_get_current_profile = 0;
+u32 fn_save_get_difficulty = 0;
 u32 fn_settings_get_profile_index = 0;
 u32 fn_settings_set_profile_index = 0;
 u32 fn_save_mark_game_start = 0;
@@ -1248,7 +1251,17 @@ void set_item_limit() {
     if (mem::range_mapped(limit, 4)) mem::w32(limit, survival_core::kMaxItemsOnGround);
 }
 
+// The difficulty that GameObjectPlayable::updateAutoHealthRefill goes by.
+bool is_nightmare() {
+    if (!fn_settings_inst || !fn_settings_get_current_profile || !fn_save_get_difficulty) return false;
+    const u32 profile = cpu::call(fn_settings_get_current_profile, {cpu::call(fn_settings_inst, {})});
+    if (profile < kMinValidGuestPtr || !mem::range_mapped(profile, 4) || !mem::r32(profile)) return false;
+    return game::difficulty_from_int(int(cpu::call(fn_save_get_difficulty, {mem::r32(profile)}))) ==
+           game::Difficulty::Nightmare;
+}
+
 // GameObjectPlayable::updateAutoHealthRefill(int ms): in Endless, only combos restore health, as on the iPad.
+// The function itself does nothing on Nightmare.
 void on_health_refill(cpu::Ctx& c) {
     if (!g_active.load(std::memory_order_relaxed)) return;
     {
@@ -1966,13 +1979,13 @@ void add_combo_hit(const char* what, u32 target, int hit_id = survival_core::kNo
         if (combo == level.hits) {
             LOGI("[survival] combo %d hits: +%d credits, %s", combo, level.credits,
                  g_sched.is_timed() ? survival_core::format_time_bonus(level.time_ms).c_str()
-                                    : ("+" + std::to_string(level.health) + " health").c_str());
+                                    : ("+" + std::to_string(g_sched.heals() ? level.health : 0) + " health").c_str());
         }
     }
-    const bool timed = g_sched.is_timed();
+    const bool timed = g_sched.is_timed(), heals = g_sched.heals();
     lk.unlock();
-    survival_hud::combo_hit(combo, timed, target, enemy_kind(target));
-    for (const auto sound : survival_sounds::for_hit(combo, timed)) survival_sounds::play(sound);
+    survival_hud::combo_hit(combo, timed, heals, target, enemy_kind(target));
+    for (const auto sound : survival_sounds::for_hit(combo, timed, heals)) survival_sounds::play(sound);
 }
 
 void record_enemy_death(u32 obj) {
@@ -3283,6 +3296,8 @@ void install() {
     fn_settings_inst = elf::find("_ZN8Settings11getInstanceEv");
     fn_settings_profile_active = elf::find("_ZN8Settings15isProfileActiveEi");
     fn_settings_get_profile = elf::find("_ZNK8Settings10getProfileEi");
+    fn_settings_get_current_profile = elf::find("_ZNK8Settings17getCurrentProfileEv");
+    fn_save_get_difficulty = elf::find("_ZNK8SaveGame13getDifficultyEv");
     fn_settings_get_profile_index = elf::find("_ZNK8Settings15getProfileIndexEv");
     fn_settings_set_profile_index = elf::find("_ZN8Settings15setProfileIndexEi");
     fn_save_has_completed = elf::find("_ZNK8SaveGame20hasGameBeenCompletedEv");
@@ -3941,8 +3956,13 @@ void game_frame(u32 world, u32 player) {
     }
     if (need_starter_kit) {
         const bool granted_cutter = apply_starter_kit(player);
-        LOGI("[survival] initialized Survival loadout (profile_carryover=%d starter_cutter_granted=%d, health/stasis full)",
-             g_used_profile_loadout ? 1 : 0, granted_cutter ? 1 : 0);
+        const bool nightmare = is_nightmare();
+        {
+            std::lock_guard lk(g_mu);
+            g_sched.set_heals(!nightmare);
+        }
+        LOGI("[survival] initialized Survival loadout (profile_carryover=%d starter_cutter_granted=%d, health/stasis full%s)",
+             g_used_profile_loadout ? 1 : 0, granted_cutter ? 1 : 0, nightmare ? "; Nightmare: nothing heals" : "");
     }
 
     // Do not advance survival timers or spawn enemies while paused or menus are open.

@@ -1623,6 +1623,7 @@ public:
         combo_ = 0;
         combo_timer_ms_ = 0;
         last_combo_hit_id_ = kNoHitId;
+        heals_ = true;
         bonus_credits_ = 0;
         last_credits_bonus_ = 0;
         credits_flash_ms_ = 0;
@@ -1755,7 +1756,7 @@ public:
         for (const ComboLevel& level : kComboLevels) {
             if (combo_ != level.hits) continue;
             award_credits(level.credits);
-            if (mode_ != Mode::Timed) return level.health;
+            if (mode_ != Mode::Timed) return heals_ ? level.health : 0;
             award_time(level.time_ms);
         }
         return 0;
@@ -1834,6 +1835,9 @@ public:
     int best_combo() const { return best_combo_; }
     int combo() const { return combo_; }
     int combo_ms_left() const { return combo_timer_ms_; }
+    // Nothing restores health in a run from a Nightmare slot, as in its Story.
+    void set_heals(bool heals) { heals_ = heals; }
+    bool heals() const { return heals_; }
     // Combo and Brute Credits plus a tenth of the score.
     int credits_earned() const { return bonus_credits_ + score() / kScorePerCredit; }
     int last_credits_bonus() const { return credits_flash_ms_ > 0 ? last_credits_bonus_ : 0; }
@@ -1898,6 +1902,7 @@ private:
     int combo_ = 0;
     int combo_timer_ms_ = 0;
     int last_combo_hit_id_ = kNoHitId;
+    bool heals_ = true;
     int bonus_credits_ = 0;
     int last_credits_bonus_ = 0;
     int credits_flash_ms_ = 0;

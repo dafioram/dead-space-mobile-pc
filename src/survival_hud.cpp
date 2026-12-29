@@ -312,7 +312,7 @@ void tick(int ms, int combo) {
     g_display.tick(ms, combo);
 }
 
-void combo_hit(int combo, bool timed, u32 object, EnemyKind kind) {
+void combo_hit(int combo, bool timed, bool heals, u32 object, EnemyKind kind) {
     std::lock_guard lk(g_mu);
     g_display.hit(combo);
     const int level = level_at(combo);
@@ -320,7 +320,7 @@ void combo_hit(int combo, bool timed, u32 object, EnemyKind kind) {
     const auto& reward = Combo::kComboLevels[std::size_t(level)];
     Point at;
     if (timed) add_time(g_display, reward.time_ms, object, kind);
-    else if (place_of(object, at)) g_display.add_float("+hp", health_style(level), at);
+    else if (heals && place_of(object, at)) g_display.add_float("+hp", health_style(level), at);
     g_display.credits_added(reward.credits, credits_color(level));
 }
 

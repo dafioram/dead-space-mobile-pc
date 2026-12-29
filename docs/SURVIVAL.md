@@ -14,8 +14,8 @@ port adds the rest and needs the imported iPad files for the arenas, the art and
 | Combo | Counts hits, ends after 6 seconds without one, pays at 10, 20, 30, 40 and 50 hits |
 | Points, time and Credits for kills | A Brute killed within a minute pays more |
 | Health in Endless | Only from combos: 5, 15, 25, 35 and 100. No slow refill |
-| Health in 5 Minutes to Kill | The slow refill of Story, 5 seconds after the last hit. Combos pay time instead of health |
-| Drops | Ammo and Power Nodes, never Credits. The chance of a drop is that of Story |
+| Health in 5 Minutes to Kill | The slow refill of Story (not on Nightmare), 5 seconds after the last hit. Combos pay time instead of health |
+| Drops | Ammo and Power Nodes, never Credits. On Normal just as often as on the iPad |
 | Bodies | Gone after 2 seconds (Story: 10) |
 | On the screen | Clock, combo with the time it has left, Credits and time as they are earned, "+hp" and added seconds at the enemy |
 | Sounds | Bonuses, a lost combo, 50 hits, the last 20 seconds, the results page ([below](#sounds)) |
@@ -27,9 +27,12 @@ port adds the rest and needs the imported iPad files for the arenas, the art and
 
 | Feature | iPad | The port |
 |---|---|---|
+| Difficulty | Always Normal | That of the slot. It sets the damage taken, the drops and how fast Stasis recharges |
+| Health in a run from a Nightmare slot | As in any run | Nothing restores it, as in Story. Combos still pay their Credits |
 | Items on the ground | 4; then the oldest goes | 10, as the oldest may be a Power Node |
 | Power Nodes from Brutes | Lost with the run | Kept for the Story of the slot |
 | Leaving a run with Quit or Restart | Its Credits are lost | They are kept |
+| Story after a run | The Credits are added without a word | The same, with a message at the top of the screen |
 | Starter kit of an empty slot | No Kinesis | With Kinesis |
 | Where enemies appear | Can be right beside the player | At least 7 m away where the arena allows it |
 | Wave, kills, score and Credits in a line, and wave messages | None | With `survival_show_stats = 1` in `port_settings.ini`; off by default |
@@ -56,7 +59,8 @@ the port's.
 
 Below 10 hits the number is light blue. It beats three times when a level is reached, and all the time from 50 hits on.
 
-Drops of ordinary enemies, from the game's own numbers: 70% on Easy, 60% on Normal, 33% on Hard and Nightmare. In Story,
+Drops of ordinary enemies, from the game's own numbers: 70% on Easy, 60% on Normal, 33% on Hard and Nightmare
+(the iPad always uses Normal in Survival). In Story,
 34% to 40% of these are Credits; in Survival they are ammo.
 
 ## Sounds
@@ -109,3 +113,15 @@ Everywhere else the answer is Story, because what would follow is missing or don
 
 `GameWorld::restartLevel` and `restartCheckpoint` only put the objects of the level back. The run would go on with its old time and with spawn
 points that are gone, which crashes. In Survival, `LayerGameWorld::onFadeOutFinished` therefore loads the arena again for both.
+
+### Difficulty
+
+In Survival, the iPad's `GameObjectPlayable::FromSerialized` sets the difficulty to Normal (`SaveGame::SetDifficulty(0)`). The Android game
+still does so where it takes the run for Survival. It is not told that here, so the slot's difficulty stays. On Nightmare,
+`updateAutoHealthRefill` does nothing by itself, and `Scheduler::set_heals` turns off the health for combos.
+
+### Credits for Story
+
+The iPad keeps the Credits of finished runs in the slot's Survival file, adds them to the inventory when Story loads
+(`FromSerialized`) and clears them when Story saves (`ToSerialized`). The port does the same. The run's Credits are its combo and Brute
+bonuses plus a tenth of the total score, in which each hit of the best combo counts 1,000 points.
