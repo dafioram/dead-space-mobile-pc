@@ -51,6 +51,7 @@
 #include "survival_mode.h"
 #include "survival_mode_core.h"
 #include "unlock_hard.h"
+#include "weapon_cooldowns.h"
 
 namespace patches {
 
@@ -1834,6 +1835,7 @@ void install() {
     attack_range::install();
     if (!floor_step::install()) LOGW("floor steps: unrecognized game code; steps and slopes can hold the player up at high frame rates");
     kinesis_hold::install();
+    if (!weapon_cooldowns::install()) LOGW("weapon cooldowns: unrecognized game code; all guns share one cooldown");
     if (!ripper_blade::install()) LOGW("ripper blade: unrecognized game code; a body can push the blade through the floor");
     if (!subtitle_defaults::install()) LOGW("subtitle defaults: unrecognized game code; defaults unchanged");
     if (native_audio::requested()) {
