@@ -1879,7 +1879,7 @@ void install() {
     if (!floor_step::install()) LOGW("floor steps: unrecognized game code; steps and slopes can hold the player up at high frame rates");
     kinesis_hold::install();
     if (!weapon_cooldowns::install()) LOGW("weapon cooldowns: unrecognized game code; all guns share one cooldown");
-    if (!fire_mode_switch::install()) LOGW("fire modes: unrecognized game code; the Ripper ignores Alt Fire while it is switching");
+    if (!fire_mode_switch::install()) LOGW("fire modes: unrecognized game code; the Ripper ignores Alt Fire while it is switching, and a shot skips the switch");
     if (!ripper_blade::install()) LOGW("ripper blade: unrecognized game code; a body can push the blade through the floor");
     if (!subtitle_defaults::install()) LOGW("subtitle defaults: unrecognized game code; defaults unchanged");
     if (native_audio::requested()) {
