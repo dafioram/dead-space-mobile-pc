@@ -85,15 +85,15 @@ There is one page: the map fills the window, and everything else is in its corne
 - **Size:** the corners are always the window's (`page_for` in `companion_state.h`). The large page is at least 1200x1000
   units, the small one 540x360.
 - **The small page** is used in windows less than 720 pixels wide or 600 high, times the display's text size (150% is
-  1080x900). It has the numbers in a column on the left, and below the map the objective, or Survival's time, wave,
-  kills and score.
+  1080x900). It has the numbers in a column on the left, down to Credits and Power Nodes (in Survival the Credits of the
+  run), and below the map the objective, or Survival's time, wave, kills and score.
 - **The map's place** is between the columns. A whole Story level that is much wider than high goes between the
   objective and the weapons instead, over nearly the full width.
 
 - **Oxygen** is a grey infinity sign while there is air. While it is used up or refills, it is the time left, with the
   distance to the nearest station.
 - **Other weapons** have one number, clip and extra ammo together: amber below half a clip, red at zero.
-- **Left out of the small page:** the weapons that are not in hand, Credits, Power Nodes, the best total and the next bonus.
+- **Left out of the small page:** the weapons that are not in hand, the best total and the next bonus.
 
 ## RIG button
 

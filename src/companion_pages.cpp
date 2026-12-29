@@ -302,13 +302,24 @@ void small_page(Canvas& c, const State& s, const MapOptions& o, const Page& page
     c.rect(0, foot, w, 1.2f, kLine);
     if (has_map(s) && enemies_hidden(s, o)) c.text(right, foot - 8, 15, kEnemiesHidden, kDim, Align::right);
 
-    c.text(12, 38, 32, number(s.health), number_color(s.health, s.health_max));
-    c.text(12, 57, 16, "Health", kDim);
-    c.text(12, 100, 32, std::to_string(s.stasis), s.stasis ? kBright : kAmber);
-    stasis_line(c, 40, 96, 40, s);
-    c.text(12, 119, 16, "Stasis", kDim);
-    oxygen(c, s, 12, 162, 32, Align::left);
-    c.text(12, 181, 16, "Oxygen", oxygen_label(s));
+    // Evenly down to the weapon: Health, Stasis, oxygen, then the run's Credits or those of the Story and its Power Nodes.
+    const float rows = v.active ? 4 : 5, pitch = std::min(62.0f, (foot - 84) / rows), size = std::min(32.0f, pitch * 0.62f);
+    const auto at = [&](int row) { return 6 + size + pitch * float(row); };
+    const auto label = [&](int row, const char* text, Color color) { c.text(12, at(row) + size * 0.55f, size * 0.5f, text, color); };
+    const auto amount = [&](int row, int value, const char* text) {
+        const std::string digits = with_thousands(value);
+        c.text(12, at(row), fitting(c, size, digits, kSmallLeftW - 18), digits, kBright);
+        label(row, text, kDim);
+    };
+    c.text(12, at(0), size, number(s.health), number_color(s.health, s.health_max));
+    label(0, "Health", kDim);
+    c.text(12, at(1), size, std::to_string(s.stasis), s.stasis ? kBright : kAmber);
+    stasis_line(c, 40, at(1) - 4, 40, s);
+    label(1, "Stasis", kDim);
+    oxygen(c, s, 12, at(2), size, Align::left);
+    label(2, "Oxygen", oxygen_label(s));
+    amount(3, v.active ? v.credits : s.credits, "Credits");
+    if (!v.active) amount(4, s.nodes, "Power Nodes");
     if (s.current_weapon >= 0) {
         const WeaponState& weapon = s.weapons[std::size_t(s.current_weapon)];
         const std::string clip = std::to_string(weapon.clip), more = extra_text(weapon.reserve);
