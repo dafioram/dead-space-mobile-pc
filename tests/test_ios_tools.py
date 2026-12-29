@@ -780,9 +780,13 @@ class TestDevSession(unittest.TestCase):
                     f.write("ready\n")
                 while not stop_evt.is_set():
                     if os.path.exists(cmd_path):
-                        with open(cmd_path, "r", encoding="utf-8") as f:
-                            lines = [l.strip() for l in f if l.strip()]
-                        os.remove(cmd_path)
+                        try:
+                            with open(cmd_path, "r", encoding="utf-8") as f:
+                                lines = [l.strip() for l in f if l.strip()]
+                            os.remove(cmd_path)
+                        except PermissionError:  # Windows can keep a new file locked for a moment: try again
+                            time.sleep(0.01)
+                            continue
                         out_lines = []
                         for line in lines:
                             received.append(line)
