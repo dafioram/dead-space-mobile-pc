@@ -3358,9 +3358,12 @@ void install() {
     //   player while the Waterworks Brute jumps down and roars.
     // - GameMode::isMode, which only Hud calls: Restart in the pause menu asks once and starts the arena again, without the
     //   choice of checkpoint or chapter, and Restart and Quit ask with the texts for Survival.
+    // - GameObject::pickRandomCreditsPickup finds none: what would have been Credits, which are lost with the run, is
+    //   ammo instead.
     for (const auto& sym : elf::g_game.symbols) {
         if (sym.size == 0) continue;
         if (sym.name == "_ZN8GameMode6isModeENS_12GameModeTypeE.clone.3" ||
+            sym.name == "_ZNK10GameObject23pickRandomCreditsPickupEv" ||
             sym.name == "_ZN2ai24ActionIntroSequenceBrute5startEv" ||
             sym.name == "_ZN2ai24ActionIntroSequenceBrute17onAnimWindowStartERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP12AnimPlayer3D" ||
             sym.name == "_ZN2ai24ActionIntroSequenceBrute15onAnimWindowEndERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP12AnimPlayer3D" ||
