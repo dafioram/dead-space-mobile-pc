@@ -2,6 +2,8 @@
 // pure-C++ EA-XAS1 decoding (sps_decode.h) and multi-voice SDL2 mixing (audio_mixer.h).
 #pragma once
 
+#include <string>
+
 namespace native_audio {
 
 void set_requested(bool on);
@@ -31,6 +33,9 @@ bool has_fsb_clip(const char* ref);
 int play_fsb_clip(const char* ref, bool loop = false, int mode = 0, float x = 0.0f, float y = 0.0f, float z = 0.0f,
                   float min_range = 5.0f, float max_range = 30.0f);
 void stop_handle(int handle);
+// Plays a clip of the bank in this file, which is not one of the game's own, at a part of the Sound FX volume. Returns the
+// handle, or -1 if there is no such clip or this player is not used.
+int play_bank_clip(const std::string& bank_file, const std::string& clip, bool loop, float volume);
 
 // Stops mixing and closes the host SDL2 audio device cleanly.
 void shutdown();

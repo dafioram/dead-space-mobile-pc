@@ -36,6 +36,7 @@
 #include "survival_hud.h"
 #include "survival_mode_core.h"
 #include "survival_save.h"
+#include "survival_sounds.h"
 
 namespace survival {
 
@@ -318,6 +319,10 @@ std::string g_pending_launch_chapter;
 std::string g_pending_chapter_level;
 std::string g_active_chapter_level;
 u32 g_layer_game_world = 0;
+survival_core::ResultsCount g_results_count;  // (this and the next two: game thread only)
+u32 g_results_layout = 0;
+u32 g_results_last_ticks = 0;
+std::atomic<bool> g_results_skip{false};  // a click or key while it counts: show the rest at once
 survival_core::RunEndWatch g_run_end;  // (this and the next two: game thread only)
 u32 g_run_end_last_ticks = 0;
 bool g_run_end_page_forced = false;
@@ -725,7 +730,7 @@ u32 get_sublayout_layout(u32 sublayout_entity) {
 
 void set_layout_mutable_text(u32 layout, const char* entity_name, const std::string& text) {
     if (!fn_layout_set_mutable_text || layout < kMinValidGuestPtr) return;
-    cpu::call(fn_layout_set_mutable_text, {layout, alloc_guest_wide_cstr(entity_name), guest::wstring(text)});
+    cpu::call(fn_layout_set_mutable_text, {layout, alloc_guest_wide_cstr(entity_name), guest::temp_wstring(text)});
 }
 
 void set_layout_entity_vis(u32 layout, const char* entity_name, bool visible) {
@@ -1488,29 +1493,35 @@ void populate_survival_results_layout(u32 results_layout, bool is_timed) {
                                   ? std::max(int(elapsed_ms / 1000u), get_best_time_sec(slot, arena_num))
                                   : int(elapsed_ms / 1000u);
 
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SLASHERS1", std::to_string(kb.slashers));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SLASHERS2", std::to_string(kb.uber_slashers));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_LURKERS1", std::to_string(kb.lurkers));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_LURKERS2", std::to_string(kb.uber_lurkers));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_EXPLODERS1", std::to_string(kb.exploders));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_EXPLODERS2", std::to_string(kb.uber_exploders));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_PREGNANTS1", std::to_string(kb.pregnants));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_PREGNANTS2", std::to_string(kb.uber_pregnants));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SWARMS1", std::to_string(kb.swarms));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SWARMS2", std::to_string(kb.uber_swarms));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_BRUTES1", std::to_string(kb.brutes));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_BRUTES2", std::to_string(kb.uber_brutes));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_LIMB_BONUS", std::to_string(limbs));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_COMBO1", std::to_string(run_combo));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_COMBO2", std::to_string(best_combo));
+    using Format = survival_core::ResultsCount::Format;
+    std::vector<survival_core::ResultsCount::Line> lines{
+        {"TEXT_AMOUNT_SLASHERS1", kb.slashers},
+        {"TEXT_AMOUNT_SLASHERS2", kb.uber_slashers},
+        {"TEXT_AMOUNT_LURKERS1", kb.lurkers},
+        {"TEXT_AMOUNT_LURKERS2", kb.uber_lurkers},
+        {"TEXT_AMOUNT_EXPLODERS1", kb.exploders},
+        {"TEXT_AMOUNT_EXPLODERS2", kb.uber_exploders},
+        {"TEXT_AMOUNT_PREGNANTS1", kb.pregnants},
+        {"TEXT_AMOUNT_PREGNANTS2", kb.uber_pregnants},
+        {"TEXT_AMOUNT_SWARMS1", kb.swarms},
+        {"TEXT_AMOUNT_SWARMS2", 0, true, Format::none},  // there is no uber Swarm
+        {"TEXT_AMOUNT_BRUTES1", kb.brutes},
+        {"TEXT_AMOUNT_BRUTES2", kb.uber_brutes},
+        {"TEXT_AMOUNT_LIMB_BONUS", limbs},
+        {"TEXT_AMOUNT_COMBO1", run_combo},
+        {"TEXT_AMOUNT_COMBO2", best_combo, false},
+    };
     if (!is_timed) {
-        set_layout_mutable_text(results_layout, "TEXT_AMOUNT_TIME1", survival_core::format_time(elapsed_ms));
-        set_layout_mutable_text(results_layout, "TEXT_AMOUNT_TIME2",
-                                survival_core::format_time(u64(best_time_sec) * 1000u));
+        lines.push_back({"TEXT_AMOUNT_TIME1", std::int64_t(elapsed_ms), true, Format::time});
+        lines.push_back({"TEXT_AMOUNT_TIME2", std::int64_t(best_time_sec) * 1000, false, Format::time});
     }
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_TOTAL1", std::to_string(run_score));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_TOTAL2", std::to_string(best_score));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_CREDITS1", std::to_string(credits));
+    lines.push_back({"TEXT_AMOUNT_TOTAL1", run_score});
+    lines.push_back({"TEXT_AMOUNT_TOTAL2", best_score, false});
+    lines.push_back({"TEXT_AMOUNT_CREDITS1", credits});
+    for (const auto& line : lines) set_layout_mutable_text(results_layout, line.entity, "");
+    g_results_layout = results_layout;
+    g_results_skip.store(false, std::memory_order_relaxed);
+    g_results_count.start(std::move(lines));
 }
 
 void on_layout_data_get_layout(cpu::Ctx& c) {
@@ -1697,6 +1708,8 @@ void on_main_menu_init_widgets(cpu::Ctx& c) {
 
     // When returning to the main menu from Survival or Chapter Replay, clear non-story flags
     // and restore SaveGame::m_isChapterReplay to 0 so Story Mode resumes normally.
+    survival_sounds::stop();
+    g_results_count.stop();
     g_results_freeze.store(false, std::memory_order_relaxed);
     g_layer_game_world = 0;
     reset_story_reward_state(true);
@@ -1959,6 +1972,7 @@ void add_combo_hit(const char* what, u32 target, int hit_id = survival_core::kNo
     const bool timed = g_sched.is_timed();
     lk.unlock();
     survival_hud::combo_hit(combo, timed, target, enemy_kind(target));
+    for (const auto sound : survival_sounds::for_hit(combo, timed)) survival_sounds::play(sound);
 }
 
 void record_enemy_death(u32 obj) {
@@ -2001,8 +2015,10 @@ void record_enemy_death(u32 obj) {
         limbs_now = g_sched.limb_dismemberments();
     }
     if (counts) {
-        survival_hud::kill(timed, obj, kind, survival_core::Scheduler::brute_credits(kind, alive_ms),
-                           alive_ms < survival_core::Scheduler::kBruteQuickKillMs);
+        const int brute_credits = survival_core::Scheduler::brute_credits(kind, alive_ms);
+        survival_hud::kill(timed, obj, kind, brute_credits, alive_ms < survival_core::Scheduler::kBruteQuickKillMs);
+        if (timed) survival_sounds::play(survival_sounds::Sound::time);
+        if (brute_credits > 0) survival_sounds::play(survival_sounds::Sound::credits);
     }
     if (kills_now <= 5) {
         LOGI("[survival] kill #%d (type=0x%x brute=%d score=%d credits=%d best_combo=%d limbs=%d)", kills_now,
@@ -2386,6 +2402,24 @@ void watch_run_end(u32 player) {
         mem::w32(layer + kGameWorldEndScreenFadeOffset, kOne);
         cpu::call(fn_wh_set_alpha, {layer + kGameWorldEndScreenOffset, kOne});
     }
+}
+
+void tick_results_page() {
+    const u32 now = SDL_GetTicks();
+    const int ms = int(std::min(now - std::exchange(g_results_last_ticks, now), 100u));
+    const u32 layer = g_layer_game_world;
+    const u32 state = layer >= kMinValidGuestPtr && mem::range_mapped(layer + kGameWorldStateOffset, 4)
+                          ? mem::r32(layer + kGameWorldStateOffset) : 0u;
+    if (state != static_cast<u32>(GameWorldState::SurvivalResults)) {
+        if (state != static_cast<u32>(GameWorldState::EndScreenFadeIn)) g_results_count.stop();  // the page is left
+        survival_sounds::counting(false);
+        g_results_skip.store(false, std::memory_order_relaxed);  // still shooting
+        return;
+    }
+    const auto show = [](const auto& line) { set_layout_mutable_text(g_results_layout, line.entity, line.text); };
+    const bool skip = g_results_skip.exchange(false, std::memory_order_relaxed);
+    if (skip ? g_results_count.finish(show) : g_results_count.tick(ms, show)) survival_sounds::play(survival_sounds::Sound::credits);
+    survival_sounds::counting(g_results_count.counting());
 }
 
 void on_chase_can_use_direct_path(cpu::Ctx& c) {
@@ -3122,6 +3156,7 @@ void trigger_chapter_load_now(const std::string& level_id) {
 void init(const std::string& ios_assets_dir) {
     std::lock_guard lk(g_mu);
     g_ios_assets_dir = ios_assets_dir;
+    survival_sounds::init(ios_assets_dir);
     g_arena_present = {};
     g_arena_count = 0;
     g_ipad_level_index_path.clear();
@@ -3689,6 +3724,8 @@ void append_map_listings(std::vector<std::string>& filenames) {
 
 void on_level_load(const std::string& level_id) {
     survival_hud::reset();
+    survival_sounds::stop();
+    g_results_count.stop();
     g_main_menu = 0;
     clear_custom_menu_widgets();
     g_active_select_state = MainMenuState::MainMenu;
@@ -3877,7 +3914,11 @@ void game_frame(u32 world, u32 player) {
         return;
     }
     watch_run_end(player);
-    if (g_results_freeze.load(std::memory_order_relaxed)) return;
+    tick_results_page();
+    if (g_results_freeze.load(std::memory_order_relaxed)) {
+        survival_sounds::alarm(false);
+        return;
+    }
     if (!world || !player) return;
 
     apply_survival_update_range(true);
@@ -3957,8 +3998,11 @@ void game_frame(u32 world, u32 player) {
     {
         std::lock_guard lk(g_mu);
         const bool was_finished = g_sched.is_finished();
+        const int combo_before = g_sched.combo();
         g_sched.tick(dt_ms, alive_enemies, brute_alive, max_normal, max_with_brute, due_waves);
         survival_hud::tick(std::min(dt_ms, survival_core::Scheduler::kMaxTickMs), g_sched.combo());
+        if (survival_sounds::is_loss(combo_before, g_sched.combo())) survival_sounds::play(survival_sounds::Sound::combo_lost);
+        survival_sounds::alarm(survival_sounds::alarm_wanted(g_sched.is_timed(), g_sched.display_clock_ms()));
         if (!was_finished && g_sched.is_finished()) {
             save_personal_bests_locked();
             bank_survival_rewards_locked();
@@ -4140,6 +4184,9 @@ void game_frame(u32 world, u32 player) {
 }
 
 bool event(const SDL_Event& e) {
+    if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_CONTROLLERBUTTONDOWN || (e.type == SDL_KEYDOWN && !e.key.repeat)) {
+        g_results_skip.store(true, std::memory_order_relaxed);
+    }
     // Handle Escape -> Back while on native UI_PLAY / Survival Select / Chapter Select screens.
     if (g_on_custom_menu.load(std::memory_order_relaxed) && e.type == SDL_KEYDOWN && !e.key.repeat &&
         e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {

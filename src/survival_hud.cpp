@@ -35,7 +35,6 @@ constexpr u32 kAlphaBlend = 0x40;
 constexpr u32 kAlignCenter = 1, kAlignMiddle = 2;
 constexpr u32 kDrawAll = 0xff;
 constexpr u32 kMinPointer = 0x1000;
-constexpr std::size_t kMaxText = 24;
 // The lowest line of the display is the word "Credits", which ends here in the layout's units (of 320 for the screen).
 constexpr float kBottom = 66.0f, kLayoutHeight = 320.0f;
 
@@ -71,17 +70,6 @@ u32 bits(float v) {
 
 // The game's color order is 0xAABBGGRR.
 u32 game_color(u32 argb) { return (argb & 0xff00ff00u) | (argb >> 16 & 0xffu) | (argb & 0xffu) << 16; }
-
-// One string object of the game, used again for every text. The game copies what it keeps.
-u32 text_object(std::string_view text) {
-    static const u32 object = guest::wstring(std::string(kMaxText, ' '));
-    if (!object) return 0;
-    const u32 begin = mem::r32(object), n = u32(std::min(text.size(), kMaxText));
-    for (u32 i = 0; i < n; ++i) mem::w16(begin + i * 2, u16(u8(text[i])));
-    mem::w16(begin + n * 2, 0);
-    mem::w32(object + 4, begin + n * 2);
-    return object;
-}
 
 u32 name_text(const char* name) {
     const std::size_t n = std::strlen(name);
@@ -155,7 +143,7 @@ void scale(u32 at, float by) {
 void set_text(u32 layout, TextEntity& entity, const std::string& text) {
     if (entity.shown == text) return;
     if (!entity.at) entity.at = name_text(entity.name);  // lives as long as the program does
-    cpu::call(fn.set_text, {layout, entity.at, text_object(text)});
+    cpu::call(fn.set_text, {layout, entity.at, guest::temp_wstring(text)});
     entity.shown = text;
 }
 
@@ -265,7 +253,7 @@ void on_render_subtitle(cpu::Ctx& c) {
         cpu::call(fn.set_blending, {graphics, kAlphaBlend});
         use_font(graphics, f.style.size);
         cpu::call(fn.set_color, {graphics, game_color(f.style.color)});
-        cpu::call(fn.draw_string, {graphics, text_object(f.text), bits(x * to_x), bits(y * to_y - f.rise), align});
+        cpu::call(fn.draw_string, {graphics, guest::temp_wstring(f.text), bits(x * to_x), bits(y * to_y - f.rise), align});
         cpu::call(fn.pop_appearance, {graphics});
     }
 }

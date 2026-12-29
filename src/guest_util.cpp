@@ -29,6 +29,17 @@ u32 wstring(const std::string& ascii) {
     return s;
 }
 
+u32 temp_wstring(const std::string& ascii) {
+    constexpr size_t kMost = 64;
+    static u32 object = 0;
+    if (!object) object = wstring(std::string(kMost, ' '));
+    if (!object || ascii.size() > kMost) return wstring(ascii);
+    const u32 begin = mem::r32(object);
+    for (size_t i = 0; i <= ascii.size(); i++) mem::w16(begin + u32(2 * i), u16(u8(ascii.c_str()[i])));
+    mem::w32(object + 4, begin + u32(2 * ascii.size()));  // the end
+    return object;
+}
+
 u32 vcall(u32 obj, u32 slot, std::initializer_list<u32> extra) {
     std::vector<u32> args{obj};
     args.insert(args.end(), extra.begin(), extra.end());

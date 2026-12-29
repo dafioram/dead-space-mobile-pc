@@ -14,6 +14,7 @@
 #include "level_index.h"
 #include "sbin.h"
 #include "survival_mode_core.h"
+#include "survival_sounds.h"
 
 namespace {
 
@@ -1236,6 +1237,59 @@ void test_code_ranges() {
             "and nothing beside or between them");
 }
 
+void test_results_count_up() {
+    using Count = survival_core::ResultsCount;
+    using Format = Count::Format;
+    std::vector<std::pair<std::string, std::string>> seen;
+    const auto show = [&](const Count::Line& line) { seen.emplace_back(line.entity, line.text); };
+    const auto lines = [] {
+        return std::vector<Count::Line>{{"kills", 30}, {"none", 0}, {"few", 2}, {"swarms", 0, true, Format::none},
+                                        {"best", 5000, false}, {"time", 90000, true, Format::time}};
+    };
+    Count c;
+    require(!c.running() && !c.tick(16, show) && !c.finish(show) && seen.empty(), "nothing to count");
+    c.start(lines());
+    require(c.running() && !c.counting() && !c.tick(999, show) && !c.counting(), "a second of rest");
+    require(!c.tick(1, show) && c.counting() && seen.empty(), "then it starts");
+    c.tick(1500, show);
+    require(seen.back() == std::pair<std::string, std::string>("kills", "15"), "half of the time, half of the number");
+    c.tick(1500, show);
+    require(seen.back().second == "30", "each number takes three seconds");
+    c.tick(16, show);
+    require(seen.back() == std::pair<std::string, std::string>("none", "0"), "a zero is there at once");
+    c.tick(299, show);
+    require(seen.back() == std::pair<std::string, std::string>("few", "0"), "small numbers count slowly,");
+    c.tick(2, show);
+    require(seen.back().second == "1", "one in 300 ms");
+    c.tick(300, show);
+    c.tick(16, show);
+    require(seen.back() == std::pair<std::string, std::string>("swarms", "----"), "a line without a number");
+    c.tick(16, show);
+    require(seen.back() == std::pair<std::string, std::string>("best", "5000"), "a best result is there at once");
+    c.tick(1000, show);
+    require(seen.back() == std::pair<std::string, std::string>("time", "00:30"), "a time counts up as a time");
+    require(c.tick(5000, show) && seen.back().second == "01:30" && !c.running() && !c.counting(), "the last one ends it");
+    require(!c.tick(16, show) && !c.finish(show), "once");
+
+    seen.clear();
+    c.start(lines());
+    require(c.finish(show) && seen.size() == 6 && seen[0].second == "30" && seen[5].second == "01:30" && !c.running(), "a click shows all");
+    c.start(lines());
+    c.tick(1000, show);
+    c.stop();
+    require(!c.running() && !c.counting() && !c.finish(show), "leaving the page ends it");
+}
+
+void test_when_sounds_play() {
+    using namespace survival_sounds;
+    using List = std::vector<Sound>;
+    require(for_hit(9, false).empty() && for_hit(11, true).empty() && for_hit(51, false).empty(), "an ordinary hit is silent");
+    require(for_hit(10, false) == List{Sound::health, Sound::credits} && for_hit(40, true) == List{Sound::time, Sound::credits}, "a level");
+    require(for_hit(50, false) == List{Sound::health, Sound::credits, Sound::combo_max}, "the last level");
+    require(is_loss(10, 0) && is_loss(80, 0) && !is_loss(9, 0) && !is_loss(12, 12) && !is_loss(0, 0), "a lost combo");
+    require(alarm_wanted(true, 20000) && alarm_wanted(true, 1) && !alarm_wanted(true, 20001) && !alarm_wanted(true, 0) && !alarm_wanted(false, 5000), "the alarm");
+}
+
 }  // namespace
 
 int main() {
@@ -1255,6 +1309,8 @@ int main() {
     test_survival_ai_pathing_and_spawn_helpers();
     test_run_end_watch();
     test_code_ranges();
+    test_results_count_up();
+    test_when_sounds_play();
     test_retail_select_layouts_and_results_stats();
     test_android_select_art_fallback();
     std::cout << "survival_mode_tests passed\n";

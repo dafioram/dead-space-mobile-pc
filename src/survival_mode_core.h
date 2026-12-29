@@ -600,6 +600,77 @@ inline std::string format_time(std::uint64_t elapsed_ms) {
     return buf;
 }
 
+// The numbers of the results page, which count up one after another (iPad EndlessSurvivalResults and TimedSurvivalResults).
+class ResultsCount {
+public:
+    static constexpr int kWaitMs = 1000;   // before the first
+    static constexpr int kCountMs = 3000;  // for each, or less: the slowest is one in 300 ms
+    static constexpr double kSlowest = 1.0 / 300.0;
+    enum class Format { number, time, none };
+    struct Line {
+        const char* entity;
+        std::int64_t value;  // milliseconds for a time
+        bool counts = true;  // the best results are there at once
+        Format format = Format::number;
+        std::string text{};
+    };
+
+    void start(std::vector<Line> lines) {
+        *this = {};
+        lines_ = std::move(lines);
+        running_ = !lines_.empty();
+    }
+    void stop() { running_ = false; }
+    bool running() const { return running_; }
+    bool counting() const { return running_ && started_; }  // the sound goes on
+
+    // `show` gets each line whose text is new. True when the last one is done.
+    template <class Show>
+    bool tick(int ms, Show&& show) {
+        if (!running_ || ms <= 0) return false;
+        if (!started_) {
+            waited_ += ms;
+            started_ = waited_ >= kWaitMs;
+            return false;
+        }
+        Line& line = lines_[at_];
+        const double target = double(line.value), rate = std::max(target / kCountMs, kSlowest);
+        shown_ = line.counts ? std::min(target, shown_ + rate * ms) : target;
+        const bool reached = shown_ >= target;
+        put(line, reached ? line.value : std::int64_t(shown_), show);
+        return reached && next();
+    }
+    template <class Show>
+    bool finish(Show&& show) {
+        if (!running_) return false;
+        do put(lines_[at_], lines_[at_].value, show);
+        while (!next());
+        return true;
+    }
+
+private:
+    template <class Show>
+    static void put(Line& line, std::int64_t value, Show&& show) {
+        std::string text = line.format == Format::none   ? "----"
+                           : line.format == Format::time ? format_time(std::uint64_t(value))
+                                                         : std::to_string(value);
+        if (text == line.text) return;
+        line.text = std::move(text);
+        show(line);
+    }
+    bool next() {
+        shown_ = 0;
+        running_ = ++at_ < lines_.size();
+        return !running_;
+    }
+
+    std::vector<Line> lines_;
+    std::size_t at_ = 0;
+    int waited_ = 0;
+    double shown_ = 0;
+    bool running_ = false, started_ = false;
+};
+
 // Best results are kept for each save slot, 0 to 2 (survival_save.h). v1.4 had one set for all slots in port_settings.ini,
 // under keys without a slot; those are no longer read.
 constexpr int kSaveSlots = 3;
