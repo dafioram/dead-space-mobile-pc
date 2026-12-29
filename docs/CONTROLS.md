@@ -32,12 +32,13 @@ startup or controller hotplug.
 ## Options menu and `port_settings.ini`
 
 The **Options menu** (title screen or pause menu) has six pages, named in its header. Click the arrows
-at the sides of the window or beside `//Options`, or press `Page Up` / `Page Down` (`LB` / `RB` on a
-controller), to turn pages; turning a page with the keyboard highlights its first row. The same keys
-turn pages on **Survival Select** and **Chapter Select**, where Left / Right past the last card also
-does. In Options, Up / Down move by rows, Left / Right change the highlighted row's value (hold to
-repeat) and never turn the page; on the bottom buttons they move between them. Confirm (`Enter` /
-`Space` / `A`) picks a row's next value, or starts a rebind or reset. The last three pages are added by
+at the sides of the window or beside `//Options`, or press `Page Up` / `Page Down` (`LB` / `RB` or
+`L1` / `R1` on a controller), to turn pages; turning a page with the keyboard highlights its first row.
+The same keys turn pages on **Survival Select** and **Chapter Select**, where Left / Right past the last
+card also does, change between **Shop** and **Inventory** at the Store, and show the next or previous
+three guns at the Bench. In Options, Up / Down move by rows, Left / Right change the highlighted row's
+value (hold to repeat) and never turn the page; on the bottom buttons they move between them. Confirm
+(`Enter` / `Space` / `A`) picks a row's next value, or starts a rebind or reset. The last three pages are added by
 the port and scroll vertically (mouse wheel, drag, or moving past the last visible row; a bar on the
 right shows scroll position):
 

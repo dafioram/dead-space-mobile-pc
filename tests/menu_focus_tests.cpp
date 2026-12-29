@@ -120,6 +120,38 @@ void test_wheel_target() {
     require(menu_nav::wheel_target({}, 44, 353, 1) == 0, "an empty list has nothing to scroll to");
 }
 
+void test_store_tabs() {
+    const auto name = [](const Button* b) { return b ? b->name : ""; };
+    Button row1 = at(5, "STORE_ITEM", 96, 303, 698, 45), row0 = at(6, "STORE_ITEM", 96, 258, 698, 45);
+    row0.item = row1.item = true;
+    const Button shop = at(1, "BTN_SHOP", 99, 189), inventory = at(2, "BTN_INVENTORY", 357, 189), dlc = at(3, "BTN_DLC", 615, 189);
+    const Buttons first = {row1, row0, inventory, selected(shop), at(4, "BTN_BACK", 50, 457)};
+    require(name(menu_nav::store_tab(first, 1)) == "BTN_INVENTORY", "R1 opens the next tab, whatever the order of the buttons");
+    require(!menu_nav::store_tab(first, -1), "there is none before the first");
+    require(name(menu_nav::store_tab({shop, selected(inventory)}, -1)) == "BTN_SHOP", "L1 goes back");
+    require(!menu_nav::store_tab({shop, selected(inventory)}, 1), "there is none after the last");
+    require(name(menu_nav::store_tab({shop, selected(inventory), dlc}, 1)) == "BTN_DLC", "a third tab");
+    require(!menu_nav::store_tab({row0, at(7, "BTN_NO", 50, 457), at(8, "BTN_OK", 808, 457)}, 1), "a question hides the tabs");
+    require(menu_nav::first_item(first)->obj == 6 && !menu_nav::first_item({shop, inventory}), "the first entry of the list");
+}
+
+// The Bench shows three guns at a time
+void test_bench_pages() {
+    const auto page = [](int count, int first, int dir) {
+        std::vector<menu_nav::ListEntry> guns;
+        for (int i = count - 1; i >= 0; i--) guns.push_back({std::uint32_t(i + 1), 44.0f + 103.0f * float(i - first), 103.0f});
+        return menu_nav::list_page(guns, 44, 353, dir);
+    };
+    const auto is = [](menu_nav::ListPage p, std::uint32_t first, std::uint32_t scroll_to) { return p.first == first && p.scroll_to == scroll_to; };
+    require(is(page(8, 0, 1), 4, 6), "R1 shows guns 4 to 6");
+    require(is(page(8, 3, 1), 6, 8), "the last page is full: 6 to 8");
+    require(is(page(8, 5, 1), 0, 0), "nothing after the last");
+    require(is(page(8, 5, -1), 4, 4), "L1 from there: 4 to 6 again");
+    require(is(page(8, 3, -1), 1, 1) && is(page(8, 0, -1), 0, 0), "then the first three, and nothing before them");
+    require(is(page(8, 1, 1), 4, 6) && is(page(8, 1, -1), 1, 1), "after scrolling by one, the pages are the same");
+    require(is(page(3, 0, 1), 0, 0) && is(page(2, 0, 1), 0, 0) && is(page(0, 0, 1), 0, 0), "nothing to turn");
+}
+
 }  // namespace
 
 int main() {
@@ -128,6 +160,8 @@ int main() {
         test_difficulty_follows_selection();
         test_option_rows();
         test_wheel_target();
+        test_store_tabs();
+        test_bench_pages();
         std::cout << "Menu highlight start, difficulty selection, options row and list wheel tests passed; no game executed\n";
         return 0;
     } catch (const std::exception& error) {

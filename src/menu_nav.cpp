@@ -52,6 +52,7 @@ u64 g_adjust_frame = 0;    // game frame from which an options row's arrow can b
 float g_fx = -1, g_fy = -1;  // its last centre
 int g_repick_tries = 0;   // frames spent waiting for the new page's rows
 int g_repick = 0;         // frames until the highlight is placed again (page turning)
+bool g_pick_item = false;  // then on the first entry of the list (another tab of the Store)
 std::vector<std::string> g_want_focus;  // buttons to highlight next, in order of preference
 bool g_keyboard = false;  // highlight shown (a navigation key was used since the last mouse use)
 std::function<void(float, float)> g_tap;
@@ -316,6 +317,21 @@ void scroll_to_item(u32 obj) {
         if (other.window == it.window && other.across == it.across) (it.across ? other.x : other.y) += d;
 }
 
+// Every entry of the list that this one belongs to, along the list, and the part of it that is shown
+std::vector<ListEntry> list_entries(const Item& list, float& lo, float& hi) {
+    std::vector<ListEntry> entries;
+    float r[4];
+    if (!item_view(list, r)) return entries;
+    lo = list.across ? r[0] : r[1], hi = lo + (list.across ? r[2] : r[3]);
+    for (auto& [o, it] : g_items) {
+        if (it.frame != list.frame || it.window != list.window || it.across != list.across) continue;
+        float w, h;
+        item_size(it, w, h);
+        entries.push_back({o, it.across ? it.x : it.y, it.across ? w : h});
+    }
+    return entries;
+}
+
 std::vector<Button> usable();
 // Mouse wheel in the store or at the bench: scrolls the list by one entry a notch. False without a list.
 bool wheel_list(int notches) {
@@ -324,16 +340,8 @@ bool wheel_list(int notches) {
     if (shown == v.end() || !g_items.count(shown->obj)) return false;
     const Item list = g_items[shown->obj];
     for (int i = std::min(std::abs(notches), 5); i > 0; i--) {
-        float r[4];
-        if (!item_view(list, r)) break;
-        std::vector<ListEntry> entries;
-        for (auto& [o, it] : g_items) {
-            if (it.frame != list.frame || it.window != list.window || it.across != list.across) continue;
-            float w, h;
-            item_size(it, w, h);
-            entries.push_back({o, it.across ? it.x : it.y, it.across ? w : h});
-        }
-        const float lo = list.across ? r[0] : r[1], hi = lo + (list.across ? r[2] : r[3]);
+        float lo = 0, hi = 0;
+        const auto entries = list_entries(list, lo, hi);
         const u32 to = wheel_target(entries, lo, hi, notches < 0 ? 1 : -1);
         if (!to) break;
         scroll_to_item(to);
@@ -423,6 +431,21 @@ void set_focus(const Button* b) {
     // one that is selected already (state 4) is left alone: touching it again is the same as the
     // Purchase / Upgrade button, which is what the confirm key then does
     if (moved && b->item && g_tap && mem::r32(b->obj + 0x64) != 4) g_tap(g_fx, g_fy);
+}
+
+// The Bench's guns, a page further (dir +1) or back (-1), with the highlight on the first one shown
+void page_bench(int dir) {
+    const auto v = usable();
+    const auto shown = std::find_if(v.begin(), v.end(), [](const Button& b) { return b.item; });
+    if (shown == v.end() || !g_items.count(shown->obj) || !g_items[shown->obj].across) return;
+    float lo = 0, hi = 0;
+    const auto entries = list_entries(g_items[shown->obj], lo, hi);
+    const ListPage page = list_page(entries, lo, hi, dir);
+    if (!page.first) return;
+    scroll_to_item(page.scroll_to);
+    set_focus(find(targets(), page.first));
+    g_focus_auto = false;
+    g_keyboard = true;
 }
 
 void install_window_tracking(const std::string& draw) {
@@ -583,7 +606,21 @@ bool event(const SDL_Event& e, bool gameplay_active) {
             survival::select_page(page_dir);
             return true;
         }
-        if (!patches::options_open()) return false;
+        if (!patches::options_open()) {
+            if (g_repick > 0) return true;
+            const auto v = targets();
+            const Button* tab = store_tab(v, page_dir);
+            if (!tab || !g_tap) {
+                page_bench(page_dir);
+                return true;
+            }
+            g_tap(tab->x + tab->w * 0.5f, tab->y + tab->h * 0.5f);
+            g_keyboard = true;
+            g_focus = 0;
+            g_repick = 8;  // the tap takes four frames, and the new list is drawn after that
+            g_pick_item = true;
+            return true;
+        }
         g_keyboard = true;
         if (patches::options_page(page_dir)) {
             g_focus = 0;
@@ -697,13 +734,14 @@ void frame(bool gameplay_active) {
         if (v.empty()) return;
         // highlighted button gone (new screen / page): the screen's starting button; on an options page
         // its first row, waiting a little if the page's rows have not slid into view yet
-        const Button* first = patches::options_open() ? first_row(v) : nullptr;
+        const bool pick_item = std::exchange(g_pick_item, false);
+        const Button* first = patches::options_open() ? first_row(v) : pick_item ? first_item(v) : nullptr;
         if (!first && patches::options_open() && g_repick_tries++ < 45) {
             g_repick = 1;
             return;
         }
         set_focus(first ? first : start_button(v));
-        g_focus_auto = true;
+        g_focus_auto = !(first && first->item);
         b = find(v, g_focus);
     }
     // outline, pulsing
