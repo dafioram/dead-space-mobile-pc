@@ -132,7 +132,8 @@ Any controller SDL recognises works and can be plugged in or swapped at any time
   Stopping movement, raising aim, opening menus, losing window focus or disconnecting a controller
   clears the toggle.
 - **Owned-weapon cycling:** mouse wheel and `D-pad Left / Right` share the same traversal,
-  skipping unowned slots, never selecting the stasis slot and doing nothing if only one gun is owned.
+  skipping unowned slots and going on at the other end after the last one, never selecting the stasis slot and doing
+  nothing if only one gun is owned.
 - **Cinematic skip path:** skipping ends the cinematic immediately through the game's own
   end-of-animation path (state 2, then 3) so control, HUD, objective and tutorial resume naturally.
   If one is still playing 0.5 s later, the game clock is fast-forwarded through it instead.

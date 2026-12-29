@@ -966,7 +966,7 @@ void on_player_update(cpu::Ctx& c) {
             activate_locator();
             break;
         case EV_WEAPON: {
-            u32 slot = mem::r32(player + 0x2d4 + 4 * u32(e.a));  // owned weapons
+            u32 slot = mem::r32(player + 0x2d4 + 4 * u32(e.a));  // (the game refuses one that is not owned)
             if (slot && (cpu::call(fn_can_change_weapon, {player}) & 0xff))
                 cpu::call(fn_change_weapon, {player, u32(e.a)});
             break;
@@ -974,7 +974,10 @@ void on_player_update(cpu::Ctx& c) {
         case EV_WEAPON_CYCLE: {
             const int cur = int(mem::r32(player + 0x2e8));
             std::array<bool, 4> owned{};
-            for (u32 w = 0; w < 4; ++w) owned[w] = mem::r32(player + 0x2d4 + 4 * w) != 0;
+            for (u32 w = 0; w < 4; ++w) {
+                const u32 gun = mem::r32(player + 0x2d4 + 4 * w);  // there from the start, owned or not
+                owned[w] = gun && mem::r8(gun + 0x174) != 0;
+            }
             const int next = cycle_owned_weapon(cur, owned, e.a);
             if (next >= 0 && (cpu::call(fn_can_change_weapon, {player}) & 0xff))
                 cpu::call(fn_change_weapon, {player, u32(next)});
