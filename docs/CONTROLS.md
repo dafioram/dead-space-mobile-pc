@@ -110,6 +110,11 @@ Any controller SDL recognises works and can be plugged in or swapped at any time
 - **Safe fallback:** if Steam Input, an adapter or a PS3/Xbox controller hides or lacks the touchpad
   button, **RIG** automatically falls back to `Back`/`View`/`Share`/`Select` so it is never
   inaccessible. Explicit custom `padbind_*` settings are preserved across connect/hotplug.
+- **PlayStation controllers on Linux:** SDL sees the touchpad button and the light bar only if it may open the controller
+  directly (`hidraw`). Otherwise the log says `touchpad=no`, **RIG** is on `Share`, and the system uses the touchpad as a
+  mouse. Steam's udev rules (package `steam-devices` on Debian and Ubuntu) allow it, or for a DualShock 4 this line in
+  `/etc/udev/rules.d/70-dualshock4.rules`, after which the controller has to be connected again:
+  `KERNEL=="hidraw*", KERNELS=="*054C:05C4*|*054C:09CC*", MODE="0660", TAG+="uaccess"`
 - **Light bar:** on controllers exposing an RGB LED (DualSense, DualShock 4), the LED reflects RIG
   health: blue above 50%, yellow from 25–50%, red below 25% or when dead, and blue outside gameplay.
 
