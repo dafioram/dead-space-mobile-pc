@@ -1491,6 +1491,7 @@ public:
     static constexpr int kDefaultMaxEnemies = 6;
     static constexpr int kDefaultMaxWithBrute = 3;
     static constexpr int kGlobalSpawnStaggerMs = 650;
+    static constexpr int kMaxTickMs = 250;
     static constexpr int kComboWindowMs = 6000;
     static constexpr int kBannerDurationMs = 3500;
     static constexpr int kTimeBonusFlashMs = 1800;
@@ -1568,7 +1569,7 @@ public:
               std::vector<std::size_t>& due_waves_out) {
         due_waves_out.clear();
         if (dead_ || finished_ || dt_ms <= 0 || plan_.waves.empty()) return;
-        const int dt = std::min(dt_ms, 250);
+        const int dt = std::min(dt_ms, kMaxTickMs);
         elapsed_ms_ += std::uint64_t(dt);
         if (mode_ == Mode::Timed) {
             if (remaining_ms_ <= std::uint64_t(dt)) {

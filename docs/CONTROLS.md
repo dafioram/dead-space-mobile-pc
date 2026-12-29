@@ -86,7 +86,8 @@ Technical details:
   `dynamic_lights`, `specular`, `shadows`, `light_shadows`, `light_contrast`, `vignette`,
   `texture_packs`, `vsync`, `show_fps`, `companion_*` (see
   [COMPANION_WINDOW.md](COMPANION_WINDOW.md#settings)), `fps_limit`, `pad_sensitivity`, `melee_sound`, `melee_arrow`,
-  `voice_volume`, `headphone_3d`, `unlock_ng_plus_difficulty` (see
+  `voice_volume`, `headphone_3d`, `survival_show_stats` (`1` shows wave, kills, score and Credits in one line during
+  Survival, and announces each wave; default `0`), `unlock_ng_plus_difficulty` (see
   [DIFFICULTY_AND_HEALTH.md](DIFFICULTY_AND_HEALTH.md#choosing-a-difficulty-for-new-game)), `bind_<control>` (SDL key
   names, e.g. `Left Shift`, `CapsLock`) and `padbind_<action>` (canonical button names such as `A`,
   `RB`, `Touchpad`, displayed using the active controller family's labels).

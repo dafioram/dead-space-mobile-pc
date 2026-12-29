@@ -33,6 +33,7 @@
 #include "menu_nav.h"
 #include "objects.h"
 #include "settings.h"
+#include "survival_hud.h"
 #include "survival_mode_core.h"
 #include "survival_save.h"
 
@@ -246,6 +247,7 @@ constexpr u32 kGuestWstringStructSize = 0x18u;
 constexpr u32 kSpriteGraphicsAlphaBlend = 0x40u;
 constexpr float kChapterLockIconSize = 42.0f;
 constexpr u32 kTimedLowClockWarningMs = 30000u;
+constexpr const char* kShowStatsKey = "survival_show_stats";
 constexpr int kProfileSlotCount = survival_core::kSaveSlots;
 constexpr int kNoProfileSelected = -1;
 
@@ -1909,8 +1911,15 @@ void on_main_menu_string_event(cpu::Ctx& c) {
     }
 }
 
+survival_core::EnemyKind enemy_kind(u32 obj) {
+    // GameObject::m_type is stored at +0x28 (verified in GameWorld::getObjectAliveCount).
+    return obj >= kMinValidGuestPtr && mem::range_mapped(obj + kGameObjectTypeOffset, 4)
+               ? static_cast<survival_core::EnemyKind>(mem::r32(obj + kGameObjectTypeOffset))
+               : survival_core::EnemyKind::Unknown;
+}
+
 void add_combo_hit(const char* what, u32 target, int hit_id = survival_core::kNoHitId) {
-    std::lock_guard lk(g_mu);
+    std::unique_lock lk(g_mu);
     const int before = g_sched.combo();
     g_pending_heal_hp += g_sched.record_hit(hit_id);
     const int combo = g_sched.combo();
@@ -1926,14 +1935,13 @@ void add_combo_hit(const char* what, u32 target, int hit_id = survival_core::kNo
                                     : ("+" + std::to_string(level.health) + " health").c_str());
         }
     }
+    const bool timed = g_sched.is_timed();
+    lk.unlock();
+    survival_hud::combo_hit(combo, timed, target, enemy_kind(target));
 }
 
 void record_enemy_death(u32 obj) {
-    survival_core::EnemyKind kind = survival_core::EnemyKind::Unknown;
-    if (obj >= kMinValidGuestPtr && mem::range_mapped(obj + kGameObjectTypeOffset, 4)) {
-        // GameObject::m_type is stored at +0x28 (verified in GameWorld::getObjectAliveCount).
-        kind = static_cast<survival_core::EnemyKind>(mem::r32(obj + kGameObjectTypeOffset));
-    }
+    const survival_core::EnemyKind kind = enemy_kind(obj);
     const bool is_brute = survival_core::is_brute_enemy(kind);
     const u32 age_ms = obj >= kMinValidGuestPtr && mem::range_mapped(obj + kGameObjectAgeMsOffset, 4)
                            ? mem::r32(obj + kGameObjectAgeMsOffset)
@@ -1943,6 +1951,8 @@ void record_enemy_death(u32 obj) {
     int credits_now = 0;
     int best_combo_now = 0;
     int limbs_now = 0;
+    bool counts = false, timed = false;
+    const int alive_ms = int(std::min<u32>(age_ms, u32(std::numeric_limits<int>::max())));
     {
         std::lock_guard lk(g_mu);
         const u64 now_ms = g_sched.elapsed_ms();
@@ -1960,12 +1970,18 @@ void record_enemy_death(u32 obj) {
                 else ++p;
             }
         }
-        g_sched.record_kill(kind, int(std::min<u32>(age_ms, u32(std::numeric_limits<int>::max()))));
+        counts = !g_sched.is_run_over();
+        timed = g_sched.is_timed();
+        g_sched.record_kill(kind, alive_ms);
         kills_now = g_sched.kills();
         score_now = g_sched.score();
         credits_now = g_sched.credits_earned();
         best_combo_now = g_sched.best_combo();
         limbs_now = g_sched.limb_dismemberments();
+    }
+    if (counts) {
+        survival_hud::kill(timed, obj, kind, survival_core::Scheduler::brute_credits(kind, alive_ms),
+                           alive_ms < survival_core::Scheduler::kBruteQuickKillMs);
     }
     if (kills_now <= 5) {
         LOGI("[survival] kill #%d (type=0x%x brute=%d score=%d credits=%d best_combo=%d limbs=%d)", kills_now,
@@ -3427,6 +3443,22 @@ void install() {
             LOGW("[survival] could not hook WidgetHandler::drawWidgets");
     }
 
+    if (available()) {
+        settings::get_or_seed_int(kShowStatsKey, 0);
+        const auto snapshot = [] {
+            survival_hud::Snapshot s;
+            s.active = g_active.load(std::memory_order_relaxed);
+            if (!s.active) return s;
+            std::lock_guard lk(g_mu);
+            s.timed = g_sched.is_timed();
+            s.clock_ms = g_sched.display_clock_ms();
+            s.combo = g_sched.combo();
+            s.combo_ms = g_sched.combo_ms_left();
+            return s;
+        };
+        if (!survival_hud::install(snapshot)) LOGW("[survival] unrecognized game code: no combo, clock and Credits on the screen");
+    }
+
     // Hook LayerGameWorld to present native retail Survival Results screens (UI_SURVIVAL_RESULTS_*)
     // on both death and 5 Minutes to Kill completion, with Replay / Levels / Home buttons.
     if (fn_gw_state_transition) {
@@ -3631,6 +3663,7 @@ void append_map_listings(std::vector<std::string>& filenames) {
 }
 
 void on_level_load(const std::string& level_id) {
+    survival_hud::reset();
     g_main_menu = 0;
     clear_custom_menu_widgets();
     g_active_select_state = MainMenuState::MainMenu;
@@ -3899,6 +3932,7 @@ void game_frame(u32 world, u32 player) {
         std::lock_guard lk(g_mu);
         const bool was_finished = g_sched.is_finished();
         g_sched.tick(dt_ms, alive_enemies, brute_alive, max_normal, max_with_brute, due_waves);
+        survival_hud::tick(std::min(dt_ms, survival_core::Scheduler::kMaxTickMs), g_sched.combo());
         if (!was_finished && g_sched.is_finished()) {
             save_personal_bests_locked();
             bank_survival_rewards_locked();
@@ -4110,10 +4144,11 @@ void draw(int screen_w, int screen_h) {
         }
     }
 
-    // 1. Active in-game Survival HUD bar + Wave Banner (hidden once the retail Results screen takes over).
-    if (available() && g_active.load(std::memory_order_relaxed) &&
+    // 1. Our own line of numbers and the wave messages, which the iPad game does not have: only if asked for. They stay
+    // below the game's display (survival_hud.cpp), and are hidden in menus, whose buttons are there, and on the results page.
+    if (settings::get_int(kShowStatsKey, 0) && input::controls_active() && available() && g_active.load(std::memory_order_relaxed) &&
         !g_results_freeze.load(std::memory_order_relaxed)) {
-        int arena_num = 0, kills = 0, score = 0, combo = 0, wave = 0, total_waves = 0, bonus_ms = 0;
+        int arena_num = 0, kills = 0, score = 0, wave = 0, total_waves = 0, bonus_ms = 0;
         int credits = 0, credit_bonus = 0;
         u64 clock_ms = 0;
         bool started = false, run_over = false, timed = false;
@@ -4124,7 +4159,6 @@ void draw(int screen_w, int screen_h) {
             arena_num = g_active_arena_num;
             kills = g_sched.kills();
             score = g_sched.score();
-            combo = g_sched.combo();
             wave = g_sched.current_wave();
             total_waves = g_sched.total_waves();
             clock_ms = g_sched.display_clock_ms();
@@ -4157,13 +4191,8 @@ void draw(int screen_w, int screen_h) {
             }
             char hud[256];
             const char* prefix = timed ? "5 MIN | " : "";
-            if (combo > 1) {
-                std::snprintf(hud, sizeof hud, "%s%s | %s | %s | KILLS %d | COMBO %d | SCORE %d | %s", prefix,
-                              title, clock_str.c_str(), wave_str, kills, combo, score, credit_str);
-            } else {
-                std::snprintf(hud, sizeof hud, "%s%s | %s | %s | KILLS %d | SCORE %d | %s", prefix, title,
-                              clock_str.c_str(), wave_str, kills, score, credit_str);
-            }
+            std::snprintf(hud, sizeof hud, "%s%s | %s | %s | KILLS %d | SCORE %d | %s", prefix, title,
+                          clock_str.c_str(), wave_str, kills, score, credit_str);
             const u32 hud_color =
                 (timed && clock_ms <= kTimedLowClockWarningMs) ? 0xff9040ffu : 0x70e8ffffu;
             float hud_px = px;
@@ -4174,10 +4203,7 @@ void draw(int screen_w, int screen_h) {
                 tw = hle::overlay_text(-10000, -10000, hud_px, hud, 0);
             }
             const float hx = (sw - tw) * 0.5f;
-            float hy = 10.0f * px;
-            if (settings::get_int("show_fps", 0)) {  // sit below the FPS counter, whose box ends 12 of its pixels down
-                hy = std::max(hy, 12.0f * hle::overlay_pixel(screen_h) + 4.0f * hud_px);
-            }
+            const float hy = survival_hud::bottom() * sh + 4.0f * hud_px;  // also clear of the FPS counter
             hle::overlay_rect(hx - 4 * hud_px, hy - 3 * hud_px, tw + 8 * hud_px, 13 * hud_px, 0x061018c8u);
             hle::overlay_text(hx, hy, hud_px, hud, hud_color);
 
@@ -4203,9 +4229,6 @@ companion::SurvivalState companion_state() {
     out.timed = g_sched.is_timed();
     out.clock_ms = g_sched.display_clock_ms();
     out.wave = g_sched.current_wave();
-    out.combo = g_sched.combo();
-    out.combo_ms = g_sched.combo_ms_left();
-    out.combo_window_ms = survival_core::Scheduler::kComboWindowMs;
     out.score = g_sched.score();
     out.best_score = get_best_score(g_bests_slot, g_active_arena_num, out.timed);
     out.kills = g_sched.kills();

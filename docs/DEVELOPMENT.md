@@ -148,6 +148,8 @@ write-permission job. The Windows installer stays manual; see [RELEASING.md](REL
   its use of the game's own decoders and the check for edited games (see [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md))
 - `src/custom_map.*`: `--map`, playing a map file that is not in the game (see [CUSTOM_MAPS.md](CUSTOM_MAPS.md))
 - `src/survival_mode.*`: Survival mode arenas, wave progression, and banking Credits and Power Nodes for Story
+- `src/survival_hud.*`, `src/survival_hud_policy.h`: Survival's display, as on the iPad: clock, combo, Credits and the
+  numbers that float up from an enemy. The Android game has the iPad's layout (`HUD_RIG_SURVIVAL`) but no code for it
 - `src/high_fps_physics.h`: high-FPS Bullet lockstep and zero-G landing guard
 - `src/floor_step.*`: walking over low steps and onto slopes at any frame rate (see [STEPS_AND_SLOPES.md](STEPS_AND_SLOPES.md))
 - `src/weapon_cooldowns.*`: a cooldown of its own for each gun, for any slot of the player's weapon index

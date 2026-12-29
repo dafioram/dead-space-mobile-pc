@@ -4,7 +4,6 @@
 #include <cmath>
 
 #include "companion_map_page.h"
-#include "survival_mode_core.h"
 
 namespace companion {
 namespace {
@@ -107,35 +106,6 @@ void clip_bar(Canvas& c, float x, float y, float w, float h, const WeaponState& 
         const float a = x + float(i) * (each + gap);
         c.polygon({{a + slant, y}, {a + each, y}, {a + each - slant, y + h}, {a, y + h}}, i < weapon.clip ? on : kEmpty);
     }
-}
-
-const survival_core::Scheduler::ComboLevel* next_level(int combo) {
-    for (const auto& level : survival_core::Scheduler::kComboLevels) {
-        if (combo < level.hits) return &level;
-    }
-    return nullptr;
-}
-
-std::string bonus_text(const SurvivalState& s) {
-    const auto* next = next_level(s.combo);
-    if (!next) return "Every combo bonus earned";
-    const std::string reward = "+" + with_thousands(next->credits) + " Credits, " +
-                               (s.timed ? "+" + std::to_string(next->time_ms / 1000) + " s" : "+" + std::to_string(next->health) + " health");
-    return s.combo ? std::to_string(next->hits - s.combo) + " more: " + reward : std::to_string(next->hits) + " hits: " + reward;
-}
-
-// Hits so far against the five bonus levels.
-void combo_bar(Canvas& c, float x, float y, float w, float h, const SurvivalState& s) {
-    const auto& levels = survival_core::Scheduler::kComboLevels;
-    const float most = float(levels.back().hits), filled = w * std::min(1.0f, float(s.combo) / most);
-    c.rect(x, y, w, h, {15, 42, 56});
-    c.rect(x, y, filled, h, kBlue);
-    for (const auto& level : levels) {
-        const float at = x + w * float(level.hits) / most;
-        const Color color = s.combo >= level.hits ? kBright : kDim;
-        c.rect(at - h * 0.11f, y - h * 0.3f, h * 0.11f, h * 1.6f, color);
-    }
-    if (s.combo > 0 && filled < w) c.rect(x + filled - h * 0.1f, y - h * 0.4f, h * 0.2f, h * 1.8f, kBright);
 }
 
 // How much of the extra ammo that can be carried is there. It fills upwards.
@@ -284,28 +254,22 @@ void survival_large(Canvas& c, const State& s, const MapOptions& o, const Page& 
     if (has_map(s)) draw_map(c, s, o, map_area(s, o.zoom(s), page), 1.0f);
     else c.text(page.width * 0.5f + 90, page.height * 0.5f, 32, kNoMap, kDim, Align::center);
 
-    shade(c, kLeft - 24, 40, kWidth + 48, 588);
+    shade(c, kLeft - 24, 40, kWidth + 48, 396);
     c.text(kLeft, 82, 23, v.timed ? "5 Minutes to Kill" : "Endless", kDim);
     c.text(kLeft + kWidth, 82, 23, "Wave " + std::to_string(v.wave), kText, Align::right);
     c.text(kLeft, 114, 27, v.arena, kBright);
-    const std::string clock = clock_text(v.clock_ms), combo = std::to_string(v.combo), bonus = bonus_text(v);
+    const std::string clock = clock_text(v.clock_ms);
     c.text(kLeft - 5, 212, fitting(c, 104, clock, kWidth, true), clock, clock_color(v), Align::left, true);
-    c.text(kLeft - 4, 312, 78, combo, v.combo ? kBright : kEmpty, Align::left, true);
-    c.text(kLeft + 12 + c.text_width(78, combo, true), 310, 26, "hit combo", v.combo ? kBright : kDim);
-    c.rect(kLeft, 332, kWidth, 5, kEmpty);  // time left to land the next hit
-    c.rect(kLeft, 332, kWidth * std::clamp(float(v.combo_ms) / float(std::max(1, v.combo_window_ms)), 0.0f, 1.0f), 5, kBright);
-    combo_bar(c, kLeft, 356, kWidth, 18, v);
-    c.text(kLeft, 412, fitting(c, 22, bonus, kWidth), bonus, v.combo ? kText : kDim);
     const auto value = [&](float x, float y, const char* label, int amount, Color color) {
         const std::string text = with_thousands(amount);
         c.text(x, y, 20, label, kDim);
         // The score counts up all the time in Endless.
         c.text(x, y + 38, fitting(c, 34, text, x == kLeft ? 154.0f : kLeft + kWidth - kSecond, true), text, color, Align::left, true);
     };
-    value(kLeft, 478, "Score", v.score, kBright);
-    value(kSecond, 478, "Best", v.best_score, kDim);
-    value(kLeft, 564, "Kills", v.kills, kBright);
-    value(kSecond, 564, "Credits", v.credits, kBright);
+    value(kLeft, 286, "Score", v.score, kBright);
+    value(kSecond, 286, "Best", v.best_score, kDim);
+    value(kLeft, 372, "Kills", v.kills, kBright);
+    value(kSecond, 372, "Credits", v.credits, kBright);
 
     weapons(c, s, page.height, kWidth + 48);
     const float x = page.width - kRailInset;
@@ -355,15 +319,14 @@ void small_page(Canvas& c, const State& s, const MapOptions& o, const Page& page
         c.text(12, foot - 18, fitting(c, 15, weapon_name(s), 82), weapon_name(s), kDim);
     }
     if (v.active) {
-        const float step = (w - 28) * 0.2f;
+        const float step = (w - 28) * 0.25f;
         const auto value = [&](float x, const std::string& text, const char* label, Color color, Align align = Align::left) {
-            c.text(x, page.height - 26, fitting(c, 26, text, step * (align == Align::right ? 1.25f : 0.9f), true), text, color, align, true);
+            c.text(x, page.height - 26, fitting(c, 26, text, step * 0.9f, true), text, color, align, true);
             c.text(x, page.height - 9, 15, label, kDim, align);
         };
         value(12, clock_text(v.clock_ms), "Time", clock_color(v));
         value(12 + step, std::to_string(v.wave), "Wave", kText);
-        value(12 + step * 2, std::to_string(v.combo), "Combo", v.combo ? kBright : kDim);
-        value(12 + step * 3, std::to_string(v.kills), "Kills", kText);
+        value(12 + step * 2, std::to_string(v.kills), "Kills", kText);
         value(right, with_thousands(v.score), "Score", kText, Align::right);
         return;
     }
