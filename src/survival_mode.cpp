@@ -3360,10 +3360,14 @@ void install() {
     //   choice of checkpoint or chapter, and Restart and Quit ask with the texts for Survival.
     // - GameObject::pickRandomCreditsPickup finds none: what would have been Credits, which are lost with the run, is
     //   ammo instead.
+    // - GameObjectPickup::doSpawnArc: with more than 4 items on the ground, the oldest one goes.
+    // - ActionDeathSequence::update: a body goes after 2 seconds instead of 10.
     for (const auto& sym : elf::g_game.symbols) {
         if (sym.size == 0) continue;
         if (sym.name == "_ZN8GameMode6isModeENS_12GameModeTypeE.clone.3" ||
             sym.name == "_ZNK10GameObject23pickRandomCreditsPickupEv" ||
+            sym.name == "_ZN16GameObjectPickup10doSpawnArcEv" ||
+            sym.name == "_ZN2ai19ActionDeathSequence6updateEi" ||
             sym.name == "_ZN2ai24ActionIntroSequenceBrute5startEv" ||
             sym.name == "_ZN2ai24ActionIntroSequenceBrute17onAnimWindowStartERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP12AnimPlayer3D" ||
             sym.name == "_ZN2ai24ActionIntroSequenceBrute15onAnimWindowEndERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP12AnimPlayer3D" ||
@@ -4054,9 +4058,13 @@ void game_frame(u32 world, u32 player) {
         mem::w8(chosen->addr + kSpawnZoneReusableOffset, 1);
         mem::w8(chosen->addr + kSpawnZoneSurvivalFlagOffset, 1);
         cpu::call(fn_spawnzone_spawn, {chosen->addr});
+        const u32 enemy = mem::r32(chosen->addr + kSpawnZoneCurrentEnemyOffset);
         int total_spawns = 0;
         {
             std::lock_guard lk(g_mu);
+            // What was at this address before is gone: its death is not this one's.
+            g_counted_deaths.erase(enemy);
+            g_last_hit_ids.erase(enemy);
             g_sched.on_wave_spawned(chosen_wi);
             total_spawns = g_sched.total_spawns();
         }
