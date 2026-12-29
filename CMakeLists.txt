@@ -67,6 +67,8 @@ add_executable(deadspace
     src/kinesis_hold.cpp
     src/ripper_blade.cpp
     src/weapon_cooldowns.cpp
+    src/survival_hud.cpp
+    src/survival_sounds.cpp
     src/subtitle_defaults.cpp
     src/audio_voices.cpp
     src/native_audio.cpp

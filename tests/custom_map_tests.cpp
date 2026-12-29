@@ -12,6 +12,13 @@
 #include "log.h"
 #include "memory.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
 using custom_map::Bytes;
 namespace fs = std::filesystem;
@@ -153,6 +160,17 @@ void test_opening(const fs::path& folder) {
     wrong(write("half.scene.sb", Bytes(map.begin(), map.begin() + std::ptrdiff_t(map.size() / 2))), "not a map", any);
     wrong(write("empty_rooms.scene.sb", map_of({"/slasher.m3g/a"})), "no rooms", any);
     wrong((folder / "mod corridor.scene.sb").string(), "slasher.m3g", [](const std::string& model) { return model != "slasher.m3g"; });
+
+    // Files that open but cannot be read, as on a failing disk
+#if defined(_WIN32)
+    const std::string locked = write("locked.scene.sb", map);
+    const HANDLE lock = CreateFileA(locked.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    require(lock != INVALID_HANDLE_VALUE && LockFile(lock, 0, 0, 1, 0), "a locked file");
+    wrong(locked, "cannot be read", any);
+    CloseHandle(lock);
+#elif defined(__linux__)
+    wrong("/proc/self/mem", "cannot be read", any);  // a regular file whose first page is never readable
+#endif
 }
 
 void test_saves(const fs::path& folder) {

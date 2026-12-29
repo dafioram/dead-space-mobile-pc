@@ -22,6 +22,7 @@
 #include "cpu.h"
 #include "custom_map.h"
 #include "devmode.h"
+#include "difficulty.h"
 #include "elf_loader.h"
 #include "game_patches.h"
 #include "guest_util.h"
@@ -33,8 +34,10 @@
 #include "menu_nav.h"
 #include "objects.h"
 #include "settings.h"
+#include "survival_hud.h"
 #include "survival_mode_core.h"
 #include "survival_save.h"
+#include "survival_sounds.h"
 
 namespace survival {
 
@@ -202,6 +205,8 @@ constexpr int kStoryToastMs = 4000;
 constexpr u32 kTweaksMinUpdateRangeOffset = 0x374u;
 constexpr u32 kTweaksMaxEnemiesOffset = 0x1068u;
 constexpr u32 kTweaksMaxWithBruteOffset = 0x106cu;
+constexpr u32 kTweaksMaxItemsOffset = 0x1084u;  // on the ground; only read in Survival (GameObjectPickup::doSpawnArc)
+constexpr u32 kPlayerSinceHitOffset = 0x2d0u;   // milliseconds
 constexpr float kSurvivalUpdateRangeMeters = 120.0f;
 constexpr u32 kGameWorldPathFinderOffset = 0x360u;
 constexpr int kStartupLaunchFrames = 30;
@@ -246,6 +251,7 @@ constexpr u32 kGuestWstringStructSize = 0x18u;
 constexpr u32 kSpriteGraphicsAlphaBlend = 0x40u;
 constexpr float kChapterLockIconSize = 42.0f;
 constexpr u32 kTimedLowClockWarningMs = 30000u;
+constexpr const char* kShowStatsKey = "survival_show_stats";
 constexpr int kProfileSlotCount = survival_core::kSaveSlots;
 constexpr int kNoProfileSelected = -1;
 
@@ -313,8 +319,11 @@ survival_core::Mode g_pending_launch_mode = survival_core::Mode::Endless;
 std::string g_pending_launch_chapter;
 std::string g_pending_chapter_level;
 std::string g_active_chapter_level;
-bool g_pending_results_replay = false;
 u32 g_layer_game_world = 0;
+survival_core::ResultsCount g_results_count;  // (this and the next two: game thread only)
+u32 g_results_layout = 0;
+u32 g_results_last_ticks = 0;
+std::atomic<bool> g_results_skip{false};  // a click or key while it counts: show the rest at once
 survival_core::RunEndWatch g_run_end;  // (this and the next two: game thread only)
 u32 g_run_end_last_ticks = 0;
 bool g_run_end_page_forced = false;
@@ -406,6 +415,8 @@ u32 g_gw_state_trans_btn_no_ret = 0;
 u32 fn_settings_inst = 0;
 u32 fn_settings_profile_active = 0;
 u32 fn_settings_get_profile = 0;
+u32 fn_settings_get_current_profile = 0;
+u32 fn_save_get_difficulty = 0;
 u32 fn_settings_get_profile_index = 0;
 u32 fn_settings_set_profile_index = 0;
 u32 fn_save_mark_game_start = 0;
@@ -432,8 +443,7 @@ u32 g_slasher_chase_can_attack_ret2 = 0;
 u32 g_follow_path_can_see2_ret = 0;
 u32 g_wander_los_ret1 = 0;
 u32 g_wander_los_ret2 = 0;
-u32 g_brute_intro_begin = 0;
-u32 g_brute_intro_end = 0;
+survival_core::CodeRanges g_survival_rules;  // the game's code that has rules of its own for Survival and is told of it
 u32 g_brute_intro_animend_begin = 0;
 u32 g_brute_intro_animend_end = 0;
 
@@ -723,7 +733,7 @@ u32 get_sublayout_layout(u32 sublayout_entity) {
 
 void set_layout_mutable_text(u32 layout, const char* entity_name, const std::string& text) {
     if (!fn_layout_set_mutable_text || layout < kMinValidGuestPtr) return;
-    cpu::call(fn_layout_set_mutable_text, {layout, alloc_guest_wide_cstr(entity_name), guest::wstring(text)});
+    cpu::call(fn_layout_set_mutable_text, {layout, alloc_guest_wide_cstr(entity_name), guest::temp_wstring(text)});
 }
 
 void set_layout_entity_vis(u32 layout, const char* entity_name, bool visible) {
@@ -1234,6 +1244,35 @@ void clear_profile_chapter_replay_flags() {
     }
 }
 
+// More than the iPad's 4: the oldest item that goes may be a Power Node, which is kept for Story here.
+void set_item_limit() {
+    if (!fn_tweaks_get) return;
+    const u32 limit = cpu::call(fn_tweaks_get) + kTweaksMaxItemsOffset;
+    if (mem::range_mapped(limit, 4)) mem::w32(limit, survival_core::kMaxItemsOnGround);
+}
+
+// The difficulty that GameObjectPlayable::updateAutoHealthRefill goes by.
+bool is_nightmare() {
+    if (!fn_settings_inst || !fn_settings_get_current_profile || !fn_save_get_difficulty) return false;
+    const u32 profile = cpu::call(fn_settings_get_current_profile, {cpu::call(fn_settings_inst, {})});
+    if (profile < kMinValidGuestPtr || !mem::range_mapped(profile, 4) || !mem::r32(profile)) return false;
+    return game::difficulty_from_int(int(cpu::call(fn_save_get_difficulty, {mem::r32(profile)}))) ==
+           game::Difficulty::Nightmare;
+}
+
+// GameObjectPlayable::updateAutoHealthRefill(int ms): in Endless, only combos restore health, as on the iPad.
+// The function itself does nothing on Nightmare.
+void on_health_refill(cpu::Ctx& c) {
+    if (!g_active.load(std::memory_order_relaxed)) return;
+    {
+        std::lock_guard lk(g_mu);
+        if (g_sched.is_timed()) return;
+    }
+    const u32 since_hit = c.reg(0) + kPlayerSinceHitOffset;
+    mem::w32(since_hit, mem::r32(since_hit) + c.reg(1));  // all else that it does
+    cpu::skip_function(c, 0);
+}
+
 // GameWorld::updateObjectsPostCamera clamps camera/fog range to 50 m and then takes
 // max(range, *(float*)(Tweaks::get() + 0x374)). Raising that floor to 120 m while in
 // Survival Mode keeps far-wall enemies awake across large arenas (Miner Threat, No Pressure)
@@ -1467,29 +1506,35 @@ void populate_survival_results_layout(u32 results_layout, bool is_timed) {
                                   ? std::max(int(elapsed_ms / 1000u), get_best_time_sec(slot, arena_num))
                                   : int(elapsed_ms / 1000u);
 
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SLASHERS1", std::to_string(kb.slashers));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SLASHERS2", std::to_string(kb.uber_slashers));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_LURKERS1", std::to_string(kb.lurkers));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_LURKERS2", std::to_string(kb.uber_lurkers));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_EXPLODERS1", std::to_string(kb.exploders));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_EXPLODERS2", std::to_string(kb.uber_exploders));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_PREGNANTS1", std::to_string(kb.pregnants));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_PREGNANTS2", std::to_string(kb.uber_pregnants));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SWARMS1", std::to_string(kb.swarms));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_SWARMS2", std::to_string(kb.uber_swarms));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_BRUTES1", std::to_string(kb.brutes));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_BRUTES2", std::to_string(kb.uber_brutes));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_LIMB_BONUS", std::to_string(limbs));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_COMBO1", std::to_string(run_combo));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_COMBO2", std::to_string(best_combo));
+    using Format = survival_core::ResultsCount::Format;
+    std::vector<survival_core::ResultsCount::Line> lines{
+        {"TEXT_AMOUNT_SLASHERS1", kb.slashers},
+        {"TEXT_AMOUNT_SLASHERS2", kb.uber_slashers},
+        {"TEXT_AMOUNT_LURKERS1", kb.lurkers},
+        {"TEXT_AMOUNT_LURKERS2", kb.uber_lurkers},
+        {"TEXT_AMOUNT_EXPLODERS1", kb.exploders},
+        {"TEXT_AMOUNT_EXPLODERS2", kb.uber_exploders},
+        {"TEXT_AMOUNT_PREGNANTS1", kb.pregnants},
+        {"TEXT_AMOUNT_PREGNANTS2", kb.uber_pregnants},
+        {"TEXT_AMOUNT_SWARMS1", kb.swarms},
+        {"TEXT_AMOUNT_SWARMS2", 0, true, Format::none},  // there is no uber Swarm
+        {"TEXT_AMOUNT_BRUTES1", kb.brutes},
+        {"TEXT_AMOUNT_BRUTES2", kb.uber_brutes},
+        {"TEXT_AMOUNT_LIMB_BONUS", limbs},
+        {"TEXT_AMOUNT_COMBO1", run_combo},
+        {"TEXT_AMOUNT_COMBO2", best_combo, false},
+    };
     if (!is_timed) {
-        set_layout_mutable_text(results_layout, "TEXT_AMOUNT_TIME1", survival_core::format_time(elapsed_ms));
-        set_layout_mutable_text(results_layout, "TEXT_AMOUNT_TIME2",
-                                survival_core::format_time(u64(best_time_sec) * 1000u));
+        lines.push_back({"TEXT_AMOUNT_TIME1", std::int64_t(elapsed_ms), true, Format::time});
+        lines.push_back({"TEXT_AMOUNT_TIME2", std::int64_t(best_time_sec) * 1000, false, Format::time});
     }
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_TOTAL1", std::to_string(run_score));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_TOTAL2", std::to_string(best_score));
-    set_layout_mutable_text(results_layout, "TEXT_AMOUNT_CREDITS1", std::to_string(credits));
+    lines.push_back({"TEXT_AMOUNT_TOTAL1", run_score});
+    lines.push_back({"TEXT_AMOUNT_TOTAL2", best_score, false});
+    lines.push_back({"TEXT_AMOUNT_CREDITS1", credits});
+    for (const auto& line : lines) set_layout_mutable_text(results_layout, line.entity, "");
+    g_results_layout = results_layout;
+    g_results_skip.store(false, std::memory_order_relaxed);
+    g_results_count.start(std::move(lines));
 }
 
 void on_layout_data_get_layout(cpu::Ctx& c) {
@@ -1596,10 +1641,6 @@ void on_game_world_string_event(cpu::Ctx& c) {
 
     const std::string id = read_guest_wstring(ev + kStringIdEventNameOffset);
     if (id == "BTN_REPLAY") {
-        {
-            std::lock_guard lk(g_mu);
-            g_pending_results_replay = true;
-        }
         cpu::call(fn_gw_state_transition, {layer, static_cast<u32>(GameWorldState::RestartLevel)});
         cpu::skip_function(c, 1);
     } else if (id == "BTN_LEVELS") {
@@ -1609,7 +1650,6 @@ void on_game_world_string_event(cpu::Ctx& c) {
             std::lock_guard lk(g_mu);
             timed = g_sched.is_timed();
             arena_num = std::clamp(g_active_arena_num, 1, int(survival_core::kArenas.size()));
-            g_pending_results_replay = false;
         }
         g_return_to_menu_state =
             static_cast<u32>(timed ? MainMenuState::SurvivalSelectTimed : MainMenuState::SurvivalSelectEndless);
@@ -1617,10 +1657,6 @@ void on_game_world_string_event(cpu::Ctx& c) {
         cpu::call(fn_gw_state_transition, {layer, static_cast<u32>(GameWorldState::QuitToMainMenu)});
         cpu::skip_function(c, 1);
     } else if (id == "BTN_HOME") {
-        {
-            std::lock_guard lk(g_mu);
-            g_pending_results_replay = false;
-        }
         g_return_to_menu_state = 0;
         cpu::call(fn_gw_state_transition, {layer, static_cast<u32>(GameWorldState::QuitToMainMenu)});
         cpu::skip_function(c, 1);
@@ -1638,21 +1674,19 @@ void on_game_world_fade_out_finished(cpu::Ctx& c) {
     if (layer < kMinValidGuestPtr || !mem::range_mapped(layer + kGameWorldStateOffset, 4)) return;
     const u32 action = mem::r32(layer + kGameWorldStateOffset);
 
-    // Handle BTN_REPLAY on Survival Results: reload the current Survival arena cleanly after fade-out.
-    if (g_active.load(std::memory_order_relaxed) && action == static_cast<u32>(GameWorldState::RestartLevel)) {
-        bool do_replay = false;
+    // Replay on the results page and Restart in the pause menu: load the arena again. The game would only put its objects
+    // back, and the run would go on with the time, the score and the spawn points of before, which are gone.
+    if (g_active.load(std::memory_order_relaxed) &&
+        (action == static_cast<u32>(GameWorldState::RestartLevel) ||
+         action == static_cast<u32>(GameWorldState::RestartCheckpoint))) {
         int arena_num = 0;
         survival_core::Mode mode = survival_core::Mode::Endless;
         {
             std::lock_guard lk(g_mu);
-            if (g_pending_results_replay && g_active_arena_num > 0) {
-                do_replay = true;
-                g_pending_results_replay = false;
-                arena_num = g_active_arena_num;
-                mode = g_sched.mode();
-            }
+            arena_num = g_active_arena_num;
+            mode = g_sched.mode();
         }
-        if (do_replay) {
+        if (arena_num > 0) {
             trigger_level_load_now(arena_num, mode);
             cpu::skip_function(c, 0);
             return;
@@ -1687,12 +1721,10 @@ void on_main_menu_init_widgets(cpu::Ctx& c) {
 
     // When returning to the main menu from Survival or Chapter Replay, clear non-story flags
     // and restore SaveGame::m_isChapterReplay to 0 so Story Mode resumes normally.
+    survival_sounds::stop();
+    g_results_count.stop();
     g_results_freeze.store(false, std::memory_order_relaxed);
     g_layer_game_world = 0;
-    {
-        std::lock_guard lk(g_mu);
-        g_pending_results_replay = false;
-    }
     reset_story_reward_state(true);
     if (!g_pending_survival.load(std::memory_order_relaxed) &&
         !g_pending_chapter_replay.load(std::memory_order_relaxed)) {
@@ -1926,8 +1958,15 @@ void on_main_menu_string_event(cpu::Ctx& c) {
     }
 }
 
+survival_core::EnemyKind enemy_kind(u32 obj) {
+    // GameObject::m_type is stored at +0x28 (verified in GameWorld::getObjectAliveCount).
+    return obj >= kMinValidGuestPtr && mem::range_mapped(obj + kGameObjectTypeOffset, 4)
+               ? static_cast<survival_core::EnemyKind>(mem::r32(obj + kGameObjectTypeOffset))
+               : survival_core::EnemyKind::Unknown;
+}
+
 void add_combo_hit(const char* what, u32 target, int hit_id = survival_core::kNoHitId) {
-    std::lock_guard lk(g_mu);
+    std::unique_lock lk(g_mu);
     const int before = g_sched.combo();
     g_pending_heal_hp += g_sched.record_hit(hit_id);
     const int combo = g_sched.combo();
@@ -1940,17 +1979,17 @@ void add_combo_hit(const char* what, u32 target, int hit_id = survival_core::kNo
         if (combo == level.hits) {
             LOGI("[survival] combo %d hits: +%d credits, %s", combo, level.credits,
                  g_sched.is_timed() ? survival_core::format_time_bonus(level.time_ms).c_str()
-                                    : ("+" + std::to_string(level.health) + " health").c_str());
+                                    : ("+" + std::to_string(g_sched.heals() ? level.health : 0) + " health").c_str());
         }
     }
+    const bool timed = g_sched.is_timed(), heals = g_sched.heals();
+    lk.unlock();
+    survival_hud::combo_hit(combo, timed, heals, target, enemy_kind(target));
+    for (const auto sound : survival_sounds::for_hit(combo, timed, heals)) survival_sounds::play(sound);
 }
 
 void record_enemy_death(u32 obj) {
-    survival_core::EnemyKind kind = survival_core::EnemyKind::Unknown;
-    if (obj >= kMinValidGuestPtr && mem::range_mapped(obj + kGameObjectTypeOffset, 4)) {
-        // GameObject::m_type is stored at +0x28 (verified in GameWorld::getObjectAliveCount).
-        kind = static_cast<survival_core::EnemyKind>(mem::r32(obj + kGameObjectTypeOffset));
-    }
+    const survival_core::EnemyKind kind = enemy_kind(obj);
     const bool is_brute = survival_core::is_brute_enemy(kind);
     const u32 age_ms = obj >= kMinValidGuestPtr && mem::range_mapped(obj + kGameObjectAgeMsOffset, 4)
                            ? mem::r32(obj + kGameObjectAgeMsOffset)
@@ -1960,6 +1999,8 @@ void record_enemy_death(u32 obj) {
     int credits_now = 0;
     int best_combo_now = 0;
     int limbs_now = 0;
+    bool counts = false, timed = false;
+    const int alive_ms = int(std::min<u32>(age_ms, u32(std::numeric_limits<int>::max())));
     {
         std::lock_guard lk(g_mu);
         const u64 now_ms = g_sched.elapsed_ms();
@@ -1977,12 +2018,20 @@ void record_enemy_death(u32 obj) {
                 else ++p;
             }
         }
-        g_sched.record_kill(kind, int(std::min<u32>(age_ms, u32(std::numeric_limits<int>::max()))));
+        counts = !g_sched.is_run_over();
+        timed = g_sched.is_timed();
+        g_sched.record_kill(kind, alive_ms);
         kills_now = g_sched.kills();
         score_now = g_sched.score();
         credits_now = g_sched.credits_earned();
         best_combo_now = g_sched.best_combo();
         limbs_now = g_sched.limb_dismemberments();
+    }
+    if (counts) {
+        const int brute_credits = survival_core::Scheduler::brute_credits(kind, alive_ms);
+        survival_hud::kill(timed, obj, kind, brute_credits, alive_ms < survival_core::Scheduler::kBruteQuickKillMs);
+        if (timed) survival_sounds::play(survival_sounds::Sound::time);
+        if (brute_credits > 0) survival_sounds::play(survival_sounds::Sound::credits);
     }
     if (kills_now <= 5) {
         LOGI("[survival] kill #%d (type=0x%x brute=%d score=%d credits=%d best_combo=%d limbs=%d)", kills_now,
@@ -2368,6 +2417,24 @@ void watch_run_end(u32 player) {
     }
 }
 
+void tick_results_page() {
+    const u32 now = SDL_GetTicks();
+    const int ms = int(std::min(now - std::exchange(g_results_last_ticks, now), 100u));
+    const u32 layer = g_layer_game_world;
+    const u32 state = layer >= kMinValidGuestPtr && mem::range_mapped(layer + kGameWorldStateOffset, 4)
+                          ? mem::r32(layer + kGameWorldStateOffset) : 0u;
+    if (state != static_cast<u32>(GameWorldState::SurvivalResults)) {
+        if (state != static_cast<u32>(GameWorldState::EndScreenFadeIn)) g_results_count.stop();  // the page is left
+        survival_sounds::counting(false);
+        g_results_skip.store(false, std::memory_order_relaxed);  // still shooting
+        return;
+    }
+    const auto show = [](const auto& line) { set_layout_mutable_text(g_results_layout, line.entity, line.text); };
+    const bool skip = g_results_skip.exchange(false, std::memory_order_relaxed);
+    if (skip ? g_results_count.finish(show) : g_results_count.tick(ms, show)) survival_sounds::play(survival_sounds::Sound::credits);
+    survival_sounds::counting(g_results_count.counting());
+}
+
 void on_chase_can_use_direct_path(cpu::Ctx& c) {
     // In Survival Mode, allow direct chase up/down walkable ramps (up to 6 m, <= 0.65 slope)
     // AND verify continuous walkable ground along the line via GameWorld::getGroundPoint so
@@ -2692,18 +2759,10 @@ void on_pathfinder_find_shortest_path(cpu::Ctx& c) {
 }
 
 void on_gamemode_map_get_mode(cpu::Ctx& c) {
-    // ActionIntroSequenceBrute::start/onAnimWindow* already contain EA's native Survival check
-    // (world->m_gameMode->getMode() == GameModeType::Survival) to skip camera hijacking, FOV
-    // overrides, and player freezing while the Waterworks Brute jumps down and roars. Return
-    // Survival only for those callers so Android's stripped LayerGameWorld paths stay untouched.
-    if (g_active.load(std::memory_order_relaxed)) {
-        const u32 lr = c.lr();
-        if (lr >= g_brute_intro_begin && lr < g_brute_intro_end) {
-            c.ret(static_cast<u32>(GameModeType::Survival));
-            return;
-        }
-    }
-    c.ret(static_cast<u32>(GameModeType::Map));
+    // The game still has some of the iPad's rules for Survival (world->m_gameMode->getMode() == GameModeType::Survival).
+    // Return Survival only for the callers listed in install(), so Android's stripped LayerGameWorld paths stay untouched.
+    const bool survival = g_active.load(std::memory_order_relaxed) && g_survival_rules.contains(c.lr());
+    c.ret(static_cast<u32>(survival ? GameModeType::Survival : GameModeType::Map));
 }
 
 void on_brute_intro_cleanup(cpu::Ctx& c) {
@@ -3043,7 +3102,6 @@ void trigger_level_load_now(int arena_num, survival_core::Mode mode) {
         g_next_launch_mode = mode;
         g_pending_chapter_level.clear();
         g_active_chapter_level.clear();
-        g_pending_results_replay = false;
     }
     g_results_freeze.store(false, std::memory_order_relaxed);
     g_layer_game_world = 0;
@@ -3086,7 +3144,6 @@ void trigger_chapter_load_now(const std::string& level_id) {
     {
         std::lock_guard lk(g_mu);
         g_pending_chapter_level = level_id;
-        g_pending_results_replay = false;
     }
     g_results_freeze.store(false, std::memory_order_relaxed);
     g_layer_game_world = 0;
@@ -3112,6 +3169,7 @@ void trigger_chapter_load_now(const std::string& level_id) {
 void init(const std::string& ios_assets_dir) {
     std::lock_guard lk(g_mu);
     g_ios_assets_dir = ios_assets_dir;
+    survival_sounds::init(ios_assets_dir);
     g_arena_present = {};
     g_arena_count = 0;
     g_ipad_level_index_path.clear();
@@ -3238,6 +3296,8 @@ void install() {
     fn_settings_inst = elf::find("_ZN8Settings11getInstanceEv");
     fn_settings_profile_active = elf::find("_ZN8Settings15isProfileActiveEi");
     fn_settings_get_profile = elf::find("_ZNK8Settings10getProfileEi");
+    fn_settings_get_current_profile = elf::find("_ZNK8Settings17getCurrentProfileEv");
+    fn_save_get_difficulty = elf::find("_ZNK8SaveGame13getDifficultyEv");
     fn_settings_get_profile_index = elf::find("_ZNK8Settings15getProfileIndexEv");
     fn_settings_set_profile_index = elf::find("_ZN8Settings15setProfileIndexEi");
     fn_save_has_completed = elf::find("_ZNK8SaveGame20hasGameBeenCompletedEv");
@@ -3275,6 +3335,10 @@ void install() {
             if (!cpu::hook_entry(fn, label, on_necromorph_death))
                 LOGW("[survival] could not hook %s", label);
         }
+    }
+    if (u32 fn = elf::find("_ZN18GameObjectPlayable22updateAutoHealthRefillEi")) {
+        if (!cpu::hook_entry(fn, "GameObjectPlayable::updateAutoHealthRefill", on_health_refill))
+            LOGW("[survival] could not hook GameObjectPlayable::updateAutoHealthRefill");
     }
     if (u32 fn = elf::find("_ZN18GameObjectPlayable3dieENS_11DeathMethodE")) {
         if (!cpu::hook_entry(fn, "GameObjectPlayable::die", on_player_die))
@@ -3380,24 +3444,32 @@ void install() {
             LOGW("[survival] ActionDecideLurker::resume could not be hooked");
     }
 
-    // Locate ActionIntroSequenceBrute code ranges for non-blocking Survival Brute intros.
-    u32 intro_lo = ~0u, intro_hi = 0;
+    // Code that is told of Survival:
+    // - ActionIntroSequenceBrute::start/onAnimWindow* do not take over the camera, change the field of view or freeze the
+    //   player while the Waterworks Brute jumps down and roars.
+    // - GameMode::isMode, which only Hud calls: Restart in the pause menu asks once and starts the arena again, without the
+    //   choice of checkpoint or chapter, and Restart and Quit ask with the texts for Survival.
+    // - GameObject::pickRandomCreditsPickup finds none: what would have been Credits, which are lost with the run, is
+    //   ammo instead.
+    // - GameObjectPickup::doSpawnArc: with too many items on the ground, the oldest one goes (see set_item_limit).
+    // - ActionDeathSequence::update: a body goes after 2 seconds instead of 10.
     for (const auto& sym : elf::g_game.symbols) {
         if (sym.size == 0) continue;
-        if (sym.name == "_ZN2ai24ActionIntroSequenceBrute5startEv" ||
+        if (sym.name == "_ZN8GameMode6isModeENS_12GameModeTypeE.clone.3" ||
+            sym.name == "_ZNK10GameObject23pickRandomCreditsPickupEv" ||
+            sym.name == "_ZN16GameObjectPickup10doSpawnArcEv" ||
+            sym.name == "_ZN2ai19ActionDeathSequence6updateEi" ||
+            sym.name == "_ZN2ai24ActionIntroSequenceBrute5startEv" ||
             sym.name == "_ZN2ai24ActionIntroSequenceBrute17onAnimWindowStartERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP12AnimPlayer3D" ||
             sym.name == "_ZN2ai24ActionIntroSequenceBrute15onAnimWindowEndERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP12AnimPlayer3D" ||
             sym.name == "_ZN2ai24ActionIntroSequenceBrute18onAnimWindowUpdateERKN5eastl12basic_stringIwN2im20StringEASTLAllocatorEEEP12AnimPlayer3Df") {
-            intro_lo = std::min(intro_lo, sym.addr);
-            intro_hi = std::max(intro_hi, sym.addr + sym.size);
+            g_survival_rules.add(sym.addr, sym.size);
         } else if (sym.name == "_ZN2ai24ActionIntroSequenceBrute9onAnimEndEP12AnimPlayer3Daa") {
             g_brute_intro_animend_begin = sym.addr;
             g_brute_intro_animend_end = sym.addr + sym.size;
         }
     }
-    if (intro_lo < intro_hi) {
-        g_brute_intro_begin = intro_lo;
-        g_brute_intro_end = intro_hi;
+    if (!g_survival_rules.empty()) {
         if (u32 fn = elf::find("_ZNK11GameModeMap7getModeEv")) {
             if (!cpu::replace_function(fn, "GameModeMap::getMode", on_gamemode_map_get_mode))
                 LOGW("[survival] could not replace GameModeMap::getMode");
@@ -3444,6 +3516,22 @@ void install() {
     if (u32 fn = elf::find("_ZN13WidgetHandler11drawWidgetsERN2im14SpriteGraphicsE")) {
         if (!cpu::hook_entry(fn, "WidgetHandler::drawWidgets", on_widget_handler_draw_widgets))
             LOGW("[survival] could not hook WidgetHandler::drawWidgets");
+    }
+
+    if (available()) {
+        settings::get_or_seed_int(kShowStatsKey, 0);
+        const auto snapshot = [] {
+            survival_hud::Snapshot s;
+            s.active = g_active.load(std::memory_order_relaxed);
+            if (!s.active) return s;
+            std::lock_guard lk(g_mu);
+            s.timed = g_sched.is_timed();
+            s.clock_ms = g_sched.display_clock_ms();
+            s.combo = g_sched.combo();
+            s.combo_ms = g_sched.combo_ms_left();
+            return s;
+        };
+        if (!survival_hud::install(snapshot)) LOGW("[survival] unrecognized game code: no combo, clock and Credits on the screen");
     }
 
     // Hook LayerGameWorld to present native retail Survival Results screens (UI_SURVIVAL_RESULTS_*)
@@ -3650,6 +3738,9 @@ void append_map_listings(std::vector<std::string>& filenames) {
 }
 
 void on_level_load(const std::string& level_id) {
+    survival_hud::reset();
+    survival_sounds::stop();
+    g_results_count.stop();
     g_main_menu = 0;
     clear_custom_menu_widgets();
     g_active_select_state = MainMenuState::MainMenu;
@@ -3657,10 +3748,6 @@ void on_level_load(const std::string& level_id) {
     g_pending_menu_back.store(false, std::memory_order_relaxed);
     g_results_freeze.store(false, std::memory_order_relaxed);
     g_layer_game_world = 0;
-    {
-        std::lock_guard lk(g_mu);
-        g_pending_results_replay = false;
-    }
     reset_story_reward_state(false);
 
     const auto* arena = survival_core::find_arena_by_id(level_id);
@@ -3763,6 +3850,7 @@ void on_level_load(const std::string& level_id) {
     g_active.store(true, std::memory_order_relaxed);
     g_pending_survival.store(false, std::memory_order_relaxed);
     apply_survival_update_range(true);
+    set_item_limit();
     LOGI("[survival] started arena %d: %s (%s, %zu waves, %zu spawn zones)", arena->number, arena->title,
          mode == survival_core::Mode::Timed ? "5 Minutes to Kill" : "Endless", plan.waves.size(), plan.zones.size());
 }
@@ -3773,7 +3861,6 @@ bool launch_arena(int n, bool timed) {
     g_pending_launch_arena = n;
     g_pending_launch_mode = timed ? survival_core::Mode::Timed : survival_core::Mode::Endless;
     g_pending_launch_chapter.clear();
-    g_pending_results_replay = false;
     g_pending_survival.store(true, std::memory_order_relaxed);
     return true;
 }
@@ -3842,7 +3929,11 @@ void game_frame(u32 world, u32 player) {
         return;
     }
     watch_run_end(player);
-    if (g_results_freeze.load(std::memory_order_relaxed)) return;
+    tick_results_page();
+    if (g_results_freeze.load(std::memory_order_relaxed)) {
+        survival_sounds::alarm(false);
+        return;
+    }
     if (!world || !player) return;
 
     apply_survival_update_range(true);
@@ -3865,8 +3956,13 @@ void game_frame(u32 world, u32 player) {
     }
     if (need_starter_kit) {
         const bool granted_cutter = apply_starter_kit(player);
-        LOGI("[survival] initialized Survival loadout (profile_carryover=%d starter_cutter_granted=%d, health/stasis full)",
-             g_used_profile_loadout ? 1 : 0, granted_cutter ? 1 : 0);
+        const bool nightmare = is_nightmare();
+        {
+            std::lock_guard lk(g_mu);
+            g_sched.set_heals(!nightmare);
+        }
+        LOGI("[survival] initialized Survival loadout (profile_carryover=%d starter_cutter_granted=%d, health/stasis full%s)",
+             g_used_profile_loadout ? 1 : 0, granted_cutter ? 1 : 0, nightmare ? "; Nightmare: nothing heals" : "");
     }
 
     // Do not advance survival timers or spawn enemies while paused or menus are open.
@@ -3922,7 +4018,11 @@ void game_frame(u32 world, u32 player) {
     {
         std::lock_guard lk(g_mu);
         const bool was_finished = g_sched.is_finished();
+        const int combo_before = g_sched.combo();
         g_sched.tick(dt_ms, alive_enemies, brute_alive, max_normal, max_with_brute, due_waves);
+        survival_hud::tick(std::min(dt_ms, survival_core::Scheduler::kMaxTickMs), g_sched.combo());
+        if (survival_sounds::is_loss(combo_before, g_sched.combo())) survival_sounds::play(survival_sounds::Sound::combo_lost);
+        survival_sounds::alarm(survival_sounds::alarm_wanted(g_sched.is_timed(), g_sched.display_clock_ms()));
         if (!was_finished && g_sched.is_finished()) {
             save_personal_bests_locked();
             bank_survival_rewards_locked();
@@ -4082,9 +4182,13 @@ void game_frame(u32 world, u32 player) {
         mem::w8(chosen->addr + kSpawnZoneReusableOffset, 1);
         mem::w8(chosen->addr + kSpawnZoneSurvivalFlagOffset, 1);
         cpu::call(fn_spawnzone_spawn, {chosen->addr});
+        const u32 enemy = mem::r32(chosen->addr + kSpawnZoneCurrentEnemyOffset);
         int total_spawns = 0;
         {
             std::lock_guard lk(g_mu);
+            // What was at this address before is gone: its death is not this one's.
+            g_counted_deaths.erase(enemy);
+            g_last_hit_ids.erase(enemy);
             g_sched.on_wave_spawned(chosen_wi);
             total_spawns = g_sched.total_spawns();
         }
@@ -4100,6 +4204,9 @@ void game_frame(u32 world, u32 player) {
 }
 
 bool event(const SDL_Event& e) {
+    if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_CONTROLLERBUTTONDOWN || (e.type == SDL_KEYDOWN && !e.key.repeat)) {
+        g_results_skip.store(true, std::memory_order_relaxed);
+    }
     // Handle Escape -> Back while on native UI_PLAY / Survival Select / Chapter Select screens.
     if (g_on_custom_menu.load(std::memory_order_relaxed) && e.type == SDL_KEYDOWN && !e.key.repeat &&
         e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
@@ -4130,10 +4237,11 @@ void draw(int screen_w, int screen_h) {
         }
     }
 
-    // 1. Active in-game Survival HUD bar + Wave Banner (hidden once the retail Results screen takes over).
-    if (available() && g_active.load(std::memory_order_relaxed) &&
+    // 1. Our own line of numbers and the wave messages, which the iPad game does not have: only if asked for. They stay
+    // below the game's display (survival_hud.cpp), and are hidden in menus, whose buttons are there, and on the results page.
+    if (settings::get_int(kShowStatsKey, 0) && input::controls_active() && available() && g_active.load(std::memory_order_relaxed) &&
         !g_results_freeze.load(std::memory_order_relaxed)) {
-        int arena_num = 0, kills = 0, score = 0, combo = 0, wave = 0, total_waves = 0, bonus_ms = 0;
+        int arena_num = 0, kills = 0, score = 0, wave = 0, total_waves = 0, bonus_ms = 0;
         int credits = 0, credit_bonus = 0;
         u64 clock_ms = 0;
         bool started = false, run_over = false, timed = false;
@@ -4144,7 +4252,6 @@ void draw(int screen_w, int screen_h) {
             arena_num = g_active_arena_num;
             kills = g_sched.kills();
             score = g_sched.score();
-            combo = g_sched.combo();
             wave = g_sched.current_wave();
             total_waves = g_sched.total_waves();
             clock_ms = g_sched.display_clock_ms();
@@ -4177,13 +4284,8 @@ void draw(int screen_w, int screen_h) {
             }
             char hud[256];
             const char* prefix = timed ? "5 MIN | " : "";
-            if (combo > 1) {
-                std::snprintf(hud, sizeof hud, "%s%s | %s | %s | KILLS %d | COMBO %d | SCORE %d | %s", prefix,
-                              title, clock_str.c_str(), wave_str, kills, combo, score, credit_str);
-            } else {
-                std::snprintf(hud, sizeof hud, "%s%s | %s | %s | KILLS %d | SCORE %d | %s", prefix, title,
-                              clock_str.c_str(), wave_str, kills, score, credit_str);
-            }
+            std::snprintf(hud, sizeof hud, "%s%s | %s | %s | KILLS %d | SCORE %d | %s", prefix, title,
+                          clock_str.c_str(), wave_str, kills, score, credit_str);
             const u32 hud_color =
                 (timed && clock_ms <= kTimedLowClockWarningMs) ? 0xff9040ffu : 0x70e8ffffu;
             float hud_px = px;
@@ -4194,10 +4296,7 @@ void draw(int screen_w, int screen_h) {
                 tw = hle::overlay_text(-10000, -10000, hud_px, hud, 0);
             }
             const float hx = (sw - tw) * 0.5f;
-            float hy = 10.0f * px;
-            if (settings::get_int("show_fps", 0)) {  // sit below the FPS counter, whose box ends 12 of its pixels down
-                hy = std::max(hy, 12.0f * hle::overlay_pixel(screen_h) + 4.0f * hud_px);
-            }
+            const float hy = survival_hud::bottom() * sh + 4.0f * hud_px;  // also clear of the FPS counter
             hle::overlay_rect(hx - 4 * hud_px, hy - 3 * hud_px, tw + 8 * hud_px, 13 * hud_px, 0x061018c8u);
             hle::overlay_text(hx, hy, hud_px, hud, hud_color);
 
@@ -4223,9 +4322,6 @@ companion::SurvivalState companion_state() {
     out.timed = g_sched.is_timed();
     out.clock_ms = g_sched.display_clock_ms();
     out.wave = g_sched.current_wave();
-    out.combo = g_sched.combo();
-    out.combo_ms = g_sched.combo_ms_left();
-    out.combo_window_ms = survival_core::Scheduler::kComboWindowMs;
     out.score = g_sched.score();
     out.best_score = get_best_score(g_bests_slot, g_active_arena_num, out.timed);
     out.kills = g_sched.kills();

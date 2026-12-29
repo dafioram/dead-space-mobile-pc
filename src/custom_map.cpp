@@ -2,7 +2,6 @@
 
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <mutex>
 
 #include "elf_loader.h"
@@ -26,7 +25,8 @@ std::string open(const std::string& path, const std::function<bool(const std::st
     const std::filesystem::path file = host_file::path(path);
     if (!std::filesystem::is_regular_file(file, error)) return "There is no file \"" + path + "\".";
     std::ifstream in(file, std::ios::binary);
-    Bytes bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    Bytes bytes;
+    if (!in.is_open() || !host_file::read_rest(in, bytes)) return "\"" + path + "\" cannot be read.";
     Scene scene;
     if (!read_scene(bytes, scene)) return "\"" + path + "\" is not a map of this game (NAME.scene.sb), or it is damaged.";
     if (scene.environment.empty()) return "\"" + path + "\" has no rooms: nothing in it comes from an environment model (env_*.m3g).";

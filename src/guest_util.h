@@ -11,6 +11,9 @@ namespace guest {
 // The object is heap allocated and never freed (call sparingly, or cache the result).
 u32 wstring(const std::string& ascii);
 
+// The same for a moment only: one object, used again by the next call. For functions that copy what they keep.
+u32 temp_wstring(const std::string& ascii);
+
 // Calls a virtual method: slot = byte offset into the vtable.
 u32 vcall(u32 obj, u32 slot, std::initializer_list<u32> extra = {});
 

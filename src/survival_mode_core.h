@@ -309,6 +309,24 @@ inline bool should_wait_for_farther_zone(float nearest_pick_dist, bool farther_z
     return nearest_pick_dist < min_dist && farther_zone_busy && alive_enemies > 0;
 }
 
+// Functions of the game, to tell which of them made a call by its return address.
+class CodeRanges {
+public:
+    void add(std::uint32_t begin, std::uint32_t size) { ranges_.push_back({begin, size}); }
+    bool contains(std::uint32_t address) const {
+        for (const auto& [begin, size] : ranges_) {
+            if (address - begin < size) return true;
+        }
+        return false;
+    }
+    bool empty() const { return ranges_.empty(); }
+
+private:
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges_;
+};
+
+inline constexpr int kMaxItemsOnGround = 10;
+
 // What a Survival run gives to the Story of its save slot.
 struct Rewards {
     int credits = 0;
@@ -581,6 +599,77 @@ inline std::string format_time(std::uint64_t elapsed_ms) {
                   static_cast<unsigned long long>(secs));
     return buf;
 }
+
+// The numbers of the results page, which count up one after another (iPad EndlessSurvivalResults and TimedSurvivalResults).
+class ResultsCount {
+public:
+    static constexpr int kWaitMs = 1000;   // before the first
+    static constexpr int kCountMs = 3000;  // for each, or less: the slowest is one in 300 ms
+    static constexpr double kSlowest = 1.0 / 300.0;
+    enum class Format { number, time, none };
+    struct Line {
+        const char* entity;
+        std::int64_t value;  // milliseconds for a time
+        bool counts = true;  // the best results are there at once
+        Format format = Format::number;
+        std::string text{};
+    };
+
+    void start(std::vector<Line> lines) {
+        *this = {};
+        lines_ = std::move(lines);
+        running_ = !lines_.empty();
+    }
+    void stop() { running_ = false; }
+    bool running() const { return running_; }
+    bool counting() const { return running_ && started_; }  // the sound goes on
+
+    // `show` gets each line whose text is new. True when the last one is done.
+    template <class Show>
+    bool tick(int ms, Show&& show) {
+        if (!running_ || ms <= 0) return false;
+        if (!started_) {
+            waited_ += ms;
+            started_ = waited_ >= kWaitMs;
+            return false;
+        }
+        Line& line = lines_[at_];
+        const double target = double(line.value), rate = std::max(target / kCountMs, kSlowest);
+        shown_ = line.counts ? std::min(target, shown_ + rate * ms) : target;
+        const bool reached = shown_ >= target;
+        put(line, reached ? line.value : std::int64_t(shown_), show);
+        return reached && next();
+    }
+    template <class Show>
+    bool finish(Show&& show) {
+        if (!running_) return false;
+        do put(lines_[at_], lines_[at_].value, show);
+        while (!next());
+        return true;
+    }
+
+private:
+    template <class Show>
+    static void put(Line& line, std::int64_t value, Show&& show) {
+        std::string text = line.format == Format::none   ? "----"
+                           : line.format == Format::time ? format_time(std::uint64_t(value))
+                                                         : std::to_string(value);
+        if (text == line.text) return;
+        line.text = std::move(text);
+        show(line);
+    }
+    bool next() {
+        shown_ = 0;
+        running_ = ++at_ < lines_.size();
+        return !running_;
+    }
+
+    std::vector<Line> lines_;
+    std::size_t at_ = 0;
+    int waited_ = 0;
+    double shown_ = 0;
+    bool running_ = false, started_ = false;
+};
 
 // Best results are kept for each save slot, 0 to 2 (survival_save.h). v1.4 had one set for all slots in port_settings.ini,
 // under keys without a slot; those are no longer read.
@@ -1475,6 +1564,7 @@ public:
     static constexpr int kDefaultMaxEnemies = 6;
     static constexpr int kDefaultMaxWithBrute = 3;
     static constexpr int kGlobalSpawnStaggerMs = 650;
+    static constexpr int kMaxTickMs = 250;
     static constexpr int kComboWindowMs = 6000;
     static constexpr int kBannerDurationMs = 3500;
     static constexpr int kTimeBonusFlashMs = 1800;
@@ -1533,6 +1623,7 @@ public:
         combo_ = 0;
         combo_timer_ms_ = 0;
         last_combo_hit_id_ = kNoHitId;
+        heals_ = true;
         bonus_credits_ = 0;
         last_credits_bonus_ = 0;
         credits_flash_ms_ = 0;
@@ -1552,7 +1643,7 @@ public:
               std::vector<std::size_t>& due_waves_out) {
         due_waves_out.clear();
         if (dead_ || finished_ || dt_ms <= 0 || plan_.waves.empty()) return;
-        const int dt = std::min(dt_ms, 250);
+        const int dt = std::min(dt_ms, kMaxTickMs);
         elapsed_ms_ += std::uint64_t(dt);
         if (mode_ == Mode::Timed) {
             if (remaining_ms_ <= std::uint64_t(dt)) {
@@ -1665,7 +1756,7 @@ public:
         for (const ComboLevel& level : kComboLevels) {
             if (combo_ != level.hits) continue;
             award_credits(level.credits);
-            if (mode_ != Mode::Timed) return level.health;
+            if (mode_ != Mode::Timed) return heals_ ? level.health : 0;
             award_time(level.time_ms);
         }
         return 0;
@@ -1744,6 +1835,9 @@ public:
     int best_combo() const { return best_combo_; }
     int combo() const { return combo_; }
     int combo_ms_left() const { return combo_timer_ms_; }
+    // Nothing restores health in a run from a Nightmare slot, as in its Story.
+    void set_heals(bool heals) { heals_ = heals; }
+    bool heals() const { return heals_; }
     // Combo and Brute Credits plus a tenth of the score.
     int credits_earned() const { return bonus_credits_ + score() / kScorePerCredit; }
     int last_credits_bonus() const { return credits_flash_ms_ > 0 ? last_credits_bonus_ : 0; }
@@ -1808,6 +1902,7 @@ private:
     int combo_ = 0;
     int combo_timer_ms_ = 0;
     int last_combo_hit_id_ = kNoHitId;
+    bool heals_ = true;
     int bonus_credits_ = 0;
     int last_credits_bonus_ = 0;
     int credits_flash_ms_ = 0;

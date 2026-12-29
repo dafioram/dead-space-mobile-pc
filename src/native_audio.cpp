@@ -56,6 +56,7 @@ std::string g_dump_path;
 
 std::unordered_map<std::string, sound_base::Record> g_records;
 fsb_library::Library g_fsb_lib;
+std::unordered_map<std::string, fsb_library::Library> g_other_banks;  // by file, for play_bank_clip
 std::unordered_map<std::string, std::shared_ptr<const audio_mixer::Clip>> g_clip_cache;
 std::unordered_map<std::string, u32> g_duration_cache;
 std::unordered_map<std::string, std::size_t> g_last_variant;
@@ -730,6 +731,34 @@ int play_fsb_clip(const char* ref, bool loop, int mode, float x, float y, float 
     return g_mixer.play_sfx(entry->sample.name, clip, mode, pos, min_range, max_range);
 }
 
+int play_bank_clip(const std::string& bank_file, const std::string& name, bool loop, float volume) {
+    if (!g_active) return -1;
+    ensure_initialized();
+    if (!sound_enabled_in_tweaks()) return -1;
+    const std::string key = bank_file + "#" + name;
+    auto it = g_clip_cache.find(key);
+    if (it == g_clip_cache.end()) {
+        const auto [bank, added] = g_other_banks.try_emplace(bank_file);
+        std::string err = "the bank cannot be read";
+        if (added) bank->second.index_file(host_file::path(bank_file), &err);
+        std::shared_ptr<audio_mixer::Clip> clip;
+        if (const auto* entry = bank->second.find(host_file::utf8(host_file::path(bank_file).filename()) + "#" + name)) {
+            clip = std::make_shared<audio_mixer::Clip>();
+            if (!bank->second.load_clip(*entry, *clip, false, &err)) clip.reset();
+        }
+        if (clip) {
+            ++g_fsb_decoded;
+            for (float& sample : clip->samples) sample *= volume;
+        } else {
+            ++g_missing_clips;
+            LOGW("native audio: no clip %s (%s)", key.c_str(), err.c_str());
+        }
+        it = g_clip_cache.emplace(key, std::move(clip)).first;
+    }
+    if (!it->second) return -1;
+    return g_mixer.play_sfx(name, it->second, 0, {}, 0.0f, 0.0f, loop);
+}
+
 void stop_handle(int handle) {
     if (!g_active || handle < 0) return;
     g_mixer.stop_sfx(handle, {});
@@ -765,6 +794,7 @@ void shutdown() {
     g_duration_cache.clear();
     g_records.clear();
     g_fsb_lib.clear();
+    g_other_banks.clear();
     g_initialized = false;
     std::lock_guard<std::mutex> lk(g_dump_mu);
     if (g_dump_file) {

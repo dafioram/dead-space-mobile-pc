@@ -103,7 +103,7 @@ Dead Space Mobile has no Med Pack pickups (`GameObject::pickRandomPickup` drops 
 2. Queries `SaveGame::getDifficulty()` (`0x18efbc`). If `difficulty == 3` (`DIFF_NIGHT` / Nightmare), returns
    immediately — **auto-regeneration is completely disabled on Nightmare**.
 3. Checks that the player is alive and `[player + 0x25c] < getHealthMax()`.
-4. Waits until `[player + 0x2d0] > GameConstants[+0xa8]` (`250` ms; reset to `0` on relevant player state transitions
+4. Waits until `[player + 0x2d0] > GameConstants[+0xa8]` (`5000` ms; reset to `0` on relevant player state transitions
    such as `0x192d64`).
 5. Selects the recharge rate (HP/second) from suit tier `[player + 0x560]` (`upgrade_level_rig`):
 

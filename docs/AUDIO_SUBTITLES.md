@@ -41,7 +41,8 @@ up in edited games. Both players can play the same ones:
 | `0x19` | EA Speex | The game's decoder (`src/game_codecs.cpp`) |
 | `0x13` | EA-XMA | Nothing: it is in the game's codec table, but neither player has a decoder |
 
-The native player also reads uncompressed 16-bit PCM from FSB4 banks (`src/fsb_library.h`), as in the iPad version.
+The native player also reads uncompressed 16-bit PCM from FSB4 banks (`src/fsb_library.h`), as in the iPad version. The
+[sounds of Survival](SURVIVAL.md#sounds) come from there.
 
 ### The game's decoders
 

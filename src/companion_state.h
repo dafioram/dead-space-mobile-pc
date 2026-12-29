@@ -25,7 +25,6 @@ struct SurvivalState {
     std::string arena;
     std::uint64_t clock_ms = 0;  // left in 5 Minutes to Kill, survived in Endless
     int wave = 0;
-    int combo = 0, combo_ms = 0, combo_window_ms = 1;
     int score = 0, best_score = 0, kills = 0, credits = 0;
 };
 

@@ -77,7 +77,7 @@ There is one page: the map fills the window, and everything else is in its corne
 
 | Corner | Story | Survival |
 |---|---|---|
-| Top left | Chapter, objective, distance | Mode, wave, arena, clock, combo and the next bonus, score, best total, kills, Credits earned |
+| Top left | Chapter, objective, distance | Mode, wave, arena, clock, score, best total, kills, Credits earned |
 | Bottom left | The weapon in hand, and all the ammo of each other one | The same |
 | Top right | Health, Stasis, oxygen | The same |
 | Bottom right | Credits, Power Nodes | The enemies' symbols, dimmed for those that are not there |
@@ -86,7 +86,7 @@ There is one page: the map fills the window, and everything else is in its corne
   units, the small one 540x360.
 - **The small page** is used in windows less than 720 pixels wide or 600 high, times the display's text size (150% is
   1080x900). It has the numbers in a column on the left, and below the map the objective, or Survival's time, wave,
-  combo, kills and score.
+  kills and score.
 - **The map's place** is between the columns. A whole Story level that is much wider than high goes between the
   objective and the weapons instead, over nearly the full width.
 
@@ -142,7 +142,7 @@ While paused and on Survival's results screen, there is no live player to read, 
 | Its limit | `GameObjectPlayable::getAmmoMaxItemCount` stacks of `Item::getInventoryQuantity`, as in `Inventory::canAddItem` | Live |
 | Stasis | the Stasis weapon's clip; `WeaponStasis::getStasisLevel` for the charge that is coming back | Live |
 | Objective | `GameWorld +0xf4`; text key at `Objective +8`, `+0x3c`; target from `getObjectiveTarget` | Live in Story, none in Survival |
-| Survival timer, score, combo | `survival_core::Scheduler` | Already ours |
+| Survival timer, score | `survival_core::Scheduler` | Already ours |
 | Path nodes | `PathFinder` at world `+0x360` | Live |
 | Doors | open: state `+0x1e4` is 4 to 6; locked: `+0x1ec`, `+0x170` or `+0x3c0` set. The state is 0 for doors far away | Live |
 | Items, enemies, stations, benches, stores | `objs::world_objects` by class (`Bench` and `Store` have their own) | Live |
