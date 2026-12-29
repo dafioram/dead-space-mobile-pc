@@ -43,6 +43,7 @@
 #include "devmode.h"
 #include "frame_pacer.h"
 #include "input.h"
+#include "ipad_assets.h"
 #include "input_policy.h"
 #include "lights.h"
 #include "menu_nav.h"
@@ -271,6 +272,7 @@ int main(int argc, char** argv) {
         else if (a == "--legacy-audio") native_audio::set_requested(false);
         else if (a == "--data") data = next();
         else if (a == "--no-save") no_save = true;
+        else if (a == "--ipad-player-model") ipad_assets::set_player_model_requested(true);
         else if (a == "--unlock-hard") unlock_hard::set_requested(true);
         else if (a == "--unlock-ng-plus-difficulty") ng_plus_arg = true;
         else if (a == "--native-prep") {
@@ -541,6 +543,7 @@ int main(int argc, char** argv) {
     texpack::init(base, settings::get_int("texture_packs", 1) != 0, dump_png || settings::get_int("texture_dump", 0) != 0,
                   hd_tex_dir, assets, ios_assets_dir);
     survival::init(ios_assets_dir);
+    ipad_assets::init(assets, ios_assets_dir);
     if (survival_arg > 0) {
         if (survival::arena_available(survival_arg)) {
             survival::set_startup_arena(survival_arg);

@@ -102,10 +102,21 @@ inline std::uint64_t expected_level_bytes(std::uint32_t internal_format, std::ui
     return ((std::uint64_t(w) + 3u) / 4u) * ((std::uint64_t(h) + 3u) / 4u) * std::uint64_t(bpb);
 }
 
+constexpr std::size_t kHeaderBytes = 64;
+constexpr std::uint8_t kMagic[12] = {0xAB, 'K', 'T', 'X', ' ', '1', '1', 0xBB, '\r', '\n', 0x1A, '\n'};
+
+// The size of the largest level, from the start of a file.
+inline bool size_from_header(const std::uint8_t* bytes, std::size_t size, int& w, int& h) {
+    if (!bytes || size < kHeaderBytes || std::memcmp(bytes, kMagic, 12) != 0) return false;
+    const std::uint32_t width = rd32le(bytes + 36), height = rd32le(bytes + 40);
+    if (width == 0 || height == 0 || width > kMaxDimension || height > kMaxDimension) return false;
+    w = int(width), h = int(height);
+    return true;
+}
+
 inline bool parse_ktx1(const std::uint8_t* bytes, std::size_t size, KtxFile& out) {
     out = {};
-    static constexpr std::uint8_t kMagic[12] = {0xAB, 'K', 'T', 'X', ' ', '1', '1', 0xBB, '\r', '\n', 0x1A, '\n'};
-    if (!bytes || size < 64 || std::memcmp(bytes, kMagic, 12) != 0) return false;
+    if (!bytes || size < kHeaderBytes || std::memcmp(bytes, kMagic, 12) != 0) return false;
     if (rd32le(bytes + 12) != 0x04030201u) return false;  // little-endian only
     const std::uint32_t gl_type = rd32le(bytes + 16);
     const std::uint32_t gl_format = rd32le(bytes + 24);

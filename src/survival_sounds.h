@@ -3,7 +3,6 @@
 #pragma once
 
 #include <cstdint>
-#include <string>
 #include <vector>
 
 #include "survival_mode_core.h"
@@ -31,7 +30,6 @@ constexpr bool is_loss(int combo_before, int combo_now) {
 }
 constexpr bool alarm_wanted(bool timed, std::uint64_t clock_ms) { return timed && clock_ms > 0 && clock_ms <= 20000; }
 
-void init(const std::string& ipad_files);  // its folder, or "" for none
 void play(Sound sound);
 // Each goes on until it is switched off. To be called again in every frame is fine.
 void alarm(bool on);     // the last 20 seconds of 5 Minutes to Kill

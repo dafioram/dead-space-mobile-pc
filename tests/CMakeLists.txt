@@ -1,3 +1,6 @@
+# Several tests check with assert(), which the release build types leave out.
+add_compile_options(-UNDEBUG)
+
 find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 find_package(ZLIB REQUIRED)
 
@@ -269,6 +272,16 @@ add_executable(ios_asset_decoders_tests ios_asset_decoders_tests.cpp)
 target_include_directories(ios_asset_decoders_tests PRIVATE ../src)
 add_test(NAME ios_asset_decoders COMMAND ios_asset_decoders_tests)
 set_tests_properties(ios_asset_decoders PROPERTIES TIMEOUT 60)
+
+add_executable(ipad_assets_tests ipad_assets_tests.cpp ../src/ipad_assets.cpp ../src/log.cpp)
+target_include_directories(ipad_assets_tests PRIVATE ../src)
+add_test(NAME ipad_assets COMMAND ipad_assets_tests)
+set_tests_properties(ipad_assets PROPERTIES TIMEOUT 60)
+
+add_executable(ui_atlas_tests ui_atlas_tests.cpp ../src/ui_atlas.cpp)
+target_include_directories(ui_atlas_tests PRIVATE ../src)
+add_test(NAME ui_atlas COMMAND ui_atlas_tests)
+set_tests_properties(ui_atlas PROPERTIES TIMEOUT 60)
 
 add_executable(sps_decode_tests sps_decode_tests.cpp)
 target_include_directories(sps_decode_tests PRIVATE ../src)

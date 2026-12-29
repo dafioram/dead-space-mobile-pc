@@ -283,7 +283,9 @@ void test_ipad_textures_index_and_decode() {
     assert(ipad_textures::android_m3g_level0_info(116, 8, 8, gl_fmt, bytes) && gl_fmt == tex_decode::k_ETC1_RGB8 && bytes == 32);
     assert(ipad_textures::android_m3g_level0_info(120, 8, 8, gl_fmt, bytes) && gl_fmt == tex_decode::k_ATC_RGB && bytes == 32);
     assert(ipad_textures::android_m3g_level0_info(121, 8, 8, gl_fmt, bytes) && gl_fmt == tex_decode::k_ATC_RGBA_EXPLICIT && bytes == 64);
-    assert(!ipad_textures::android_m3g_level0_info(125, 8, 8, gl_fmt, bytes));
+    assert(ipad_textures::android_m3g_level0_info(125, 16, 8, gl_fmt, bytes) && gl_fmt == tex_decode::k_PVRTC_RGBA_4BPPV1 && bytes == 64);
+    assert(ipad_textures::android_m3g_level0_info(124, 4, 4, gl_fmt, bytes) && gl_fmt == tex_decode::k_PVRTC_RGB_4BPPV1 && bytes == 32);
+    assert(!ipad_textures::android_m3g_level0_info(126, 8, 8, gl_fmt, bytes));
 
     // Verify level-0 hash ignores trailing mip data in Android M3G pixel buffer.
     std::vector<std::uint8_t> etc_l0(32, 0x3Au);
@@ -379,9 +381,51 @@ void test_ipad_textures_index_and_decode() {
     fs::remove_all(root, ec);
 }
 
+// Textures Android does not have: matched by the iPad's own smaller version.
+void test_ipad_only_textures() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "deadspace-ipad-only-tex-tests";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path small = root / "ios_assets" / "published" / "textures", hd = root / "ios_assets" / "published_ipad2" / "textures";
+    const auto image = [](int size, int g) {
+        return build_m3g_image(m3g_image::kFormatPvrtc4Rgba, size, size, make_pvrtc4_solid(size, size, 0, g, 0));
+    };
+    const auto hash = [](const std::vector<std::uint8_t>& file) {
+        std::uint64_t h = 0;
+        m3g_image::Image2D parsed;
+        assert(ipad_textures::compute_m3g_upload_hash(file.data(), file.size(), h, parsed));
+        return h;
+    };
+    const auto rifle = image(8, 31), flame = image(8, 20), other = image(8, 10), android = image(8, 5);
+    fs::create_directories(root / "assets" / "published" / "textures");
+    write_file_bytes(small / "texture_burst_rifle.m3g", rifle);
+    write_file_bytes(hd / "texture_burst_rifle.m3g", image(16, 31));
+    write_file_bytes(hd / "texture_burst_rifle_spec.m3g", image(16, 31));
+    write_file_bytes(small / "texture_burst_rifle_vent_flame.m3g", flame);  // no larger one
+    write_file_bytes(hd / "texture_burst_rifle_vent_flame.m3g", flame);
+    write_file_bytes(small / "texture_not_listed.m3g", other);
+    write_file_bytes(hd / "texture_not_listed.m3g", image(16, 10));
+
+    ipad_textures::Index idx;
+    const auto scan = [&] { idx.scan(host_file::utf8(root / "assets"), host_file::utf8(root / "ios_assets")); };
+    scan();
+    assert(idx.diffuse_count() == 1 && idx.specular_count() == 1);
+    const auto* e = idx.find(hash(rifle));
+    assert(e && e->diffuse_w == 16 && e->spec_w == 16);
+    assert(!idx.find(hash(flame)) && !idx.find(hash(other)));
+
+    // If Android has a texture of that name, the game uploads that one.
+    write_file_bytes(root / "assets" / "published" / "textures" / "texture_burst_rifle.m3g", android);
+    scan();
+    assert(idx.find(hash(android)) && !idx.find(hash(rifle)));
+    fs::remove_all(root, ec);
+}
+
 }  // namespace
 
 int main() {
+    test_ipad_only_textures();
     test_pvrtc4_basic_and_punchthrough();
     test_m3g_image_parser();
     test_fsb4_reader();

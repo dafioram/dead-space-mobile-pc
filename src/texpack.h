@@ -47,6 +47,10 @@ bool load_ipad_diffuse(u64 raw_hash64, int max_gl_dim, Image& out);
 bool has_ipad_specular(u64 raw_hash64);
 bool load_ipad_specular(u64 raw_hash64, int max_gl_dim, int& w_out, int& h_out, std::vector<u8>& luma_out);
 
+// Whether a page of the game's own interface atlases (RGBA, bottom row first, as uploaded) should be kept, because there is
+// something better for it than the iPad's double-size one: a mod's picture, or an HD texture larger than that.
+bool interface_page_has_better(const u8* rgba, int w, int h);
+
 bool load_png(const std::string& path, Image& out);
 bool save_png(const std::string& path, const u8* rgba, int w, int h);
 

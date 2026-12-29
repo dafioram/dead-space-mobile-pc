@@ -3169,7 +3169,6 @@ void trigger_chapter_load_now(const std::string& level_id) {
 void init(const std::string& ios_assets_dir) {
     std::lock_guard lk(g_mu);
     g_ios_assets_dir = ios_assets_dir;
-    survival_sounds::init(ios_assets_dir);
     g_arena_present = {};
     g_arena_count = 0;
     g_ipad_level_index_path.clear();

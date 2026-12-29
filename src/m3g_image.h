@@ -25,6 +25,8 @@ struct Image2D {
     std::uint32_t height = 0;
     std::size_t pixel_offset = 0;  // offset of level-0 pixel bytes within source buffer
     std::size_t pixel_bytes = 0;   // total pixel payload bytes (including any mip levels)
+    std::size_t param_offset = 0;  // its first user parameter, if it has one (sprite atlases: the table of sprites)
+    std::size_t param_bytes = 0;
 };
 
 namespace detail {
@@ -39,8 +41,8 @@ inline bool read_u32(const std::uint8_t* data, std::size_t size, std::size_t& po
 
 }  // namespace detail
 
-// Finds and parses the first Image2D object (type 10) inside an uncompressed IM-M3G or JSR-184 file.
-inline bool parse_image2d(const std::uint8_t* data, std::size_t size, Image2D& out, std::string* err = nullptr) {
+// Finds and parses an Image2D object (type 10) inside an uncompressed IM-M3G or JSR-184 file: the first after `skip` others.
+inline bool parse_image2d(const std::uint8_t* data, std::size_t size, Image2D& out, std::string* err = nullptr, unsigned skip = 0) {
     static constexpr std::uint8_t kMagicIm[12] = {0xAB, 'I', 'M', '-', 'M', '3', 'G', 0xBB, '\r', '\n', 0x1A, '\n'};
     static constexpr std::uint8_t kMagicJsr[12] = {0xAB, 'J', 'S', 'R', '1', '8', '4', 0xBB, '\r', '\n', 0x1A, '\n'};
     auto fail = [&](const char* msg) {
@@ -68,7 +70,9 @@ inline bool parse_image2d(const std::uint8_t* data, std::size_t size, Image2D& o
                 std::uint32_t obj_len = 0;
                 if (!detail::read_u32(data, sec_end, lp, obj_len) || lp + obj_len > sec_end)
                     return fail("truncated M3G object");
-                if (obj_type == 10) {  // Image2D
+                if (obj_type == 10 && skip) {
+                    --skip;
+                } else if (obj_type == 10) {  // Image2D
                     std::size_t ip = lp;
                     const std::size_t iend = lp + obj_len;
                     std::uint32_t user_id = 0, anim_tracks = 0, user_params = 0;
@@ -78,11 +82,13 @@ inline bool parse_image2d(const std::uint8_t* data, std::size_t size, Image2D& o
                     if (std::size_t(anim_tracks) * 4 > iend - ip) return fail("invalid Image2D animTrackCount");
                     ip += std::size_t(anim_tracks) * 4;
                     if (!detail::read_u32(data, iend, ip, user_params)) return fail("truncated Image2D userParamCount");
+                    std::size_t param_offset = 0, param_bytes = 0;
                     for (std::uint32_t u = 0; u < user_params; u++) {
                         std::uint32_t key = 0, plen = 0;
                         if (!detail::read_u32(data, iend, ip, key) || !detail::read_u32(data, iend, ip, plen) ||
                             plen > iend - ip)
                             return fail("truncated Image2D user parameter");
+                        if (u == 0) param_offset = ip, param_bytes = plen;
                         ip += plen;
                     }
                     if (ip + 10 > iend) return fail("truncated Image2D fields");
@@ -92,7 +98,7 @@ inline bool parse_image2d(const std::uint8_t* data, std::size_t size, Image2D& o
                     if (!detail::read_u32(data, iend, ip, w) || !detail::read_u32(data, iend, ip, h))
                         return fail("truncated Image2D dimensions");
                     if (is_mut) {
-                        out = Image2D{fmt, true, w, h, 0, 0};
+                        out = Image2D{fmt, true, w, h, 0, 0, param_offset, param_bytes};
                         return true;
                     }
                     std::uint32_t pal_size = 0, pix_size = 0;
@@ -101,7 +107,7 @@ inline bool parse_image2d(const std::uint8_t* data, std::size_t size, Image2D& o
                     ip += pal_size;
                     if (!detail::read_u32(data, iend, ip, pix_size) || pix_size > iend - ip)
                         return fail("truncated Image2D pixel payload");
-                    out = Image2D{fmt, false, w, h, ip, pix_size};
+                    out = Image2D{fmt, false, w, h, ip, pix_size, param_offset, param_bytes};
                     return true;
                 }
                 obj_pos = lp + obj_len;
