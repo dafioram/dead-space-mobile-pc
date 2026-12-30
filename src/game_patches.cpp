@@ -1983,7 +1983,7 @@ void install() {
             c.set_reg(3, fx_bits);
         };
         if (cpu::hook_entry(f, "btDiscreteDynamicsWorld::stepSimulation", on_bullet_step))
-            LOGI("physics: high-FPS Bullet lockstep active above 60 Hz");
+            LOGI("physics: Bullet advances by the time of each frame");
     }
     if (u32 f_jump = elf::find("_ZN18GameObjectPlayable13updateJumpingEi"),
         f_move = elf::find("_ZN10GameObject13aiMoveTowardsEifRK9btVector3f");

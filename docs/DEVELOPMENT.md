@@ -152,7 +152,7 @@ write-permission job. The Windows installer stays manual; see [RELEASING.md](REL
 - `src/survival_hud.*`, `src/survival_hud_policy.h`: Survival's display, as on the iPad: clock, combo, Credits and the
   numbers that float up from an enemy. The Android game has the iPad's layout (`HUD_RIG_SURVIVAL`) but no code for it
 - `src/survival_sounds.*`: the iPad's sounds for Survival, from the imported files
-- `src/high_fps_physics.h`: high-FPS Bullet lockstep and zero-G landing guard
+- `src/high_fps_physics.h`: Bullet steps that match each frame's time, and the zero-G landing guard
 - `src/floor_step.*`: walking over low steps and onto slopes at any frame rate (see [STEPS_AND_SLOPES.md](STEPS_AND_SLOPES.md))
 - `src/weapon_cooldowns.*`: a cooldown of its own for each gun, for any slot of the player's weapon index
 - `src/fire_mode_switch.*`: lets Alt Fire turn the Ripper back while it is still switching, as the other guns do, and keeps the

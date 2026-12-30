@@ -1,4 +1,4 @@
-// High-FPS (>60 Hz) physics and simulation coupling policies.
+// Physics and simulation coupling policies for frame rates other than the game's 30 and 60 fps.
 // Pure, asset-free logic so frame-rate behavior can be unit-tested standalone.
 #pragma once
 
@@ -15,7 +15,10 @@ inline constexpr std::uint32_t kBulletLocalTimeOffset = 0xfcu;
 // Minimum variable substep (1 ms) below which Bullet accumulates normally instead of
 // running a near-zero-dt impulse solve.
 inline constexpr float kMinVariableStepSec = 0.001f;
-inline constexpr int kMaxTransitionSubSteps = 2;
+// Substeps may be this much longer than 1/60 s, so that the whole-millisecond frames of 60 and 30 fps (17 and 34 ms)
+// still take one and two.
+inline constexpr float kSubStepTolerance = 1.05f;
+inline constexpr float kFrameTimeUnitSec = 0.001f;  // the game counts frame times in whole milliseconds
 
 struct BulletStepPlan {
     float time_step = 0.0f;
@@ -26,35 +29,32 @@ struct BulletStepPlan {
 };
 
 // GameWorld::update passes (dt_ms * 0.001f, 5, 1.0f / 60.0f) to btDiscreteDynamicsWorld::stepSimulation.
-// Above 60 fps (dt < 1/60 s), Bullet skips substeps on frames where m_localTime < 1/60 s while
-// GameObjectLift, CameraController, GameObjectPickup, and direct-transform AI still advance every
-// render frame, causing 12-30 Hz vibration on moving gondolas and grappling enemies.
+// Bullet then runs as many whole 1/60 s steps as fit and keeps the rest for the next frame, while the camera, lifts,
+// pickups and most enemies advance by the time of the frame. Everything Bullet moves (Vandal, severed limbs, enemies in
+// a grab) trembles against them unless each frame takes the same number of steps: above 60 fps some frames have none,
+// at 50 fps every fifth has two, at 40 fps every second.
 //
-// Policy:
-// - At <= 60 fps (time_step >= fixed_time_step): pass through unchanged.
-// - At > 60 fps (kMinVariableStepSec <= time_step < fixed_time_step): fold any residual
-//   m_localTime into the current frame and run 1 exact substep (or 2 equal substeps on a
-//   single <=60 -> >60 transition frame when time_step + residual > fixed_time_step),
-//   clearing m_localTime to 0 so Bullet and per-frame objects stay in 1:1 lockstep with
-//   zero time drift and max substep <= fixed_time_step.
+// Policy: every frame advances Bullet by exactly its own time (and what an earlier frame left over), in the fewest equal
+// substeps of about 1/60 s or less. Whole 1/60 s steps are kept where they fit to within a millisecond, and the rest is
+// left for the next frame: a steady 60 fps comes in as 17, 17, 16 ms, and equal steps are closer to the real frames
+// than those numbers are. A frame too long for max_sub_steps passes through, and Bullet drops the excess.
 inline BulletStepPlan plan_bullet_step(float time_step, int max_sub_steps, float fixed_time_step, float local_time) {
     BulletStepPlan out{time_step, max_sub_steps, fixed_time_step, false, false};
     if (!std::isfinite(time_step) || !std::isfinite(fixed_time_step)) return out;
     if (max_sub_steps <= 0 || fixed_time_step <= 0.0f) return out;
-    if (time_step < kMinVariableStepSec || time_step >= fixed_time_step) return out;
+    if (time_step < kMinVariableStepSec || time_step > fixed_time_step * float(max_sub_steps)) return out;
 
     const float rem = std::isfinite(local_time) ? std::clamp(local_time, 0.0f, fixed_time_step) : 0.0f;
     const float total = time_step + rem;
-    if (total <= fixed_time_step) {
-        out.time_step = total;
-        out.max_sub_steps = 1;
-        out.fixed_time_step = total;
-    } else {
-        const int sub = std::min(max_sub_steps, kMaxTransitionSubSteps);
-        out.time_step = total;
-        out.max_sub_steps = sub;
-        out.fixed_time_step = total / float(sub);
-    }
+    const int whole = int(total / fixed_time_step);
+    const bool fits = whole >= 1 && whole <= max_sub_steps && total - float(whole) * fixed_time_step < kFrameTimeUnitSec;
+    const int sub = fits ? whole : std::clamp(int(std::ceil(total / (fixed_time_step * kSubStepTolerance))), 1, max_sub_steps);
+    float step = fits ? fixed_time_step : total / float(sub);
+    // Bullet counts the substeps as int(total / step): rounding must not cost one
+    while (int(total / step) < sub) step = std::nextafter(step, 0.0f);
+    out.time_step = total;
+    out.max_sub_steps = sub;
+    out.fixed_time_step = step;
     out.clear_local_time = true;
     out.adjusted = true;
     return out;

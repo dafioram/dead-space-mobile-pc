@@ -1,8 +1,11 @@
 #include "high_fps_physics.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 
@@ -14,13 +17,22 @@ bool near(float a, float b, float eps = 1e-6f) {
     return std::fabs(a - b) <= eps;
 }
 
-void test_bullet_step_passthrough_at_or_below_60fps() {
+// What btDiscreteDynamicsWorld::stepSimulation does with its arguments: returns the time it simulates.
+float simulate(const high_fps_physics::BulletStepPlan& plan, float& local_time) {
+    if (plan.clear_local_time) local_time = 0.0f;
+    local_time += plan.time_step;
+    const int sub = local_time >= plan.fixed_time_step ? int(local_time / plan.fixed_time_step) : 0;
+    local_time -= float(sub) * plan.fixed_time_step;
+    return float(std::min(sub, plan.max_sub_steps)) * plan.fixed_time_step;
+}
+
+void test_bullet_step_passthrough() {
     constexpr float kFixed = 1.0f / 60.0f;
 
-    // 30 fps (33 ms) and exact 60 fps (1/60 s) and slow hitches pass through untouched.
-    for (float dt : {kFixed, 0.017f, 0.033f, 0.050f, 0.100f}) {
+    // Hitches that do not fit in the game's 5 substeps pass through untouched.
+    for (float dt : {0.084f, 0.100f, 0.5f}) {
         auto plan = high_fps_physics::plan_bullet_step(dt, 5, kFixed, 0.004f);
-        require(!plan.adjusted && !plan.clear_local_time, "dt >= 1/60s must not be altered");
+        require(!plan.adjusted && !plan.clear_local_time, "a long hitch must not be altered");
         require(plan.time_step == dt && plan.max_sub_steps == 5 && plan.fixed_time_step == kFixed,
                 "pass-through preserves original Bullet arguments");
     }
@@ -32,6 +44,41 @@ void test_bullet_step_passthrough_at_or_below_60fps() {
     }
     auto var_caller = high_fps_physics::plan_bullet_step(0.010f, 0, kFixed, 0.0f);
     require(!var_caller.adjusted, "maxSubSteps==0 callers are left untouched");
+}
+
+// Every frame moves Bullet by its own time, so what Bullet moves does not tremble against the camera.
+void test_bullet_step_matches_every_frame() {
+    constexpr float kFixed = 1.0f / 60.0f;
+    for (int ms = 1; ms <= 83; ++ms) {
+        float local_time = 0.0f, moved = 0.0f;
+        for (int f = 0; f < 50; ++f) {
+            const float dt = float(ms) * 0.001f;
+            const auto plan = high_fps_physics::plan_bullet_step(dt, 5, kFixed, local_time);
+            require(plan.fixed_time_step <= kFixed * 1.051f, "substeps stay at about 1/60 s or less");
+            const float now = simulate(plan, local_time);
+            require(near(now, dt, 0.00101f) && local_time < 0.00101f, "a frame advances Bullet by its time, to the millisecond");
+            moved += now;
+        }
+        require(near(moved + local_time, 50.0f * float(ms) * 0.001f, 1e-4f), "no time is lost");
+    }
+    // A steady 60 and 30 fps, in the whole milliseconds the game counts, are equal steps.
+    for (const auto& [frames, step] : {std::pair{std::array{17, 17, 16}, kFixed}, std::pair{std::array{33, 34, 33}, 2 * kFixed}}) {
+        float left = 0.0f;
+        for (int f = 0; f < 300; ++f) {
+            const float now = simulate(high_fps_physics::plan_bullet_step(float(frames[size_t(f % 3)]) * 0.001f, 5, kFixed, left), left);
+            require(f < 6 || near(now, step, 1e-4f), "60 and 30 fps are perfectly even");
+        }
+    }
+    // The game's own frame rates take no more substeps than before.
+    require(int(0.017f / high_fps_physics::plan_bullet_step(0.017f, 5, kFixed, 0.0f).fixed_time_step) == 1, "60 fps: one substep");
+    for (float dt : {0.033f, 0.034f}) require(int(dt / high_fps_physics::plan_bullet_step(dt, 5, kFixed, 0.0f).fixed_time_step) == 2, "30 fps: two substeps");
+    // Frame times that change from one frame to the next.
+    float local_time = 0.0f;
+    for (int ms : {16, 17, 25, 18, 40, 13, 14, 33, 90, 17, 16, 22, 60}) {
+        const auto plan = high_fps_physics::plan_bullet_step(float(ms) * 0.001f, 5, kFixed, local_time);
+        const float before = plan.clear_local_time ? local_time : 0.0f, moved = simulate(plan, local_time);
+        if (ms <= 83) require(near(moved, float(ms) * 0.001f + before, 0.0021f), "uneven frames are matched too");
+    }
 }
 
 void test_bullet_step_lockstep_above_60fps() {
@@ -193,7 +240,8 @@ void test_zero_g_jump_waits_for_landing_orientation_and_anim() {
 
 int main() {
     try {
-        test_bullet_step_passthrough_at_or_below_60fps();
+        test_bullet_step_passthrough();
+        test_bullet_step_matches_every_frame();
         test_bullet_step_lockstep_above_60fps();
         test_bullet_step_transition_with_residual();
         test_zero_g_jump_unobstructed_glides_without_early_snap();
