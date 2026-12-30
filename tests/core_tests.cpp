@@ -19,6 +19,7 @@
 #include "locator_input.h"
 #include "log_path.h"
 #include "menu_geometry.h"
+#include "achievement_popup.h"
 #include "menu_widget_safety.h"
 #include "menu_window_cache.h"
 #include "movement_handoff.h"
@@ -438,6 +439,12 @@ void test_main_menu_bar() {
             "unrelated child layouts must not be redirected");
     require(menu_nav::ui_scale(720) == 2.25f && menu_nav::ui_scale(320) == 1.0f,
             "the menu scale must follow the screen height at every aspect ratio");
+    require(menu_nav::layout_width(480, 320) == 480 && menu_nav::layout_width(640, 480) == 426 && menu_nav::layout_width(1920, 1080) == 568 &&
+                menu_nav::layout_width(2560, 1440) == 568,
+            "the width in layout units is even and depends only on the shape of the screen");
+    const auto part = achievement_popup::without_soft_ends({0.25f, 0.5f}, 64), dot = achievement_popup::without_soft_ends({0.25f, 0.5f}, 1);
+    require(part.from == 0.25f + 0.25f / 128 && part.to == 0.5f - 0.25f / 128, "half a texel is left out at both ends");
+    require(dot.from == 0.25f && dot.to == 0.5f, "a picture of one texel stays as it is");
     for (float width : {400.0f, 426.6667f, 480.0f, 512.0f, 568.8889f, 598.0f, 599.0f, 640.0f, 854.0f}) {
         auto bar = menu_nav::main_menu_bar(width);
         auto quit = bar.quit_rect(320);

@@ -42,6 +42,7 @@
 #include "render/native.h"
 #include "rig_credits.h"
 #include "rig_story.h"
+#include "achievement_popup.h"
 #include "fire_mode_switch.h"
 #include "ripper_blade.h"
 #include "sbin.h"
@@ -1880,6 +1881,7 @@ void install() {
     kinesis_hold::install();
     if (!weapon_cooldowns::install()) LOGW("weapon cooldowns: unrecognized game code; all guns share one cooldown");
     if (!fire_mode_switch::install()) LOGW("fire modes: unrecognized game code; the Ripper ignores Alt Fire while it is switching, and a shot skips the switch");
+    if (!achievement_popup::install()) LOGW("achievement popup: unrecognized game code; it keeps its size in pixels");
     if (!ripper_blade::install()) LOGW("ripper blade: unrecognized game code; a body can push the blade through the floor");
     if (!subtitle_defaults::install()) LOGW("subtitle defaults: unrecognized game code; defaults unchanged");
     if (native_audio::requested()) {

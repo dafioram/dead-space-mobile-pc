@@ -11,6 +11,10 @@ namespace menu_nav {
 // screen narrower than 3:2 (4:3, 5:4) shows fewer than 480 units across.
 inline float ui_scale(int screen_h) { return float(screen_h) / 320.0f; }
 
+// The width of the screen in layout units, for code of the game that wants a whole number: an even one, so that the middle is
+// one too.
+inline int layout_width(int screen_w, int screen_h) { return 2 * int(float(screen_w) * 0.5f / ui_scale(screen_h) + 0.5f); }
+
 inline const char* main_menu_child_layout(std::string_view original, bool extras) {
     if (original == "UI_BUTTON_MAIN_OFF")
         return extras ? "UI_BUTTON_MAIN_PORT_EXTRAS_OFF" : "UI_BUTTON_MAIN_PORT_OFF";
