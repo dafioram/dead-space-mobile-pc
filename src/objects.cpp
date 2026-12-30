@@ -182,6 +182,9 @@ u32 spawn(u32 world, int type, Vec3 feet, Vec3 face) {
     cpu::call(fn, {sp, world, u32(type), xf});
     u32 obj = mem::r32(sp);
     if (obj) guest::vcall(obj, layout::slot::kInitPostSpawn, {0, 0});  // initPostSpawn(no spawn zone, plain spawn)
+    // createObject returned a shared_ptr: let go of it, or the enemy stays in memory after its level is gone
+    static u32 release = elf::find("_ZN5eastl10shared_ptrI10GameObjectNS_9allocatorENS_17smart_ptr_deleterIS1_EEED1Ev");
+    if (release) cpu::call(release, {sp});
     return obj;
 }
 
