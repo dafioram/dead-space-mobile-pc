@@ -396,7 +396,8 @@ void main() {
         // normal where it does not (hard edges whose vertices are shared).
         vec3 raw_fl = cross(dFdx(v_eye), dFdy(v_eye));
         float fl2 = dot(raw_fl, raw_fl);
-        vec3 fl = fl2 > 1e-12 ? raw_fl * inversesqrt(fl2) : vec3(0.0, 0.0, 1.0);
+        // (close to the camera a pixel covers less than a square millimetre: the product is tiny there, not useless)
+        vec3 fl = fl2 > 1e-30 ? raw_fl * inversesqrt(fl2) : vec3(0.0, 0.0, 1.0);
         if (dot(fl, v_eye) > 0.0) fl = -fl;
         vec3 n = fl;
         float sl = dot(v_nrm, v_nrm);
@@ -1018,7 +1019,7 @@ void main() {
     vec3 dx = dot(xa, xa) < dot(xb, xb) ? xa : xb, dy = dot(ya, ya) < dot(yb, yb) ? ya : yb;
     vec3 raw_n = cross(dx, dy);
     float n2 = dot(raw_n, raw_n);
-    vec3 n = n2 > 1e-12 ? raw_n * inversesqrt(n2) : vec3(0.0, 0.0, 1.0);
+    vec3 n = n2 > 1e-30 ? raw_n * inversesqrt(n2) : vec3(0.0, 0.0, 1.0);
     if (dot(n, p) > 0.0) n = -n;
     vec4 gn = texture(u_nrm, base_uv);  // normals recorded by the scene's opaque draws, where there are any
     if (u_have_nrm != 0 && gn.a > 0.5) {
