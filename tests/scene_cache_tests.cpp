@@ -87,6 +87,7 @@ namespace input {
 unsigned world() { return current_world; }
 unsigned player() { return 0; }
 bool camera(float[3], float[3], float[3]) { return false; }
+void hold_camera_while_paused() {}
 }
 namespace room_fog {
 void collect(u32, const float*) {}

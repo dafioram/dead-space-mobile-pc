@@ -511,6 +511,7 @@ void tick_free_look(u32 player, int dt_ms) {
 std::mutex g_cam_mutex;
 float g_cam[9] = {};  // eye, target, up of the gameplay camera as last computed
 u32 g_cam_ms = 0;
+std::atomic<bool> g_cam_held{false};  // the level is paused: the camera stands still
 void record_camera(cpu::Ctx& c) {
     float tmp[9];
     for (int i = 0; i < 3; i++)
@@ -1089,6 +1090,7 @@ void on_player_destroyed(cpu::Ctx& c) {
     g_hud = 0;
     g_hud_vtable.store(0, std::memory_order_relaxed);
     g_paused = true;
+    g_cam_held = false;
     reset_free_look();
     g_frames_without_player = 1000;
     std::lock_guard lk(g_lock);
@@ -1409,9 +1411,13 @@ unsigned context_epoch() { return g_input_epoch; }
 bool debug_mutation_allowed(unsigned player) {
     return player && player == g_player && player_owns_input(player) && grab_state(player) == kGrabStateNone;
 }
+void hold_camera_while_paused() {
+    float eye[3], target[3], up[3];
+    g_cam_held = paused() && camera(eye, target, up);  // (not a pause in a cinematic: its camera is not known)
+}
 bool camera(float eye[3], float target[3], float up[3]) {
     std::lock_guard lk(g_cam_mutex);
-    if (!g_cam_ms || SDL_GetTicks() - g_cam_ms > 250) return false;
+    if (!camera::snapshot_current(g_cam_ms, SDL_GetTicks(), g_cam_held)) return false;
     std::memcpy(eye, g_cam, 12);
     std::memcpy(target, g_cam + 3, 12);
     std::memcpy(up, g_cam + 6, 12);

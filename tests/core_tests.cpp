@@ -394,6 +394,10 @@ void test_marker_zones_stand_on_their_object() {
 }
 
 void test_surface_camera_orbit() {
+    require(!camera::snapshot_current(0, 100, false) && !camera::snapshot_current(0, 100, true), "no camera has been recorded yet");
+    require(camera::snapshot_current(1000, 1250, false) && !camera::snapshot_current(1000, 1251, false), "a camera that is no longer computed goes stale");
+    require(camera::snapshot_current(1000, 60000, true), "the camera of a paused level stays");
+    require(camera::snapshot_current(0xfffffff0u, 100, false), "the clock may wrap around");
     using objs::Vec3;
     auto near = [](Vec3 a, Vec3 b) { return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 2e-5f; };
     const float quarter_turn = 1.57079632679f;

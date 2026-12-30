@@ -34,8 +34,9 @@ unsigned context_epoch();  // invalidates queued debug requests across native in
 // Game-thread only: current living player owns ordinary input, with no grapple/swarm takeover.
 bool debug_mutation_allowed(unsigned player);
 // Eye, target and up of the gameplay camera (physics/render space); false when it has not been
-// computed in the last 100 ms (cinematics, menus).
+// computed in the last 250 ms (cinematics, menus). In a paused level it stays the last one.
 bool camera(float eye[3], float target[3], float up[3]);  // current GameWorld (0 before gameplay)
+void hold_camera_while_paused();  // game thread, before a level is drawn: keeps that camera while the game is paused
 float free_look_yaw();  // camera orbit relative to the player (game thread)
 void set_interact_debug(bool on);  // F10 view
 bool interact_debug();
