@@ -25,6 +25,7 @@
 #include "hle/gles.h"
 #include "log.h"
 #include "lights.h"
+#include "room_fog.h"
 #include "texpack.h"
 
 namespace render {
@@ -280,6 +281,11 @@ uniform vec4 u_lm_ambient, u_mat_ambient, u_mat_emission;
 uniform float u_mat_alpha;
 uniform mat4 u_mv;
 uniform mat3 u_nmat;  // normals: object -> eye space
+// While an open room is seen from afar (room_fog.h): what lies in a room beyond it
+uniform int u_beyond, u_open;  // how many boxes; no boxes beyond: off
+uniform float u_edge;
+uniform mat4 u_to_world;
+uniform vec3 u_beyond_lo[24], u_beyond_hi[24], u_open_lo[12], u_open_hi[12];
 in vec4 a_pos;
 in vec4 a_color;
 in vec4 a_tex0;
@@ -289,8 +295,17 @@ out vec4 v_tex0;
 out float v_eyez;
 out vec3 v_eye;
 out vec3 v_nrm;
+out float v_beyond;  // 0: in the open room, 1: beyond it
 void main() {
     gl_Position = u_mvp * a_pos;
+    v_beyond = 0.0;
+    if (u_beyond > 0) {
+        vec3 p = (u_to_world * a_pos).xyz;
+        for (int i = 0; i < u_beyond && v_beyond == 0.0; i++)
+            if (all(greaterThan(p, u_beyond_lo[i] - 0.3)) && all(lessThan(p, u_beyond_hi[i] + 0.3))) v_beyond = 1.0;
+        for (int i = 0; i < u_open && v_beyond > 0.0; i++)
+            v_beyond = min(v_beyond, smoothstep(0.0, u_edge, length(max(max(u_open_lo[i] - p, p - u_open_hi[i]), 0.0))));
+    }
     v_eye = (u_mv * a_pos).xyz;
     v_nrm = u_nmat * a_nrm;
     v_color = u_use_vcolor != 0 ? a_color : u_color;
@@ -328,6 +343,8 @@ in vec4 v_tex0;
 in float v_eyez;
 in vec3 v_eye;
 in vec3 v_nrm;
+in float v_beyond;
+uniform vec2 u_fog_usual;  // for what lies beyond the open room
 out vec4 frag;
 out vec4 o_nrm;
 out vec4 o_veil;  // fog coverage (third color target, selected for fog draws only; blended like the color)
@@ -356,6 +373,7 @@ void main() {
         else if (u_fog == 2) f = exp(-u_fog_range.x * d);
         else f = exp(-u_fog_range.x * u_fog_range.x * d * d);
         f = clamp(f, 0.0, 1.0);
+        if (v_beyond > 0.0) f = mix(f, min(f, clamp((u_fog_usual.y - d) / max(u_fog_usual.y - u_fog_usual.x, 1e-6), 0.0, 1.0)), v_beyond);
         c.rgb = mix(u_fog_color.rgb, c.rgb, f);
     }
     frag = c;
@@ -539,9 +557,9 @@ PFNGLCLEARBUFFERFVPROC p_glClearBufferfv;
 PFNGLBINDFRAGDATALOCATIONPROC p_glBindFragDataLocation;
 PFNGLUNIFORMMATRIX3FVPROC p_glUniformMatrix3fv;
 PFNGLUNIFORM3FVPROC p_glUniform3fv_raw;
-void p_glUniform3fv_(GLint loc, const float* v) {
+void p_glUniform3fv_(GLint loc, const float* v, GLsizei count = 1) {
     if (!p_glUniform3fv_raw) p_glUniform3fv_raw = reinterpret_cast<PFNGLUNIFORM3FVPROC>(SDL_GL_GetProcAddress("glUniform3fv"));
-    if (p_glUniform3fv_raw) p_glUniform3fv_raw(loc, 1, v);
+    if (p_glUniform3fv_raw) p_glUniform3fv_raw(loc, count, v);
 }
 GLint u_mv = -1, u_nmat = -1, u_gbuf = -1;
 constexpr int kStride = vertex_prep::stride;  // pos4, color4, tex4, normal3
@@ -667,6 +685,8 @@ std::array<float, 2> alpha_test() {
     return {float(am), g_st.alpha_fn == GL_NEVER ? 2.0f : g_st.alpha_ref};
 }
 
+void set_room_fog(bool fogged);
+
 void apply_state() {
     // depth / blend / cull / scissor / masks: plain GL state, same enums as the game used
     auto en = [](GLenum cap, bool on) { on ? glEnable(cap) : glDisable(cap); };
@@ -789,6 +809,7 @@ void apply_state() {
     p_glUniform1i(u_fog, fog);
     p_glUniform4fv(u_fog_color, 1, g_st.fog_color);
     p_glUniform2f(u_fog_range, fog == 1 ? g_st.fog_start : g_st.fog_density, g_st.fog_end);
+    set_room_fog(fog == 1);
     const auto alpha = alpha_test();
     p_glUniform2f(u_alpha, alpha[0], alpha[1]);
 }
@@ -1777,6 +1798,51 @@ bool invert(const Mat4& a, Mat4& out) {
     for (int r = 0; r < 4; r++)
         for (int c = 0; c < 4; c++) out.m[c * 4 + r] = float(m[r][c + 4]);
     return true;
+}
+
+// The rooms beyond an open one (room_fog.h)
+void set_room_fog(bool fogged) {
+    static GLint u_beyond = -2, u_open, u_edge, u_to_world, u_usual, u_beyond_lo, u_beyond_hi, u_open_lo, u_open_hi;
+    static GLuint program = 0;
+    static unsigned done = 0;
+    static bool on = false, have_view = false;
+    static Mat4 from_eye;
+    if (program != g_prog || u_beyond == -2) {
+        auto at = [](const char* name) { return p_glGetUniformLocation(g_prog, name); };
+        u_beyond = at("u_beyond"), u_open = at("u_open"), u_edge = at("u_edge"), u_to_world = at("u_to_world"), u_usual = at("u_fog_usual");
+        u_beyond_lo = at("u_beyond_lo"), u_beyond_hi = at("u_beyond_hi"), u_open_lo = at("u_open_lo"), u_open_hi = at("u_open_hi");
+        program = g_prog, on = false, done = 0;
+    }
+    const room_fog::Frame& rooms = room_fog::frame();
+    const bool wanted = fogged && rooms.active && g_proj.top().m[11] != 0.0f;
+    if (wanted && done != rooms.number) {
+        done = rooms.number;
+        float view[16], target[3];
+        Mat4 to_eye;
+        have_view = lights::camera_matrix(view, target);
+        if (have_view) std::memcpy(to_eye.m, view, sizeof view), have_view = invert(to_eye, from_eye);
+        auto send = [](const std::vector<room_fog::Box>& boxes, GLint low, GLint high) {
+            std::vector<float> lo, hi;
+            for (const auto& box : boxes) lo.insert(lo.end(), box.lo, box.lo + 3), hi.insert(hi.end(), box.hi, box.hi + 3);
+            if (boxes.empty()) return;
+            p_glUniform3fv_(low, lo.data(), GLsizei(boxes.size()));
+            p_glUniform3fv_(high, hi.data(), GLsizei(boxes.size()));
+        };
+        send(rooms.beyond, u_beyond_lo, u_beyond_hi);
+        send(rooms.open, u_open_lo, u_open_hi);
+        p_glUniform1i(u_open, GLint(rooms.open.size()));
+        p_glUniform1f(u_edge, rooms.edge);
+        on = false;
+    }
+    if ((wanted && have_view) != on || (wanted && !on)) {
+        on = wanted && have_view;
+        p_glUniform1i(u_beyond, on ? GLint(rooms.beyond.size()) : 0);
+    }
+    if (!on) return;
+    const Mat4 to_world = from_eye * g_mv.top();
+    p_glUniformMatrix4fv(u_to_world, 1, GL_FALSE, to_world.m);
+    const auto usual = room_fog::usual_for({g_st.fog_start, g_st.fog_end});
+    p_glUniform2f(u_usual, usual.from, usual.to);
 }
 
 // Applies the effects to what has been drawn into the game framebuffer so far.

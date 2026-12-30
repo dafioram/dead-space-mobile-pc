@@ -67,6 +67,7 @@ add_executable(deadspace
     src/kinesis_hold.cpp
     src/fire_mode_switch.cpp
     src/achievement_popup.cpp
+    src/room_fog.cpp
     src/ripper_blade.cpp
     src/weapon_cooldowns.cpp
     src/survival_hud.cpp

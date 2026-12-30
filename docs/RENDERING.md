@@ -102,6 +102,13 @@ with no lights: scene ambient x vertex colour. The native shader implements that
   up. Lamp faces and other bright pixels are left alone. Needs Dynamic Lights.
 - **Player glows**: a glowing effect drawn at the player (the plasma saw's blade during a swing) gets
   a light exactly where it is drawn, in its own colour, for as long as it is drawn.
+- **Distance fog**: the game fades everything to black between 10 and 25 m from the camera. In large open rooms (`locator_fog_far` in
+  the level files) and in the opening scene it moves the fog to 200 or 300 m, for all that is drawn, and back as soon as the player
+  leaves. So a lamp in the next corridor was lit from inside the room, went out one step later and came back when he was near. Now only
+  the open room itself is seen from afar; the rooms beyond it always have the usual fog, and what is ahead only gets clearer
+  (`src/room_fog.h`). Legacy draws the fog as the original does.
+- **Light shafts and glowing fog** (Legacy too) faded out 4 to 2 m (fog: 7 to 4 m) before the player reached them. Now they stay until
+  the camera itself is about to be inside them.
 - **World tints**: the red alarm lighting and the hallucinations' blackouts (fade to black, then a dim
   grey a0a0a0 room) tint the level through the GL light-model colour. The renderer takes the colour that
   most of a frame's geometry is drawn with as the world tint (single objects such as an orange door lock

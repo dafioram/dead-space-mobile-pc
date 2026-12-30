@@ -88,6 +88,10 @@ unsigned world() { return current_world; }
 unsigned player() { return 0; }
 bool camera(float[3], float[3], float[3]) { return false; }
 }
+namespace room_fog {
+void collect(u32, const float*) {}
+float shaft_opacity(u32) { return 1; }
+}
 namespace objs {
 std::string class_name(u32) { return "synthetic object"; }
 Vec3 pos(u32) { return {}; }

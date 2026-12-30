@@ -27,6 +27,7 @@
 #include "log.h"
 #include "memory.h"
 #include "objects.h"
+#include "room_fog.h"
 #include "scene_cache_lifetime.h"
 
 namespace lights {
@@ -219,8 +220,8 @@ void note_node(u32 world, u32 node, int kind) {
         g_nodes.push_back({ref, kind});
 }
 std::vector<NodeRef> g_fade_nodes;  // native registrations, qualified by world AND node lifetime
-// The game fades these effects (fog banks, light shafts) out by distance as the player walks into them,
-// over a band about two metres wide: at a run that is an instant. Here the fade is spread over time.
+// The game fades these effects (fog banks, light shafts) in and out by distance, over a band about two metres wide: at a run that is an
+// instant. Here the fade is spread over time. The part near the player is replaced by one near the camera (room_fog.h).
 // Each frame, after the game has set an effect's opacity (m3g::Node +0x130, 16.16; +0x12c = drawn at
 // all) and before it is drawn, the value actually used moves toward the game's value at a limited
 // speed, both ways.
@@ -247,6 +248,13 @@ void note_fog_mesh(u32 node) {
         g_fog_data.push_back({reference_locked(node), data});
 }
 
+void smooth_fades(cpu::Ctx& c);
+// GameWorld::render(renderer): the rooms to draw are known, nothing is drawn yet
+void on_world_render(cpu::Ctx& c) {
+    float eye[3], target[3], up[3];
+    room_fog::collect(c.reg(0), input::camera(eye, target, up) ? eye : nullptr);
+    smooth_fades(c);
+}
 void smooth_fades(cpu::Ctx& c) {
     std::lock_guard lock(g_scene_mutex);
     if (!g_lifetimes.worlds.contains(g_scene_world) || c.reg(0) != g_scene_world.address) return;
@@ -266,8 +274,9 @@ void smooth_fades(cpu::Ctx& c) {
         if (st.shown < 0) st.shown = st.target;
         float step = dt / kFadeSeconds;
         st.shown = st.shown < st.target ? std::min(st.target, st.shown + step) : std::max(st.target, st.shown - step);
-        st.wrote_alpha = u32(s32(st.shown * 65536.0f));
-        st.wrote_en = st.shown > 0.004f ? 1 : 0;
+        const float shown = st.shown * room_fog::shaft_opacity(node);
+        st.wrote_alpha = u32(s32(shown * 65536.0f));
+        st.wrote_en = shown > 0.004f ? 1 : 0;
         mem::w32(node + 0x130, st.wrote_alpha);
         mem::w8(node + 0x12c, st.wrote_en);
         if (g_trace && g_write_budget++ < 8)
@@ -1069,7 +1078,7 @@ void install() {
         {"_ZN19GameObjectExplosive13reallyExplodeEv", "GameObjectExplosive::reallyExplode", on_explode},
         {"_ZN9GameWorld26registerNodeDirectionFlareEPK8CullNodePN3m3g4NodeEa", "GameWorld::registerNodeDirectionFlare", on_reg_dir_flare},
         {"_ZN9GameWorld21registerProximityFadeEPN3m3g4NodeE", "GameWorld::registerProximityFade", on_reg_fade},
-        {"_ZN9GameWorld6renderERKN5eastl13intrusive_ptrIN3m3g8RendererEEE", "GameWorld::render", smooth_fades},
+        {"_ZN9GameWorld6renderERKN5eastl13intrusive_ptrIN3m3g8RendererEEE", "GameWorld::render", on_world_render},
         {"_ZN9GameWorld21registerNodeSideFlareEPN3m3g4NodeE", "GameWorld::registerNodeSideFlare", on_reg_side_flare},
         {"_ZN9GameWorld19registerNodeAnimateEPK8CullNodePN3m3g4NodeE", "GameWorld::registerNodeAnimate", on_reg_animate},
         {"_ZN18GameObjectPlayable10startSlashEv", "GameObjectPlayable::startSlash", on_start_slash},

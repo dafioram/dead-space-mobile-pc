@@ -158,7 +158,8 @@ Any controller SDL recognises works and can be plugged in or swapped at any time
   close the RIG when it is open by itself. **Quit** is appended to the main menu's bottom bar and triggers the game's own exit
   confirmation dialog.
 - **Fog banks and light shafts:** the original engine fades these over a ~2 m distance band; the
-  port smooths opacity transitions over ~1.4 s (`src/lights.cpp`, `smooth_fades`).
+  port smooths opacity transitions over ~1.4 s (`src/lights.cpp`, `smooth_fades`), and they stay until the
+  camera is about to be inside them (`src/room_fog.h`).
 - **Idle locator:** the game's automatic idle navigation line is patched out; the line only appears
   on demand.
 
