@@ -60,7 +60,7 @@ const ClassRule kRules[] = {
 // Objects without physics bounds (control panels, stores, power node locks, O2 stations, some lift
 // stops...) report no bounds. Their zone is built around their touch-region markers (where the
 // game puts the tap icon, e.g. a console's screen): kNoBodyWidth square, from kNoBodyBelow under
-// the marker to kNoBodyAbove over it, along the marker's model axes. Without markers,
+// the marker to kNoBodyAbove over it, upright on the object and raised to its floor if it is lower. Without markers,
 // around the object's position (which is at the floor) up to kNoBodyHeight.
 // The same goes for objects so large that only a part of them can be meant (see only_part_is_used).
 constexpr float kNoBodyWidth = 1.0f, kNoBodyBelow = 1.2f, kNoBodyAbove = 0.4f, kNoBodyHeight = 2.0f;
@@ -86,11 +86,15 @@ std::vector<Zone> zones_of(u32 obj, const ClassRule* rule) {
             b = {{p.x - h, p.y, p.z - h}, {p.x + h, p.y + kNoBodyHeight, p.z + h}};
             zones.push_back({world_view(), b});
         } else {
-            // Each marker supplies its own world orientation. Keep the corrected
-            // anchor and rotate the existing dimensions, including "below", with
-            // the terminal. Do not join separate markers through empty space.
-            for (const auto& region : regions)
-                zones.push_back({region_frame(region), {{-h, -kNoBodyBelow, -h}, {h, kNoBodyAbove, h}}});
+            // Each marker supplies its own place and direction, the object which way is up (on walls and slopes too).
+            // Do not join separate markers through empty space.
+            const bool body = mem::r32(obj + layout::game_object::kBody) != 0;
+            const Vec3 up = body ? objs::up(obj) : Vec3{}, floor = body ? objs::pos(obj) : Vec3{};
+            for (const auto& region : regions) {
+                const View frame = body ? upright_frame(region, up) : region_frame(region);
+                const float lift = body ? lift_to_floor(frame, floor, kNoBodyBelow) : 0;
+                zones.push_back({frame, {{-h, lift - kNoBodyBelow, -h}, {h, lift + kNoBodyAbove, h}}});
+            }
         }
     } else {
         // Physics getBounds is already a world-space AABB; never rotate it twice.

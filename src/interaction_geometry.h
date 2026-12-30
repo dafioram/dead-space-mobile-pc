@@ -67,6 +67,33 @@ inline View region_frame(const objs::Region& region) {
     return v;
 }
 
+// A marker's frame standing upright on its object. Markers do so already, except the one of the final boss's terminal: it
+// leans with the screen, and is nearly upside down while that is folded away. Its direction is kept, only the tilt goes.
+inline View upright_frame(const objs::Region& region, objs::Vec3 object_up) {
+    View v = region_frame(region);
+    const float length = std::hypot(object_up.x, object_up.y, object_up.z);
+    if (!std::isfinite(length) || length < 1e-6f) return v;
+    const objs::Vec3 up{object_up.x / length, object_up.y / length, object_up.z / length};
+    if (dot(v.u, up) > 0.999f) return v;
+    for (auto axis : {v.f, v.r}) {  // (the second one if the first points straight up)
+        const float rise = dot(axis, up);
+        const objs::Vec3 flat{axis.x - up.x * rise, axis.y - up.y * rise, axis.z - up.z * rise};
+        const float n = std::hypot(flat.x, flat.y, flat.z);
+        if (n < 0.1f) continue;
+        v.f = {flat.x / n, flat.y / n, flat.z / n};
+        break;
+    }
+    v.u = up;
+    v.r = cross(v.u, v.f);
+    return v;
+}
+
+// How far a marker's zone is raised so that it stands on the object's floor (its position) instead of reaching `below` under
+// the marker. Consoles have theirs higher up, the gondolas' is only 0.6 m above it.
+inline float lift_to_floor(const View& marker, objs::Vec3 object_position, float below) {
+    return std::max(0.0f, below + view_local(marker, object_position).y);
+}
+
 inline void zone_corners(const Zone& zone, objs::Vec3 out[8]) {
     for (int i = 0; i < 8; ++i) {
         const auto& b = zone.box;

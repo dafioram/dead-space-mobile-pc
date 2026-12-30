@@ -365,6 +365,34 @@ void test_oriented_zones() {
     }
 }
 
+void test_marker_zones_stand_on_their_object() {
+    auto near = [](objs::Vec3 a, objs::Vec3 b) { return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 1e-4f; };
+    auto square = [](const interact::View& v) {
+        return std::fabs(interact::dot(v.f, v.r)) < 1e-4f && std::fabs(interact::dot(v.f, v.u)) < 1e-4f &&
+               std::fabs(interact::dot(v.r, v.u)) < 1e-4f && std::fabs(interact::dot(v.f, v.f) - 1) < 1e-4f &&
+               std::fabs(interact::dot(v.r, v.r) - 1) < 1e-4f;
+    };
+    const objs::Region upright{{1, 2, 3}, {2, 0, 0}, {0, 2, 0}, {0, 0, 2}};
+    auto v = interact::upright_frame(upright, {0, 1, 0});
+    require(near(v.p, upright.p) && near(v.r, {1, 0, 0}) && near(v.u, {0, 1, 0}) && near(v.f, {0, 0, 1}), "an upright marker keeps its frame");
+    const objs::Region wall{{}, {0, 1, 0}, {-1, 0, 0}, {0, 0, 1}};
+    require(near(interact::upright_frame(wall, {-1, 0, 0}).u, {-1, 0, 0}), "a terminal on a wall stands on the wall");
+
+    const float c = std::cos(2.5f), s = std::sin(2.5f);  // tipped over by 143 degrees about its x axis
+    const objs::Region tipped{{4, 5, 6}, {1, 0, 0}, {0, c, s}, {0, -s, c}};
+    v = interact::upright_frame(tipped, {0, 3, 0});
+    require(near(v.p, tipped.p) && near(v.u, {0, 1, 0}) && near(v.f, {0, 0, -1}) && square(v), "a tipped marker is set upright and keeps its direction");
+    const objs::Region lying{{}, {1, 0, 0}, {0, 0, -1}, {0, 1, 0}};
+    v = interact::upright_frame(lying, {0, 1, 0});
+    require(near(v.u, {0, 1, 0}) && square(v), "a marker that points straight up still gives a square frame");
+    require(near(interact::upright_frame(tipped, {}).u, interact::region_frame(tipped).u), "without an up direction the marker's own frame stays");
+
+    v = interact::upright_frame(upright, {0, 1, 0});
+    require(std::fabs(interact::lift_to_floor(v, {9, 1.4f, 9}, 1.2f) - 0.6f) < 1e-5f, "a low marker's box stands on the floor");
+    require(interact::lift_to_floor(v, {1, 0.1f, 3}, 1.2f) == 0, "a console's box stays where it is");
+    require(std::fabs(interact::lift_to_floor(v, {1, 2.3f, 3}, 1.2f) - 1.5f) < 1e-5f, "the box of a marker under the floor stands on the floor too");
+}
+
 void test_surface_camera_orbit() {
     using objs::Vec3;
     auto near = [](Vec3 a, Vec3 b) { return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 2e-5f; };
@@ -1214,6 +1242,7 @@ int main() {
         test_vertical_wheel_ticks();
         test_interaction_frames();
         test_oriented_zones();
+    test_marker_zones_stand_on_their_object();
         test_surface_camera_orbit();
         test_grapple_start_recovery();
         test_main_menu_bar();
