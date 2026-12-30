@@ -1166,6 +1166,18 @@ bool gameplay_active() {
     return current && player_owns_input(player);
 }
 
+// The game itself is on top: no pause menu, RIG, Store, Bench or question, nor the page after a death. Unlike
+// gameplay_active() this also holds while Vandal takes no input, as when he steps away from the Store or in a cinematic.
+bool nothing_open() {
+    if (survival::results_freeze_active()) return false;
+    const u32 player = g_player, hud = g_hud;
+    if (!player || !hud || g_frames_without_player >= 10 || !player_is_alive(player)) return false;
+    if ((cpu::call(fn_is_paused, {hud}) & 0xff) || (cpu::call(fn_in_rig, {hud}) & 0xff) ||
+        (cpu::call(fn_in_pause_menu, {hud}) & 0xff)) return false;
+    // The Store, the Bench and the question for a Power Node take the input over until they close; so do cinematics.
+    return mem::r32(hud + 0x2a4) != u32(HudInputRoute::object) || noninteractive_sequence(player);
+}
+
 bool block_scripted_pointer() {
     u32 player = g_player, hud = g_hud;
     if (!player || !hud || g_frames_without_player >= 10 || !player_is_alive(player) || dialog_open()) return false;
@@ -1682,6 +1694,7 @@ void pad_button(int code, bool down) {
         case SDL_CONTROLLER_BUTTON_A: synth_key(SDL_SCANCODE_RETURN, SDLK_RETURN); break;
         case SDL_CONTROLLER_BUTTON_B:
         case SDL_CONTROLLER_BUTTON_START:
+            if (!pad_goes_back(b == SDL_CONTROLLER_BUTTON_START, !nothing_open())) break;
             if (back_closes_rig(in_rig, in_pause))
                 hud_button(g_hud, "BTN_RIG");  // (the back key would open the pause menu over it)
             else back_key();

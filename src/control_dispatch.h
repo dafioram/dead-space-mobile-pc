@@ -180,6 +180,10 @@ struct PadCombatFlags {
 // icon closes the RIG when it is open by itself.
 inline bool back_closes_rig(bool hud_in_rig, bool hud_in_pause_menu) { return hud_in_rig && !hud_in_pause_menu; }
 
+// The game's back key opens the pause menu when nothing is open. Start may do that at any time, B only goes back: pressed
+// again while Vandal steps away from the Store, it paused the game and the next press resumed it.
+inline bool pad_goes_back(bool is_start, bool something_open) { return is_start || something_open; }
+
 // A controller press while Options waits for a new binding. A controller row takes any button that can be
 // bound, B included, and only Start (or Esc) cancels it. A keyboard / mouse row never takes one: B or
 // Start cancel, everything else is ignored, so the row does not record the key a button stands for in menus.

@@ -513,6 +513,9 @@ void test_pad_back() {
     require(!input::back_closes_rig(true, true), "B / Start go back in the pause menu, which also reports the RIG as open");
     require(!input::back_closes_rig(false, false), "B / Start go back in every other menu (store, bench, title)");
     require(!input::back_closes_rig(false, true), "pause always goes back");
+    require(input::pad_goes_back(false, true), "B goes back while something is open");
+    require(!input::pad_goes_back(false, false), "B must not open the pause menu, as after leaving the Store");
+    require(input::pad_goes_back(true, false) && input::pad_goes_back(true, true), "Start pauses and goes back");
 }
 
 void test_rebind_capture() {
