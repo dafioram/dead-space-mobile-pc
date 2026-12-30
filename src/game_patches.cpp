@@ -505,7 +505,7 @@ bool patch_layouts(sbin::Database& db) {
     }
     if (g_rig_story_ready && rig_story::patch_layout(db, float(g_config.screen_w) / menu_nav::ui_scale(g_config.screen_h))) {
         rig_story::layout_added();
-        LOGI("menu patch: chapter and objective added to the RIG");
+        LOGI("menu patch: chapter and objective added to the RIG and the start menu");
     }
     if (!survival::available() && survival_core::patch_android_play_layout(db)) {
         LOGI("menu patch: Android-only UI_PLAY configured for Story and Chapter Select");

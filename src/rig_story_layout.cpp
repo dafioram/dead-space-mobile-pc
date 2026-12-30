@@ -24,6 +24,7 @@ constexpr float kLineHeight = 12.0f;
 // The game draws the parts of the RIG one by one, so text has to be inside one of them. The panel with the Power
 // Nodes is never clipped. This is its place, from the right and bottom edges of the screen.
 constexpr float kPanelRight = 75.0f, kPanelBottom = 48.0f, kScreenHeight = 320.0f;
+// The start menu hides that panel. Its lines between the buttons are drawn from the RIG itself, and so are its texts.
 // From the pause button to the weapons, which start this far from the right edge of the screen.
 constexpr float kLeft = 72.0f, kRight = 214.0f;
 constexpr float kNumberWidth = 53.0f;     // "Chapter 12"
@@ -119,8 +120,8 @@ bool patch_layout(sbin::Database& db, float screen_width) {
         if (offset < 0) return false;
     }
     const float width = screen_width - kLeft - kRight;
-    const int32_t panel = entities_of(db, "HUD_RIG_NODES");
-    if (panel < 0 || width < 100.0f) return false;
+    const int32_t panel = entities_of(db, "HUD_RIG_NODES"), rig = entities_of(db, "HUD_RIG");
+    if (panel < 0 || rig < 0 || width < 100.0f) return false;
 
     const uint32_t stride = db.array_stride(size_t(panel)), count = db.array_count(size_t(panel));
     Bytes all = contents(db, size_t(panel)), text;
@@ -135,30 +136,38 @@ bool patch_layout(sbin::Database& db, float screen_width) {
     const bool one_line = width >= kOneLineWidth;
     const float top = one_line ? 22.0f : 12.0f, title_top = one_line ? top : top + kLineHeight;
     struct Line {
-        const char *name, *color;
+        const char *name, *start_menu_name, *color;
         float left, top, lines;
     };
-    const Line lines[] = {{"PORT_CHAPTER_NUMBER", "UI_HEADER_TOP", kLeft, top, 1},
-                          {"PORT_CHAPTER_TITLE", "DEFAULT_WHITE", one_line ? kLeft + kNumberWidth : kLeft, title_top, 1},
-                          {"PORT_OBJECTIVE", "DEFAULT_WHITE", kLeft, title_top + kLineHeight + 2, 3}};
-    for (const Line& line : lines) {
+    const Line lines[] = {{"PORT_CHAPTER_NUMBER", "PORT_START_CHAPTER_NUMBER", "UI_HEADER_TOP", kLeft, top, 1},
+                          {"PORT_CHAPTER_TITLE", "PORT_START_CHAPTER_TITLE", "DEFAULT_WHITE", one_line ? kLeft + kNumberWidth : kLeft, title_top, 1},
+                          {"PORT_OBJECTIVE", "PORT_START_OBJECTIVE", "DEFAULT_WHITE", kLeft, title_top + kLineHeight + 2, 3}};
+    // `origin` is where the place of the list's owner starts on the screen.
+    const auto add_line = [&](Bytes& list, const Line& line, const char* line_name, float origin_x, float origin_y) {
         Bytes corners(size_t(db.struct_size(vertex)) * 2);
         uint8_t *a = corners.data(), *b = a + db.struct_size(vertex);
-        const float left = line.left - (screen_width - kPanelRight), y0 = line.top - (kScreenHeight - kPanelBottom);
-        write<float>(a + x, left), write<float>(a + y, y0);
-        write<float>(b + x, kPanelRight - kRight), write<float>(b + y, y0 + line.lines * kLineHeight);
+        write<float>(a + x, line.left - origin_x), write<float>(a + y, line.top - origin_y);
+        write<float>(b + x, screen_width - kRight - origin_x), write<float>(b + y, line.top + line.lines * kLineHeight - origin_y);
         Bytes e = text;
-        write<uint16_t>(&e[size_t(name)], db.add_string(line.name));
+        write<uint16_t>(&e[size_t(name)], db.add_string(line_name));
         write<uint16_t>(&e[size_t(type)], db.add_string("MUTABLEWRAPTEXT"));
         write<uint16_t>(&e[size_t(font)], db.add_string(kFont));
         write<uint16_t>(&e[size_t(align)], db.add_string("LEFT|TOP"));
         write<uint16_t>(&e[size_t(color)], db.add_string(line.color));
         write<uint16_t>(&e[size_t(letters)], db.add_string("MIXEDCASE"));
         write<int32_t>(&e[size_t(vertices)], int32_t(db.add_array(kInlineStruct, uint16_t(vertex), 2, corners)));
-        all.insert(all.end(), e.begin(), e.end());
+        list.insert(list.end(), e.begin(), e.end());
+    };
+    const uint32_t rig_count = db.array_count(size_t(rig));
+    Bytes rig_all = contents(db, size_t(rig));
+    for (const Line& line : lines) {
+        add_line(all, line, line.name, screen_width - kPanelRight, kScreenHeight - kPanelBottom);
+        add_line(rig_all, line, line.start_menu_name, 0, 0);
     }
     db.add_array(kInlineStruct, uint16_t(entity), count + uint32_t(std::size(lines)), all);
     db.replace_with_last(size_t(panel));
+    db.add_array(kInlineStruct, uint16_t(entity), rig_count + uint32_t(std::size(lines)), rig_all);
+    db.replace_with_last(size_t(rig));
     return true;
 }
 

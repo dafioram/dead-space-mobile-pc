@@ -1,4 +1,4 @@
-// The Story chapter and objective, for the RIG and the companion window. Reading never changes the game.
+// The Story chapter and objective, for the RIG, the start menu and the companion window. Reading never changes the game.
 #pragma once
 
 #include <string>

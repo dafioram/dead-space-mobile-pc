@@ -1,4 +1,4 @@
-// The Story chapter and the current objective at the top of the RIG, next to the pause button.
+// The Story chapter and the current objective at the top of the RIG and of the start menu, next to the pause button.
 #pragma once
 
 namespace sbin { class Database; }

@@ -26,7 +26,7 @@ change them while the game is closed.
 |---|---|
 | `companion.*`, `companion_policy.h` | The window: opening, placement, events, focus |
 | `companion_state.*` | A read-only copy of what is shown, taken for every update |
-| `story_info.*` | The chapter and the objective, shared with the RIG (`rig_story.*`) |
+| `story_info.*` | The chapter and the objective, shared with the RIG and the start menu (`rig_story.*`) |
 | `companion_pages.*` | The [page](#page), large and small, for Story and Survival |
 | `companion_map.*` | The floor plan, what has been seen of it, the route and the zoom levels. No game access, so tests cover it |
 | `companion_map_reader.*` | Copies the floor, doors, objects and enemies out of the game |

@@ -87,9 +87,9 @@ sbin::Database schema() {
 
 struct Fixture {
     sbin::Database db = schema();
-    size_t panel = 0, fonts = 0, descriptions = 0;
+    size_t panel = 0, rig = 0, fonts = 0, descriptions = 0;
 
-    explicit Fixture(bool with_text = true, bool with_font = true, int32_t font_index = 1) {
+    explicit Fixture(bool with_text = true, bool with_font = true, int32_t font_index = 1, bool with_rig = true) {
         Bytes list;
         for (const float size : {14.0f, 12.0f}) {
             Bytes font(8);
@@ -127,23 +127,32 @@ struct Fixture {
         put(layout, 0, db.add_string("HUD_RIG_NODES"));
         put(layout, 4, int32_t(panel));
         db.add_struct_object(kLayout, layout);
+        if (!with_rig) return;
+        entities.clear();
+        entity("BTN_LIST_SEP1", "IMAGE");
+        rig = db.add_array(16, kEntity, 1, entities);
+        put(layout, 0, db.add_string("HUD_RIG"));
+        put(layout, 4, int32_t(rig));
+        db.add_struct_object(kLayout, layout);
     }
 
     struct Text {
         bool found = false;
-        std::string type, font, align;
+        std::string type, font, align, color;
         float left = 0, top = 0, right = 0, bottom = 0;  // on the screen
     };
-    Text text(const char* name, float screen_width) {
-        const uint32_t stride = db.array_stride(panel);
-        for (uint32_t i = 0; i < db.array_count(panel); ++i) {
-            const uint8_t* e = db.body(panel) + size_t(i) * stride;
+    Text text(const char* name, float screen_width) { return find(panel, name, screen_width - 75, 320 - 48); }
+    Text start_menu_text(const char* name) { return find(rig, name, 0, 0); }
+    // x, y: where the owner of the list is on the screen
+    Text find(size_t list, const char* name, float x, float y) {
+        const uint32_t stride = db.array_stride(list);
+        for (uint32_t i = 0; i < db.array_count(list); ++i) {
+            const uint8_t* e = db.body(list) + size_t(i) * stride;
             if (db.string(get<uint16_t>(e)) != name) continue;
             const auto corners = size_t(get<int32_t>(e + 12));
             require(db.array_count(corners) == 2 && e[16] == 1, "a visible text with two corners");
             const uint8_t* v = db.body(corners);
-            const float x = screen_width - 75, y = 320 - 48;  // where the panel is
-            return {true, db.string(get<uint16_t>(e + 2)), db.string(get<uint16_t>(e + 4)), db.string(get<uint16_t>(e + 6)),
+            return {true, db.string(get<uint16_t>(e + 2)), db.string(get<uint16_t>(e + 4)), db.string(get<uint16_t>(e + 6)), db.string(get<uint16_t>(e + 8)),
                     get<float>(v) + x, get<float>(v + 4) + y, get<float>(v + 16) + x, get<float>(v + 20) + y};
         }
         return {};
@@ -168,6 +177,22 @@ void test_places() {
     }
 }
 
+void test_start_menu() {
+    for (const float width : {426.7f, 568.9f}) {
+        Fixture f;
+        require(rig_story::patch_layout(f.db, width), "supported layout must be patched");
+        for (const char* name : {"CHAPTER_NUMBER", "CHAPTER_TITLE", "OBJECTIVE"}) {
+            const auto rig = f.text((std::string("PORT_") + name).c_str(), width),
+                       start = f.start_menu_text((std::string("PORT_START_") + name).c_str());
+            const auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+            require(rig.found && start.found && start.type == rig.type && start.font == rig.font && start.align == rig.align &&
+                        start.color == rig.color, "the same text in the start menu");
+            require(near(start.left, rig.left) && near(start.top, rig.top) && near(start.right, rig.right) && near(start.bottom, rig.bottom),
+                    "at the same place on the screen");
+        }
+    }
+}
+
 void test_font() {
     Fixture f;
     require(rig_story::patch_layout(f.db, 569), "supported layout must be patched");
@@ -183,17 +208,18 @@ void test_font() {
 void test_repeated_and_unsupported() {
     Fixture f;
     require(rig_story::patch_layout(f.db, 569) && rig_story::patch_layout(f.db, 569), "patching twice is harmless");
-    require(f.db.array_count(f.panel) == 5 && f.db.array_count(f.fonts) == 3, "and adds nothing");
+    require(f.db.array_count(f.panel) == 5 && f.db.array_count(f.rig) == 4 && f.db.array_count(f.fonts) == 3, "and adds nothing");
     Fixture reloaded;
     require(rig_story::patch_layout(reloaded.db, 569), "supported layout must be patched");
     sbin::Database again;
     require(again.parse(reloaded.db.serialize()), "the patched file must be readable");
 
-    Fixture no_text(false), no_font(true, false), bad_font(true, true, 7), narrow;
+    Fixture no_text(false), no_font(true, false), bad_font(true, true, 7), narrow, no_rig(true, true, 1, false);
     require(!rig_story::patch_layout(no_text.db, 569) && no_text.db.array_count(no_text.panel) == 1, "no template");
     require(!rig_story::patch_layout(no_font.db, 569) && no_font.db.array_count(no_font.panel) == 2, "no font to copy");
     require(!rig_story::patch_layout(bad_font.db, 569) && bad_font.db.array_count(bad_font.fonts) == 2, "a font that does not exist");
     require(!rig_story::patch_layout(narrow.db, 300) && narrow.db.array_count(narrow.panel) == 2, "no room for it");
+    require(!rig_story::patch_layout(no_rig.db, 569) && no_rig.db.array_count(no_rig.panel) == 2, "no start menu");
 }
 
 }  // namespace
@@ -201,6 +227,7 @@ void test_repeated_and_unsupported() {
 int main() {
     try {
         test_places();
+        test_start_menu();
         test_font();
         test_repeated_and_unsupported();
         std::cout << "RIG story tests passed\n";
