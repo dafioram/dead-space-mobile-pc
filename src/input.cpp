@@ -14,6 +14,7 @@
 
 #include "devmode.h"
 #include "interact.h"
+#include "dev_menu.h"
 #include "limb_cleanup.h"
 #include "debugview.h"
 #include "render/native.h"
@@ -2019,16 +2020,17 @@ bool frame(SDL_Window* win) {
     // holding Left Alt frees the cursor so it can be used as a touch pointer
     const bool focused = (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0 ||
                          (g_pad_active && companion::has_focus());
-    bool want = should_capture_gameplay(gameplay_active(), ks[SDL_SCANCODE_LALT], focused, g_test);
+    // (so does the developer menu)
+    const bool dev_menu = dev_menu::is_open() || dev_menu::viewer_open(), free_cursor = ks[SDL_SCANCODE_LALT] || dev_menu;
+    bool want = should_capture_gameplay(gameplay_active(), free_cursor, focused, g_test);
     set_gameplay_capture(want);
     // Cursor visibility: hidden during gameplay, controller use, and cutscenes;
     // restored immediately if a cutscene ends into a menu or Left Alt is held.
-    const bool hide_cursor = should_hide_cursor(g_mouse_captured, g_pad_active, cutscene_active(),
-                                                ks[SDL_SCANCODE_LALT], focused);
+    const bool hide_cursor = should_hide_cursor(g_mouse_captured, g_pad_active && !dev_menu, cutscene_active(), free_cursor, focused);
     if (hide_cursor) {
         SDL_ShowCursor(SDL_DISABLE);
         g_cutscene_hid_cursor = !g_mouse_captured && !g_pad_active;
-    } else if (g_cutscene_hid_cursor) {
+    } else if (g_cutscene_hid_cursor || dev_menu) {
         SDL_ShowCursor(SDL_ENABLE);
         g_cutscene_hid_cursor = false;
     }

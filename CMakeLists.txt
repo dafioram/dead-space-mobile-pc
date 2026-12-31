@@ -113,6 +113,7 @@ add_executable(deadspace
     src/story_info.cpp
     src/console.cpp
     src/console_debug.cpp
+    src/dev_menu.cpp
     src/menu_nav.cpp
     src/render/native.cpp
     src/guest_util.cpp

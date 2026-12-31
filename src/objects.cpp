@@ -163,7 +163,8 @@ bool to_screen(u32 world, Vec3 p, float& sx, float& sy) {
 int enemy_type(const std::string& n) {
     static const std::pair<const char*, int> kTypes[] = {{"boss", 24},     {"brute", 25},    {"exploder", 27},
                                                          {"lurker", 29},   {"pregnant", 31}, {"swarm", 33},
-                                                         {"slasher", 34}};
+                                                         {"slasher", 34},  {"uber_brute", 26},    {"uber_exploder", 28},
+                                                         {"uber_lurker", 30}, {"uber_pregnant", 32}, {"uber_slasher", 36}};
     for (auto& [name, t] : kTypes)
         if (n == name) return t;
     return 0;

@@ -1,5 +1,6 @@
 // Dead Space (2011 mobile) PC port: loads the game's ARM library and drives it like Android would.
 #define SDL_MAIN_HANDLED
+#include <algorithm>
 #include <SDL.h>
 #include <zlib.h>
 #include <SDL_opengl.h>
@@ -20,6 +21,7 @@
 #include "apk.h"
 #include "cli_help.h"
 #include "custom_map.h"
+#include "dev_menu.h"
 #include "cli_arguments.h"
 #include "config.h"
 #include "crash.h"
@@ -707,6 +709,7 @@ int main(int argc, char** argv) {
     input::install();
     lights::install();
     console::install();
+    dev_menu::install();
     menu_nav::install();
     save_lifecycle::install();
     survival::install();
@@ -774,11 +777,14 @@ int main(int argc, char** argv) {
         float sx = lw ? float(win_w) / lw : 1, sy = lh ? float(win_h) / lh : 1;
         return hle::present_map(win_w, win_h, x * sx, y * sy, gx, gy);
     };
+    int mouse_x = 0, mouse_y = 0;                       // where the mouse was last seen, in the window
+    float menu_wheel = 0, wheel_x = 0, wheel_y = 0;     // turns of the wheel over the developer menu not yet dragged; where
+    u64 wheel_done = 0;                                 // the frame its last drag ends in
     while (!g_quit) {
         SDL_GL_GetDrawableSize(win, &win_w, &win_h);
         run_script(frames + 1);
         dev::frame();
-        if (mouse_down && input::blocks_gameplay_pointer()) {
+        if (mouse_down && !dev_menu::is_open() && input::blocks_gameplay_pointer()) {
             // End a touch already held before a noninteractive scripted sequence. Merely
             // swallowing its release would leave a stale press to replay later.
             mouse_down = false;
@@ -787,6 +793,7 @@ int main(int argc, char** argv) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             float gx, gy;
+            if (e.type == SDL_MOUSEMOTION) mouse_x = e.motion.x, mouse_y = e.motion.y;
 #ifdef __APPLE__
             if (e.type == SDL_MOUSEWHEEL)
                 e.wheel.y = input::vertical_wheel_ticks(e.wheel.x, e.wheel.y, (SDL_GetModState() & KMOD_SHIFT) != 0);
@@ -795,10 +802,23 @@ int main(int argc, char** argv) {
             // With a second window open, SDL sends no SDL_QUIT when this one is closed.
             if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE) g_quit = true;
             if (console::event(e)) continue;
-            if (survival::event(e)) continue;
+            // The developer menu and the viewer work with the mouse alone; the port's own menus and gameplay stay out of it.
+            const bool dev_menu_event = (dev_menu::is_open() || dev_menu::viewer_open()) &&
+                                        (e.type == SDL_KEYDOWN || e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_MOUSEBUTTONDOWN ||
+                                         e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEWHEEL);
+            if (dev_menu_event && dev_menu::event(e)) continue;
+            if (dev_menu_event && e.type == SDL_MOUSEWHEEL) {
+                if (dev_menu::is_open() && to_game(mouse_x, mouse_y, gx, gy)) {
+                    if (menu_wheel * float(e.wheel.y) < 0) menu_wheel = 0;  // turned round: not first the rest of the old way
+                    menu_wheel += float(e.wheel.y);
+                    wheel_x = gx, wheel_y = gy;
+                }
+                continue;
+            }
+            if (!dev_menu_event && survival::event(e)) continue;
             // loading screen "press any key to continue": any key or mouse button taps where the game waits for
             // one; the left / right arrow keys swipe through its hints
-            if (patches::loading_wait() && ((e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.sym < SDLK_F1 || e.key.keysym.sym > SDLK_F12)) ||
+            if (!dev_menu_event && patches::loading_wait() && ((e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.sym < SDLK_F1 || e.key.keysym.sym > SDLK_F12)) ||
                                             e.type == SDL_MOUSEBUTTONDOWN)) {
                 float w = float(g_config.screen_w), h = float(g_config.screen_h);
                 if (e.type == SDL_KEYDOWN && (e.key.keysym.sym == SDLK_LEFT || e.key.keysym.sym == SDLK_RIGHT)) {
@@ -835,8 +855,8 @@ int main(int argc, char** argv) {
             if (e.type == SDL_DISPLAYEVENT) display_refresh_hz = query_refresh_hz(win);
 #endif
             if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) menu_nav::hide();
-            if (input::event(e, win)) continue;
-            if (menu_nav::event(e, input::controls_active())) continue;
+            if (!dev_menu_event && input::event(e, win)) continue;
+            if (!dev_menu_event && menu_nav::event(e, input::controls_active())) continue;
             switch (e.type) {
             case SDL_QUIT: g_quit = true; break;
 #ifdef __APPLE__
@@ -855,7 +875,7 @@ int main(int argc, char** argv) {
 #endif
             case SDL_MOUSEBUTTONDOWN:
                 if (e.button.button == SDL_BUTTON_LEFT && to_game(e.button.x, e.button.y, gx, gy)) {
-                    if (patches::options_click(gx, gy) || menu_nav::click(gx, gy)) break;
+                    if (!dev_menu_event && (patches::options_click(gx, gy) || menu_nav::click(gx, gy))) break;
                     mouse_down = true;
                     send_touch(g_touch.down, 0, gx, gy);
                 }
@@ -891,6 +911,17 @@ int main(int argc, char** argv) {
                 break;
             default: break;
             }
+        }
+        // The developer menu's long lists scroll by dragging only: the mouse wheel drags them, one drag after the other.
+        if (menu_wheel != 0 && !dev_menu::is_open()) menu_wheel = 0;
+        if (menu_wheel != 0 && !mouse_down && frames + 1 > wheel_done) {
+            const float h = float(g_config.screen_h), rows = std::clamp(menu_wheel, -3.0f, 3.0f);
+            const float drag = rows * h * 0.2f + (rows > 0 ? h : -h) * 0.1f;  // (its first tenth of the screen moves nothing)
+            const float from = std::clamp(wheel_y, std::max(1.0f, 1.0f - drag), std::min(h - 1.0f, h - 1.0f - drag));  // room for all of it
+            constexpr int kFrames = 4;
+            g_taps.push_back({frames + 1, wheel_x, from, kFrames, 0, drag});
+            wheel_done = frames + 1 + kFrames;
+            menu_wheel -= rows;
         }
         for (auto& t : g_taps) {
             if (t.frame == frames + 1) {

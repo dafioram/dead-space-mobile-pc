@@ -146,6 +146,7 @@ write-permission job. The Windows installer stays manual; see [RELEASING.md](REL
 - `src/texpack.*`, `src/ktx_texture.h`, `src/ipad_textures.h`: texture packs (PNG overrides, HD KTX, iPad 2 HD diffuse/specular maps)
 - `src/native_audio.*`, `src/audio_mixer.h`, `src/sps_decode.h`, `src/game_codecs.*`, `src/sps_scan.h`: the native audio player, its `.sps` decoder,
   its use of the game's own decoders and the check for edited games (see [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md))
+- `src/dev_menu.*`: shows the original game's own developer menu and model viewer (see [debug_menu.md](debug_menu.md#the-games-own-developer-menu))
 - `src/custom_map.*`: `--map`, playing a map file that is not in the game (see [CUSTOM_MAPS.md](CUSTOM_MAPS.md))
 - `src/survival_mode.*`: Survival mode arenas, wave progression, and banking Credits and Power Nodes for Story (see
   [SURVIVAL.md](SURVIVAL.md))

@@ -57,7 +57,7 @@ bool to_screen(u32 world, Vec3 p, float& sx, float& sy);
 // Creates an enemy (GameObject::Type, e.g. 34 slasher) standing at `feet` facing direction `face`,
 // as a spawn zone would (GameWorld::createObject + initPostSpawn). Returns it, or 0.
 u32 spawn(u32 world, int type, Vec3 feet, Vec3 face);
-// Enemy names -> types: slasher lurker brute exploder pregnant swarm boss (0 if unknown)
+// Enemy names -> types: slasher lurker brute exploder pregnant swarm boss, and uber_ with the first five (0 if unknown)
 int enemy_type(const std::string& name);
 
 // Player helpers

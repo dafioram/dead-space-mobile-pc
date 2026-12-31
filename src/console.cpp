@@ -1,11 +1,13 @@
 // In-game console. ` (or ~) opens / closes it; Enter runs the line; Up / Down recall earlier lines;
 // Esc closes. Commands:
-//   /spawn_NAME[_COUNT]    NAME = slasher lurker brute exploder pregnant swarm boss; COUNT 1-20
+//   /spawn_NAME[_COUNT]    NAME = slasher lurker brute exploder pregnant swarm boss uber_slasher ...; COUNT 1-20
 //   /give_all              give every weapon
 //   /god                   toggle god mode
 //   /bandana               toggle infinite ammo
 //   /level_MAP             load a level (e.g. /level_01_gov_02)
 //   /kill                  kill the player
+//   /dev_menu              the game's own developer menu
+//   /model_viewer          the game's own model, texture and particle viewer
 // Words are joined with '_' (spaces also work).
 //   /help, /clear
 // While typing a /command, matching commands are suggested above the input line; Tab completes
@@ -13,6 +15,8 @@
 #include "console.h"
 #include "host_file.h"
 #include "console_debug.h"
+#include "console_spawn.h"
+#include "dev_menu.h"
 #include "debugview.h"
 #include "render/native.h"
 
@@ -50,7 +54,6 @@ int g_hist_pos = 0;
 std::mutex g_lock;
 std::deque<std::string> g_log;  // output lines (newest last)
 constexpr size_t kMaxLog = 12;
-constexpr int kMaxCount = 20;
 
 void print(const std::string& s) {
     std::lock_guard lk(g_lock);
@@ -58,8 +61,6 @@ void print(const std::string& s) {
     while (g_log.size() > kMaxLog) g_log.pop_front();
     LOGI("console: %s", s.c_str());
 }
-
-const char* kEnemies[] = {"slasher", "lurker", "brute", "exploder", "pregnant", "swarm", "boss"};
 
 void spawn_enemies(const std::string& name, int count) {
     int type = objs::enemy_type(name);
@@ -103,7 +104,7 @@ struct Command {
     const char* help;
 };
 const Command kCommands[] = {
-    {"/spawn_", "NAME[_COUNT]", "spawn enemies in front of you"},
+    {"/spawn_", "NAME[_COUNT]", "spawn enemies in front of you, e.g. /spawn_uber_slasher_2"},
     {"/give_all", "", "give every weapon"},
     {"/god", "", "toggle god mode (no damage)"},
     {"/bandana", "", "toggle infinite ammo"},
@@ -116,6 +117,8 @@ const Command kCommands[] = {
     {"/rich", "[_CREDITS_NODES]", "set wallet; default 500000 credits / 200 nodes; can autosave"},
     {"/restore", "", "restore native health/stasis maxima and request oxygen refill; can autosave"},
     {"/enemies", "[_RADIUS]", "read-only nearest enemies; default 30 m, maximum 500 m"},
+    {"/dev_menu", "", "open the game's own developer menu; some entries change your save"},
+    {"/model_viewer", "", "view the game's models, textures and effects; leaves the level"},
     {"/debug_lights", "", "toggle the light placement view (F6)"},
     {"/debug_hitboxes", "", "toggle the hitbox view (F7)"},
     {"/debug_interact", "", "toggle the interaction box view (F10)"},
@@ -198,32 +201,6 @@ void give_all() {
     });
 }
 
-// After "/spawn_": "slasher", "slasher_4", "slasher4", "slasher_x4". false + message if malformed.
-bool parse_spawn(const std::string& a, std::string& name, int& count, std::string& err) {
-    count = 1;
-    for (const char* e : kEnemies) {
-        std::string n = e;
-        if (a.rfind(n, 0) != 0) continue;
-        std::string rest = a.substr(n.size());
-        if (!rest.empty() && rest[0] == '_') rest.erase(0, 1);
-        if (!rest.empty() && rest[0] == 'x') rest.erase(0, 1);
-        if (!rest.empty()) {
-            char* end = nullptr;
-            long v = std::strtol(rest.c_str(), &end, 10);
-            if (!end || *end || v < 1) {
-                err = "count must be 1 to " + std::to_string(kMaxCount) + ", e.g. /spawn_" + n + "_4";
-                return false;
-            }
-            count = int(std::min<long>(v, kMaxCount));
-        }
-        name = n;
-        return true;
-    }
-    err = a.empty() ? "which enemy? /spawn_NAME_COUNT, NAME: slasher lurker brute exploder pregnant swarm boss"
-                    : "unknown enemy '" + a + "' (slasher lurker brute exploder pregnant swarm boss)";
-    return false;
-}
-
 bool g_failed = false;  // set by fail() while running a command
 void fail(const std::string& msg) {
     print(msg);
@@ -241,7 +218,7 @@ void run(const std::string& raw) {
     print("> " + raw);
     if (line == "/help") {
         for (auto& c : kCommands) print(std::string(c.name) + c.args + "  - " + c.help);
-        print("  NAME: slasher lurker brute exploder pregnant swarm boss; COUNT 1-20, e.g. /spawn_slasher_4");
+        print(std::string("  NAME: ") + console_spawn::kNames + "; COUNT 1-20, e.g. /spawn_slasher_4");
         print("  Tab completes a suggestion; ~ or Esc closes the console");
         return;
     }
@@ -292,6 +269,17 @@ void run(const std::string& raw) {
         g_bandana = !g_bandana;
         return print(g_bandana ? "infinite ammo on" : "infinite ammo off");
     }
+    if (line == "/dev_menu") {
+        const bool open = !dev_menu::is_open();
+        if (!dev_menu::set_open(open)) return fail("the developer menu is not available");
+        if (open) set_open(false);
+        return print(open ? "developer menu on: click an entry, the strip on its left goes back, Esc closes it" : "developer menu off");
+    }
+    if (line == "/model_viewer") {
+        if (!dev_menu::start_viewer()) return fail("the viewer is not available");
+        set_open(false);
+        return print("viewer: choose under Viewer, drag to turn; Esc closes the menu, Esc again leaves to the main menu");
+    }
     if (line == "/survival") {
         return print(survival::status_summary());
     }
@@ -323,7 +311,7 @@ void run(const std::string& raw) {
     if (line == "/spawn" || line.rfind("/spawn_", 0) == 0) {
         std::string name, err;
         int count;
-        if (!parse_spawn(line.size() > 7 ? line.substr(7) : "", name, count, err)) return fail(err);
+        if (!console_spawn::parse(line.size() > 7 ? line.substr(7) : "", name, count, err)) return fail(err);
         if (!input::world()) return fail("no level loaded");
         return spawn_enemies(name, count);
     }
@@ -357,7 +345,7 @@ std::vector<Suggestion> suggestions(const std::string& raw) {
     }
     if (line.rfind("/spawn_", 0) == 0) {  // enemy names
         std::string arg = line.substr(7);
-        for (const char* e : kEnemies) {
+        for (const char* e : console_spawn::kEnemies) {
             std::string n = e;
             if (n.rfind(arg, 0) == 0 || arg.rfind(n, 0) == 0)
                 out.push_back({"/spawn_" + n + "_", "/spawn_" + n + "_COUNT"});
