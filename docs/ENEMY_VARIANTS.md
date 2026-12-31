@@ -24,8 +24,8 @@ own defaults for all of them are the same.
 Type `0x23` (35) is `TYPE_SLASHER_PLAY_DEAD`, a sleeping Slasher with the normal Slasher's health. The Swarm (`0x21`) and
 the boss (`0x18`) have no Uber version. The model is the same for both; only the skin and the numbers below differ.
 
-To spawn one, use the dev command `spawn` with the type number, for example `spawn 36`. The console's `/spawn_` only knows
-the normal ones.
+To spawn one, use the console, for example `/spawn_uber_slasher` or `/spawn_uber_brute_2`, or the dev command `spawn` with the type
+number, for example `spawn 36`.
 
 ## Health
 

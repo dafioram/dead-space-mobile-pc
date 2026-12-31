@@ -1,8 +1,9 @@
 # Debug controls, console and developer interface
 
-There is no separate port debug-menu screen. There are three interfaces:
+The port has no debug-menu screen of its own. There are three interfaces:
 keyboard shortcuts, the in-game slash-command console, and an opt-in file-based
-developer interface (`--dev DIR`). For the complete list of command-line flags
+developer interface (`--dev DIR`). The console can also open
+[the original game's developer menu](#the-games-own-developer-menu). For the complete list of command-line flags
 and `--no-save` behavior, see [cli_options.md](cli_options.md) or run
 `deadspace --help`.
 
@@ -97,7 +98,9 @@ Commands are case-insensitive; spaces are accepted in place of underscores.
 | `/level_MAP` | Developer level load, e.g. `/level_01_gov_02`; may affect progress |
 | `/survival` | List available iPad Survival Mode arenas and the best Endless runs of the selected save slot (requires `--ipa`; arenas can also be started from the main menu under Play → Survival) |
 | `/survival_N` | Launch iPad Survival Mode arena `1`–`4` (`Miner Threat`, `Boom Room`, `Waterworks`, `No Pressure`); campaign level/checkpoint saves are protected. Best results go to the save slot being played, or slot 1 if none was picked |
-| `/spawn_NAME_COUNT` | Spawn 1–20 enemies, e.g. `/spawn_lurker_1`; may disturb scripts |
+| `/spawn_NAME_COUNT` | Spawn 1–20 enemies, e.g. `/spawn_lurker_1` or `/spawn_uber_slasher_2`; may disturb scripts |
+| `/dev_menu` | Open or close the game's own [developer menu](#the-games-own-developer-menu); some entries change your save |
+| `/model_viewer` | Look at the game's [models, textures and particle effects](#model-viewer); leaves the level |
 
 `/level_MAP` uses the game's developer level select, which also moves the current save profile to that
 level; `/level` lists the maps (only those in the game's level list, `level_index.sb`). The Survival arenas in that list start as with `/survival_N`, with saves protected.
@@ -124,7 +127,8 @@ level; `/level` lists the maps (only those in the game's level list, `level_inde
 | `06_titan_01` | Chapter 11 — Acute Psychosis | Titan Shard 1 |
 | `06_titan_reactor_01` | Chapter 12 — Yesterday's Problem | Titan Reactor (Boss) |
 
-Enemy names: `slasher`, `lurker`, `brute`, `exploder`, `pregnant`, `swarm`, `boss`.
+Enemy names: `slasher`, `lurker`, `brute`, `exploder`, `pregnant`, `swarm`, `boss`, and the tougher [Uber versions](ENEMY_VARIANTS.md)
+`uber_slasher`, `uber_lurker`, `uber_brute`, `uber_exploder`, `uber_pregnant`.
 Count defaults to 1. Spawn placement uses a simple ground-oriented arrangement;
 it is not a faithful way to reproduce a naturally scripted zero-G encounter.
 Weapon, health, spawn and level commands require an appropriate loaded game.
@@ -156,6 +160,41 @@ all positioned native enemies within the radius and shows the nearest 10 so the
 console remains readable. It does not guess a universal enemy HP field, kill,
 damage, activate or remove anything. No enemy-kill command is added; the older
 experimental developer `kill_broken` helper remains unsafe and separate.
+
+
+## The game's own developer menu
+
+The retail game still contains the menu its developers used, and builds it at every start, but never shows it. `/dev_menu` opens it, in
+a level or in the main menu.
+
+- **Mouse:** click an entry to open or use it, and the strip on the left of the entries to go back. The wheel, or dragging, scrolls
+  long lists. A click beside the menu goes to the game, as a touch on the phone would.
+- **Esc**, or B / Circle on a controller, closes it. Other keys do nothing while it is open, and the game goes on behind it.
+
+It is an unfinished tool of the original game, so expect rough edges, and keep `--no-save` or another `--data` folder in mind:
+**Go to**, **Load Level**, **Warp**, **Weapons** and **DLC** can change your save. Start Survival arenas with `/survival_N`, which
+protects it.
+
+| Page | State in the retail game |
+|---|---|
+| Tweaks | Works. Click a value and drag the slider, for example Player > Walk Speed. Kept until you quit |
+| Viewer | Works, see below |
+| Go to > Main Menu | Works |
+| Game: Enable Player Damage, Hits and Position, O2 Depletes, Force Zero G, Fast player, Walk through walls, Paused, Slow-mo, Fast-mo, Free camera | Do nothing: the retail game no longer looks at them. Use `/god` against damage |
+| Weapons: Infinite Ammo, Plasma Spawn, Plasma Spawn Max, Plasma Instant Kill | Do nothing. Use `/bandana` and `/spawn_NAME` |
+| AI: NecroToxic(tm) Mode; Enable AI of Slasher and Brute | Do nothing |
+| Debug: Physics, Paths, Triggers, Skeletons and the other views | Draw nothing: the drawing code was taken out. Use F5, F6, F7 and F10 |
+| Everything else | Not checked |
+
+### Model viewer
+
+`/model_viewer` starts the viewer that belongs to that menu, from a level or the main menu. **It leaves the level**; what you did since
+the last checkpoint is lost. Under **Viewer**, choose a file from Models, Textures or Particles. Close the menu with Esc and drag to
+turn what is shown. Esc once more goes to the main menu.
+
+The environment files (`env_*`) hold all the pieces a level is built from, most of them at the same spot, so they look like a heap.
+`env_tram_tunnel` is the tram, with its load on it. The original viewer showed only a power cable of these files, and crashed on those
+without one.
 
 ## Command-line diagnostics
 
