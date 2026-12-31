@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "audio_listener.h"
 #include "audio_mixer.h"
 #include "cpu.h"
 #include "elf_loader.h"
@@ -122,14 +123,8 @@ bool read_listener(audio_mixer::Vec3& pos_out, audio_mixer::Vec3& fwd_out) {
     if (!fn_app_inst || !fn_world_layer) return false;
     const u32 app = cpu::call(fn_app_inst);
     if (!app || !mem::range_mapped(app, 4)) return false;
-    const u32 wl_ref = cpu::call(fn_world_layer, {app});
-    if (!wl_ref || !mem::range_mapped(wl_ref, 4)) return false;
-    const u32 wl = mem::r32(wl_ref);
-    if (!wl || !mem::range_mapped(wl + 0x58, 4)) return false;
-    const u32 cam_holder = mem::r32(wl + 0x58);
-    if (!cam_holder || !mem::range_mapped(cam_holder + 0x28, 4)) return false;
-    const u32 cam = mem::r32(cam_holder + 0x28);
-    if (!cam || !mem::range_mapped(cam + 0x24, 4)) return false;
+    const u32 cam = audio_listener::camera(cpu::call(fn_world_layer, {app}));
+    if (!cam) return false;
 
     float pos[3], tgt[3];
     std::memcpy(pos, mem::host(cam + 0x08), 12);

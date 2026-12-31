@@ -1,4 +1,5 @@
 #include "audio_voices.h"
+#include "audio_listener.h"
 #include "audio_voice_policy.h"
 
 #include <array>
@@ -50,8 +51,17 @@ constexpr Word kPlaySoundWords[] = {
     {0x1c9b98, 0x12853064},  // addne r3, r5, #0x64
 };
 
+// im::SoundManager::UpdateSFXPos() (0x1c8cd0) moves the playing sounds, and playSound places a new
+// one. Both read the camera without asking whether there is a level, and stop the game between two.
+constexpr u32 kUpdatePosOffset = 0x1c8cd0;
+constexpr Word kUpdatePosWords[] = {
+    {0x1c8cd0, 0xe92d4ff0},  // push {r4-fp, lr}      (hooked insn 0)
+    {0x1c8cd4, 0xed2d8b06},  // vpush {d8, d9, d10}   (hooked insn 1)
+};
+constexpr int kPositionReg = 10;  // playSound: where the sound is, a btVector3. All zero: everywhere.
+
 // im::SoundManager SFX slot array offsets (6 pointers each).
-constexpr u32 kSfxMetaOffset = 0x40;
+constexpr u32 kSfxMetaOffset = 0x40;  // where each sound has moved to: a btVector3* until it is applied
 constexpr u32 kSfxObjectsOffset = 0x64;
 constexpr u32 kSfxVoicesOffset = 0x7c;
 constexpr u32 kSfxStructSpan = kSfxVoicesOffset + u32(kNativeSfxSlots) * 4;
@@ -60,6 +70,9 @@ constexpr u32 kFloatOneBits = 0x3f800000u;  // 1.0f passed to SoundEngine::IsPla
 u32 fn_is_playing = 0;
 u32 fn_stop = 0;
 u32 fn_release_voice = 0;
+u32 fn_app_instance = 0;
+u32 fn_world_layer = 0;
+u32 g_everywhere = 0;  // a btVector3 of zeros
 SlotTracker g_tracker;
 
 template <std::size_t N>
@@ -79,7 +92,27 @@ void clear_guest_slot(u32 sm, std::size_t slot) {
     g_tracker.clear_slot(slot);
 }
 
+bool has_listener() {
+    const u32 app = cpu::call(fn_app_instance, {});
+    return app && audio_listener::camera(cpu::call(fn_world_layer, {app}));
+}
+
+void on_update_pos(cpu::Ctx& c) {
+    if (has_listener()) return;
+    // The new positions belong to things in the level that is gone.
+    const u32 sm = c.reg(0);
+    if (sm && mem::range_mapped(sm, kSfxStructSpan))
+        for (u32 i = 0; i < kNativeSfxSlots; ++i) mem::w32(sm + kSfxMetaOffset + i * 4, 0);
+    cpu::skip_function(c, 0);
+}
+
 void on_play_sfx(cpu::Ctx& c) {
+    if (!has_listener()) {
+        if (!g_everywhere && (g_everywhere = mem::heap_alloc(16)))
+            for (u32 i = 0; i < 4; ++i) mem::w32(g_everywhere + i * 4, 0);
+        if (g_everywhere) c.set_reg(kPositionReg, g_everywhere);
+    }
+
     const u32 sm = c.reg(5);
     if (!sm || !mem::range_mapped(sm, kSfxStructSpan)) return;
 
@@ -133,21 +166,32 @@ bool install() {
     const u32 stop = elf::find("_ZN11SoundEngine4StopEPN2EA5Audio4Core5VoiceE");
     const u32 release = elf::find("_ZN11SoundEngine12ReleaseVoiceEPN2EA5Audio4Core5VoiceE");
 
+    const u32 fn_update_pos = elf::find("_ZN2im12SoundManager12UpdateSFXPosEv");
+    const u32 app_instance = elf::find("_ZN11Application11getInstanceEv");
+    const u32 world_layer = elf::find("_ZN11Application13getWorldLayerEv");
+
     if (fn_preload != mem::ELF_BASE + kPreloadMusicOffset ||
         fn_play != mem::ELF_BASE + kPlaySoundOffset ||
-        !is_playing || !stop || !release) {
+        fn_update_pos != mem::ELF_BASE + kUpdatePosOffset ||
+        !is_playing || !stop || !release || !app_instance || !world_layer) {
         return false;
     }
 
-    // Validate both sites completely before writing or hooking anything.
-    if (!words_match(kPreloadWords) || !words_match(kPlaySoundWords)) return false;
+    // Validate every site completely before writing or hooking anything.
+    if (!words_match(kPreloadWords) || !words_match(kPlaySoundWords) ||
+        !words_match(kUpdatePosWords))
+        return false;
 
     fn_is_playing = is_playing;
     fn_stop = stop;
     fn_release_voice = release;
+    fn_app_instance = app_instance;
+    fn_world_layer = world_layer;
+    g_everywhere = 0;
 
     if (!cpu::hook_entry(mem::ELF_BASE + kPlaySoundHookOffset,
-                         "SoundManager::playSound (slot reclaim)", on_play_sfx)) {
+                         "SoundManager::playSound (slot reclaim)", on_play_sfx) ||
+        !cpu::hook_entry(mem::ELF_BASE + kUpdatePosOffset, "SoundManager::UpdateSFXPos (no level)", on_update_pos)) {
         return false;
     }
     mem::w32(mem::ELF_BASE + kChannelModMovOffset, kMovR2Zero);

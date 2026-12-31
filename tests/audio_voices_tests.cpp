@@ -1,3 +1,4 @@
+#include "audio_listener.h"
 #include "audio_voice_policy.h"
 #include "audio_voices.h"
 #include "cpu.h"
@@ -22,11 +23,18 @@ void require(bool okay, const char* why) {
 std::map<std::string, u32> g_symbols;
 u32 g_hook_addr = 0;
 cpu::HleFn g_hook_fn = nullptr;
+cpu::HleFn g_update_pos_fn = nullptr;
+bool g_skipped = false;
+u32 g_world_layer = 0;  // what Application::getWorldLayer() returns
 bool g_allow_hook = true;
 
 constexpr u32 kFnIsPlaying = 0x101c7c20u;
 constexpr u32 kFnStop = 0x101c7e98u;
 constexpr u32 kFnRelease = 0x101c7de0u;
+constexpr u32 kFnUpdatePos = 0x101c8cd0u;
+constexpr u32 kFnApp = 0x10207ee8u;
+constexpr u32 kFnWorldLayer = 0x102054acu;
+constexpr u32 kApp = 0x1234u;
 
 std::set<u32> g_playing_voices;
 std::vector<u32> g_stopped;
@@ -57,13 +65,24 @@ void Ctx::set_reg(int i, u32 v) { reinterpret_cast<FakeCpu*>(c)->regs[i] = v; }
 
 bool hook_entry(u32 addr, const std::string&, HleFn fn) {
     if (!g_allow_hook) return false;
+    if (addr == kFnUpdatePos) {
+        g_update_pos_fn = fn;
+        return true;
+    }
     g_hook_addr = addr;
     g_hook_fn = fn;
     return true;
 }
 
+void skip_function(Ctx&, u32) { g_skipped = true; }
+
 u32 call(u32 fn, std::initializer_list<u32> args) {
     std::vector<u32> a(args);
+    if (fn == kFnApp) return kApp;
+    if (fn == kFnWorldLayer) {
+        require(a.size() == 1 && a[0] == kApp, "getWorldLayer must receive the application");
+        return g_world_layer;
+    }
     if (fn == kFnIsPlaying) {
         ++g_is_playing_calls;
         require(a.size() == 2 && a[1] == 0x3f800000u, "IsPlaying must receive (voice, 1.0f)");
@@ -94,11 +113,15 @@ void seed_valid_binary() {
         {"_ZN11SoundEngine9IsPlayingEPN2EA5Audio4Core5VoiceEf", kFnIsPlaying},
         {"_ZN11SoundEngine4StopEPN2EA5Audio4Core5VoiceE", kFnStop},
         {"_ZN11SoundEngine12ReleaseVoiceEPN2EA5Audio4Core5VoiceE", kFnRelease},
+        {"_ZN2im12SoundManager12UpdateSFXPosEv", kFnUpdatePos},
+        {"_ZN11Application11getInstanceEv", kFnApp},
+        {"_ZN11Application13getWorldLayerEv", kFnWorldLayer},
     };
     const std::pair<u32, u32> words[] = {
         {0x1c8b60u, 0xe92d4010u}, {0x1c8b64u, 0xe59f303cu}, {0x1c8b68u, 0xe3a02002u},
         {0x1c8b6cu, 0xe1a04000u}, {0x1c8b70u, 0xe08f3003u}, {0x1c8b74u, 0xe5832018u},
         {0x1c8b78u, 0xe5900058u},
+        {0x1c8cd0u, 0xe92d4ff0u}, {0x1c8cd4u, 0xed2d8b06u},
         {0x1c9b78u, 0xe59f3358u}, {0x1c9b7cu, 0xe08f3003u}, {0x1c9b80u, 0xe5932018u},
         {0x1c9b84u, 0xe2622006u}, {0x1c9b88u, 0xe3520000u}, {0x1c9b8cu, 0xdaffffd4u},
         {0x1c9b90u, 0xe5954064u}, {0x1c9b94u, 0xe3540000u}, {0x1c9b98u, 0x12853064u},
@@ -106,6 +129,7 @@ void seed_valid_binary() {
     for (auto [off, w] : words) mem::w32(mem::ELF_BASE + off, w);
     g_hook_addr = 0;
     g_hook_fn = nullptr;
+    g_update_pos_fn = nullptr;
     g_allow_hook = true;
 }
 
@@ -170,6 +194,13 @@ void test_install_and_runtime_hook() {
     require(!audio_voices::install(), "unrecognized playSound instruction must fail");
     require(mem::r32(mem::ELF_BASE + 0x1c8b68u) == 0xe3a02002u && g_hook_fn == nullptr,
             "failed playSound check must not partially patch PreloadMusic");
+
+    // Wrong UpdateSFXPos word: the same.
+    seed_valid_binary();
+    mem::w32(mem::ELF_BASE + 0x1c8cd4u, 0xed2d8b04u);
+    require(!audio_voices::install(), "unrecognized UpdateSFXPos instruction must fail");
+    require(mem::r32(mem::ELF_BASE + 0x1c8b68u) == 0xe3a02002u && g_hook_fn == nullptr && g_update_pos_fn == nullptr,
+            "failed UpdateSFXPos check must leave everything alone");
 
     // Failed hook install leaves PreloadMusic untouched.
     seed_valid_binary();
@@ -237,6 +268,68 @@ void test_install_and_runtime_hook() {
             "subsequent steal evicts next-oldest slot 1 instead of thrashing slot 0");
 }
 
+// While the console changes the level, the world layer has no world and so no camera.
+void test_no_level() {
+    seed_valid_binary();
+    require(audio_voices::install() && g_update_pos_fn, "UpdateSFXPos hook installed");
+
+    const u32 ref = mem::heap_alloc(4), layer = mem::heap_alloc(0x60), world = mem::heap_alloc(0x30);
+    const u32 camera = mem::heap_alloc(0x30), sm = mem::heap_alloc(0x100), pos = mem::heap_alloc(16);
+    mem::w32(ref, layer);
+    mem::w32(layer + 0x58u, world);
+    mem::w32(world + 0x28u, camera);
+    require(audio_listener::camera(ref) == camera, "the camera is found");
+    for (u32 i = 0; i < 0x100u; i += 4) mem::w32(sm + i, 0);
+    for (u32 i = 0; i < 3; ++i) mem::w32(pos + i * 4, 0x40a00000u);
+
+    FakeCpu fake{};
+    cpu::Ctx ctx{reinterpret_cast<cpu::Cpu*>(&fake)};
+    const auto update = [&] {
+        for (u32 i = 0; i < 6; ++i) {
+            mem::w32(sm + 0x40u + i * 4, pos);
+            mem::w32(sm + 0x64u + i * 4, 0x1000u + i);
+            mem::w32(sm + 0x7cu + i * 4, 0x2000u + i);
+        }
+        fake.regs[0] = sm;
+        g_skipped = false;
+        g_update_pos_fn(ctx);
+        for (u32 i = 0; i < 6; ++i)
+            require(mem::r32(sm + 0x64u + i * 4) == 0x1000u + i && mem::r32(sm + 0x7cu + i * 4) == 0x2000u + i,
+                    "the sounds themselves go on");
+    };
+    const auto play = [&] {
+        for (u32 i = 0; i < 6; ++i) mem::w32(sm + 0x64u + i * 4, 0);
+        fake.regs[5] = sm;
+        fake.regs[10] = pos;
+        g_hook_fn(ctx);
+        return fake.regs[10];
+    };
+
+    g_world_layer = ref;
+    update();
+    require(!g_skipped && mem::r32(sm + 0x40u) == pos, "in a level the game moves its sounds itself");
+    require(play() == pos, "in a level a sound plays where it is");
+
+    // Each step of the way to the camera can be missing.
+    for (const u32 link : {ref, layer + 0x58u, world + 0x28u}) {
+        const u32 was = mem::r32(link);
+        mem::w32(link, 0);
+        require(audio_listener::camera(ref) == 0, "no camera");
+        update();
+        require(g_skipped, "without a level no sound is moved");
+        for (u32 i = 0; i < 6; ++i)
+            require(mem::r32(sm + 0x40u + i * 4) == 0, "positions from the level that is gone are forgotten");
+        const u32 at = play();
+        require(at && at != pos && !mem::r32(at) && !mem::r32(at + 4) && !mem::r32(at + 8),
+                "without a level a new sound has no position");
+        require(mem::r32(pos) == 0x40a00000u, "the caller's position is left alone");
+        mem::w32(link, was);
+    }
+    require(audio_listener::camera(0) == 0, "no world layer at all");
+    update();
+    require(!g_skipped && play() == pos, "and it goes on in the next level");
+}
+
 }  // namespace
 
 int main() {
@@ -245,6 +338,7 @@ int main() {
         mem::commit(mem::ELF_BASE + 0x1c8000u, 0x4000u);
         test_policy();
         test_install_and_runtime_hook();
+        test_no_level();
         std::cout << "Audio voice slot unlock, reclaim, and oldest-steal tests passed; no game executed\n";
         return 0;
     } catch (const std::exception& error) {
