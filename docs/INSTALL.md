@@ -24,7 +24,7 @@ Windows may warn that `deadspace.exe` is from an unknown publisher: it is not co
 - **Where things are** (all inside the extracted folder): `userdata/` saves and `port_settings.ini`,
   `gamedata/` the imported game files (and `gamedata/texture_hd/` when imported from a Reanimated APK),
   `mods/textures/` custom PNG/KTX texture packs (see [Texture packs and modding guide](TEXTURE_PACKS.md)),
-  `deadspace.log` the last run's log.
+  `deadspace.log` the last run's log and `deadspace.previous.log` the one before it.
 - **Testing multiple APKs**: to keep game data and saves separate, use `--import-only`, `--game-dir` and
   `--data` as described in [APK import and isolated tests](APK_IMPORT.md). Those test folders contain game
   assets: never distribute them.

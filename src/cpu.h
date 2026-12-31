@@ -97,5 +97,6 @@ void dump_regs(Ctx& c);
 u32 current_pc();
 // Unwind the guest stack a little (frame-pointer-less heuristic: scan for code addresses).
 void backtrace(Ctx* c);
+void log_registers_and_stack();  // both, for the guest code running on this thread, if any
 
 }  // namespace cpu

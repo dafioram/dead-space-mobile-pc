@@ -80,7 +80,7 @@ Usage: deadspace [options]
 | Flag | Description |
 | --- | --- |
 | `-v`, `--verbose` | Enable verbose debug logging (also accepted in `--import-only` mode). |
-| `--log FILE` | Write the main log to `FILE` (default: `deadspace.log` beside the executable). |
+| `--log FILE` | Write the main log to `FILE` (default: `deadspace.log` beside the executable). The default log of the run before is kept as `deadspace.previous.log`; one written with this option is replaced. |
 | `--trace-input` | Log native player and HUD input events. |
 | `--trace-jni` | Log JNI lookups and Java method calls. |
 | `--gltrace FRAME` | Log host OpenGL calls for displayed frame number `FRAME`. |

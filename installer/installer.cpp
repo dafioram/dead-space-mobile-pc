@@ -208,7 +208,7 @@ int uninstall_run(const std::wstring& dir, bool quiet = false) {
         return 1;
     }
     Sleep(600);  // (the uninstall.exe that started this copy is exiting)
-    for (const wchar_t* f : {L"deadspace.exe", L"uninstall.exe", L"deadspace.log", L"stderr.log", L"crash.dmp",
+    for (const wchar_t* f : {L"deadspace.exe", L"uninstall.exe", L"deadspace.log", L"deadspace.previous.log", L"stderr.log", L"crash.dmp",
                            L"THIRD_PARTY_NOTICES.txt", L"BUILD_INFO.txt"}) fs::remove(d / f, ec);
     fs::remove_all(d / L"gamedata", ec);
     if (saves) fs::remove_all(d / L"userdata", ec);

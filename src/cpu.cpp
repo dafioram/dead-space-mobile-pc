@@ -537,4 +537,12 @@ void backtrace(Ctx* c) {
     }
 }
 
+void log_registers_and_stack() {
+    TState& t = t_state;
+    if (t.depth == 0) return;
+    Ctx c{t.cpus[t.depth - 1].get()};
+    dump_regs(c);
+    backtrace(&c);
+}
+
 }  // namespace cpu

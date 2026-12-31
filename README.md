@@ -137,7 +137,7 @@ keyboard, mouse and controller bindings, or [docs/CONTROLS.md](docs/CONTROLS.md)
   lower render resolution (e.g. `--width 960 --height 540`), and update your GPU driver.
 - **Import refused:** read the log and confirm the APK layout is supported.
 - **Crash or bug:** open an [issue](../../issues) and include your `deadspace.log` (and `crash.dmp` on
-  Windows). Logs can contain personal paths; never attach APKs, game assets, saves or dumps to a public issue.
+  Windows). If you have started the game again since, send `deadspace.previous.log` too, which is the log of the run before. Logs can contain personal paths; never attach APKs, game assets, saves or dumps to a public issue.
 
 ## Status
 

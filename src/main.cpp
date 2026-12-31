@@ -56,6 +56,7 @@
 #include "hle/hle.h"
 #include "jni/jni.h"
 #include "log.h"
+#include "log_history.h"
 #include "msaa_setting.h"
 #include "log_path.h"
 #include "host_diagnostics.h"
@@ -410,8 +411,18 @@ int main(int argc, char** argv) {
     std::string base = base_c ? base_c : "./";
     SDL_free(base_c);
     logging::set_path_roots(base);
-    if (logfile.empty()) logfile = base + "deadspace.log";
+    log_history::Last last_run = log_history::Last::none;
+    if (logfile.empty()) {
+        logfile = base + "deadspace.log";
+        last_run = log_history::keep(logfile);
+    }
     logging::open_file(logfile.c_str());
+    if (last_run == log_history::Last::unexpected)
+        LOGW("the last run did not close normally (a crash, a freeze or closed from outside): its log is kept in %s",
+             logging::display_path(log_history::previous_name(logfile)).c_str());
+    struct NormalEnd {  // also for the ways out below that only show a message
+        ~NormalEnd() { LOGI("%s", log_history::kNormalEnd); }
+    } normal_end;
     if (explicit_fullscreen)
         LOGI("CLI: --fullscreen is now the default and is no longer required (use --windowed to start in a window)");
     for (const auto& arg : unknown_args)
@@ -1102,6 +1113,7 @@ int main(int argc, char** argv) {
     if (no_save) profile_lock.release();  // allow removal of the private lock file on Windows
     if (auto error = temporary_profile.discard())
         LOGW("temporary profile cleanup incomplete: %s (%s)", logging::display_path(temporary_profile.data_path()).c_str(), error.message().c_str());
+    LOGI("%s", log_history::kNormalEnd);  // (_Exit does not run normal_end)
     std::fflush(stdout);
     std::_Exit(0);  // guest threads are still running; skip static destructors
 }

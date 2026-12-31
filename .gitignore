@@ -23,6 +23,7 @@ mods/textures/_dump/
 *.wav
 *.mp3
 deadspace.log
+deadspace.previous.log
 port_settings.ini
 
 # builds, debug binaries

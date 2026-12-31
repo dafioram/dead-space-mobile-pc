@@ -68,17 +68,25 @@ void log_backtrace() {
     }
 }
 
-// First-chance report of access violations outside guest memory (the JIT handles its own faults on
-// guest addresses): some crashes never reach the unhandled-exception filter.
+LONG WINAPI on_exception(EXCEPTION_POINTERS* ep);
+
+// First-chance report of access violations: some crashes never reach the unhandled-exception filter. When the game is
+// calling the port, Windows ends the process without asking that filter. So a fault in the port's own code, and one on a
+// bad guest address in a library it calls, is reported in full here; nothing handles either. The JIT handles its own
+// faults on guest addresses; its code is in no module.
 LONG WINAPI on_first_chance(EXCEPTION_POINTERS* ep) {
     static LONG shown = 0;
     auto* er = ep->ExceptionRecord;
     if (er->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || er->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
     uintptr_t a = er->ExceptionInformation[1], gb = uintptr_t(mem::g_base);
-    if (gb && a >= gb && a < gb + (1ull << 32)) return EXCEPTION_CONTINUE_SEARCH;
-    if (InterlockedIncrement(&shown) > 3) return EXCEPTION_CONTINUE_SEARCH;
     uintptr_t off;
-    std::string mod = module_of(er->ExceptionAddress, off);
+    const std::string mod = module_of(er->ExceptionAddress, off);
+    uintptr_t unused;
+    static const std::string port = module_of(reinterpret_cast<void*>(&on_first_chance), unused);
+    const bool guest_address = gb && a >= gb && a < gb + (1ull << 32);
+    if (mod == port || (guest_address && mod != "?")) return on_exception(ep);
+    if (guest_address) return EXCEPTION_CONTINUE_SEARCH;
+    if (InterlockedIncrement(&shown) > 3) return EXCEPTION_CONTINUE_SEARCH;
     LOGE("access violation (first chance) at %s+0x%llx, %s host address %p (thread %lu)", mod.c_str(), (unsigned long long)off,
          er->ExceptionInformation[0] == 1 ? "writing" : "reading", reinterpret_cast<void*>(a), GetCurrentThreadId());
     log_backtrace();
@@ -97,12 +105,13 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* ep) {
         uintptr_t a = er->ExceptionInformation[1];
         const char* kind = er->ExceptionInformation[0] == 0 ? "reading" : er->ExceptionInformation[0] == 1 ? "writing" : "executing";
         uintptr_t gb = uintptr_t(mem::g_base);
-        if (a >= gb && a < gb + (1ull << 32))
+        if (gb && a >= gb && a < gb + (1ull << 32))
             LOGE("  %s guest address %08llx (not mapped)", kind, (unsigned long long)(a - gb));
         else
             LOGE("  %s host address %p", kind, reinterpret_cast<void*>(a));
     }
     log_guest_state();
+    cpu::log_registers_and_stack();
     LOGE("  host stack:");
     log_backtrace();
     write_dump(ep);
@@ -116,6 +125,7 @@ void on_signal(int sig) {
     g_in_handler = 1;
     LOGE("CRASH: %s", sig == SIGABRT ? "abort() called (assertion or fatal error, see stderr.log)" : "fatal signal");
     log_guest_state();
+    if (sig != SIGABRT) cpu::log_registers_and_stack();  // (what aborts for the guest has logged them)
 #ifdef _WIN32
     LOGE("  host stack:");
     log_backtrace();
