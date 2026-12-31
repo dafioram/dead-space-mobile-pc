@@ -251,6 +251,7 @@ void note_fog_mesh(u32 node) {
 void smooth_fades(cpu::Ctx& c);
 // GameWorld::render(renderer): the rooms to draw are known, nothing is drawn yet
 void on_world_render(cpu::Ctx& c) {
+    input::hold_camera_while_paused();
     float eye[3], target[3], up[3];
     room_fog::collect(c.reg(0), input::camera(eye, target, up) ? eye : nullptr);
     smooth_fades(c);

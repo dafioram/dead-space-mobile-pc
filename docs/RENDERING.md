@@ -80,7 +80,8 @@ with no lights: scene ambient x vertex colour. The native shader implements that
   camera target (20 m square); upward-facing surfaces below them are darkened, less the further the
   caster is above. That light follows the real ones: each strip light or alarm spotlight near the
   player pushes the shadow away from itself and adds to its strength (eased over ~120 ms); with no
-  light near, a faint shadow falls almost straight down. The option level scales the strength. Only with the gameplay camera.
+  light near, a faint shadow falls almost straight down. The option level scales the strength. Only with the gameplay
+  camera; while the game is paused, the last one is kept.
   Casters are collected while the scene is drawn and go into this map, and into the lights' live tiles, only after it
   (`draw_casters`): changing the render target in the middle of the scene is very slow on GPUs that draw in tiles.
   Dev: `shadows N debug` tints shadowed pixels red and logs the caster count.

@@ -6,6 +6,12 @@
 
 namespace camera {
 
+// Is the camera recorded at `recorded_ms` (0: never) still the one the game draws with? No new one means a cinematic, a
+// menu or a loading screen, except while the game is paused: then the camera stands still and is `held`.
+inline bool snapshot_current(unsigned recorded_ms, unsigned now_ms, bool held) {
+    return recorded_ms != 0 && (held || now_ms - recorded_ms <= 250);
+}
+
 // GameObject::adjustYaw multiplies the body's basis by a local-Y rotation.
 // In world space that is a rotation about the body's current up, not world Y.
 class YawRotation {
