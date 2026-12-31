@@ -59,6 +59,7 @@
 #include "survival_mode_core.h"
 #include "unlock_hard.h"
 #include "weapon_cooldowns.h"
+#include "zero_g_jump.h"
 
 namespace patches {
 
@@ -2084,6 +2085,7 @@ void install() {
             LOGI("zero-g: high-FPS jump landing arrival guard active");
         }
     }
+    if (!zero_g_jump::install()) LOGW("zero-g: unrecognized game code; a walking player slides when a jump begins");
     bullet_world_guard::install();
     floor_drop_fixes::install();
     // Silence bogus "Health Low" / "Health Critical" voice cues during save/NG+ load:

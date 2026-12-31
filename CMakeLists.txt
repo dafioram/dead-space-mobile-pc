@@ -64,6 +64,7 @@ add_executable(deadspace
     src/pickup_label.cpp
     src/attack_range.cpp
     src/floor_step.cpp
+    src/zero_g_jump.cpp
     src/kinesis_hold.cpp
     src/fire_mode_switch.cpp
     src/achievement_popup.cpp
