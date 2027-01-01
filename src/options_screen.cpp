@@ -10,10 +10,11 @@ using ui::Align;
 using ui::Color;
 using ui::Point;
 
-// The blues of the game's own menus.
-constexpr Color kShade{1, 6, 9, 90}, kPanelTop{9, 30, 41, 206}, kPanelBottom{3, 13, 19, 216}, kFrame{84, 168, 190, 220},
-    kDim{70, 128, 146, 130}, kText{176, 222, 232, 255}, kBright{232, 251, 255, 255}, kLit{58, 140, 166, 120}, kTab{20, 62, 80, 170},
-    kTabActive{44, 116, 140, 230}, kTrack{30, 74, 92, 230}, kFill{96, 200, 224, 255}, kWarm{255, 196, 92, 255}, kScan{120, 220, 240, 9};
+// The colours of the game's own Options pages: blue panel, sky blue frame, white controls, and the navy buttons of its menus.
+constexpr Color kShade{1, 6, 9, 90}, kPanelTop{19, 72, 99, 206}, kPanelBottom{14, 53, 74, 216}, kFrame{118, 191, 243, 235},
+    kScan{118, 191, 243, 10}, kText{232, 235, 236, 255}, kBright{255, 255, 255, 255}, kSoft{193, 201, 204, 255},
+    kDim{135, 176, 198, 120}, kLit{35, 120, 149, 235}, kTab{18, 43, 59, 205}, kTabActive{67, 125, 160, 235}, kButton{15, 40, 61, 225},
+    kButtonEdge{135, 176, 198, 255}, kTrack{16, 46, 64, 235}, kFill{118, 191, 243, 255}, kWarm{255, 196, 92, 255};
 constexpr Uint32 kFadeMs = 130;
 
 Rect inset(const Rect& r, float d) { return {r.x + d, r.y + d, r.w - 2 * d, r.h - 2 * d}; }
@@ -115,9 +116,9 @@ void Screen::fitted(float x, float y, float size, const std::string& text, float
 void Screen::draw_button(const Rect& r, const std::string& label, bool focused) {
     const float u = layout_.unit;
     const auto shape = cut(r, 10.0f * u);
-    painter.polygon(shape, focused ? kTabActive : kTab, focused ? kTabActive.faded(0.7f) : kTab.faded(0.7f));
-    painter.outline(shape, (focused ? 2.5f : 1.5f) * u, focused ? kBright : kFrame.faded(0.7f));
-    fitted(r.x + r.w * 0.5f, r.y + r.h * 0.5f + 7.5f * u, 22.0f * u, label, r.w - 24.0f * u, focused ? kBright : kText, Align::center);
+    painter.polygon(shape, focused ? kTabActive : kButton, focused ? kTabActive.faded(0.8f) : kButton.faded(0.85f));
+    painter.outline(shape, (focused ? 2.5f : 1.5f) * u, focused ? kBright : kButtonEdge);
+    fitted(r.x + r.w * 0.5f, r.y + r.h * 0.5f + 7.5f * u, 22.0f * u, label, r.w - 24.0f * u, focused ? kBright : kButtonEdge, Align::center);
 }
 
 void Screen::draw_row(int index, const Rect& r) {
@@ -133,8 +134,8 @@ void Screen::draw_row(int index, const Rect& r) {
     const Color text = !row.enabled ? kText.faded(0.35f) : focused ? kBright : kText;
     if (focused) {
         const Rect bar = inset(r, 2.0f * u);
-        painter.polygon(cut(bar, 8.0f * u), kLit, kLit.faded(0.6f));
-        painter.rect(bar.x, bar.y + 8.0f * u, 3.0f * u, bar.h - 8.0f * u, kFill);
+        painter.polygon(cut(bar, 8.0f * u), kLit, kLit.faded(0.8f));
+        painter.rect(bar.x, bar.y + 8.0f * u, 3.0f * u, bar.h - 8.0f * u, kBright);
     }
     const Control c = control_of(layout_, r);
     fitted(r.x + 18.0f * u, base, size, row.label, c.all.x - r.x - 30.0f * u, text);
@@ -146,7 +147,7 @@ void Screen::draw_row(int index, const Rect& r) {
     if (row.kind == Kind::choice) {
         const std::string& value = row.value >= 0 && row.value < int(row.choices.size()) ? row.choices[std::size_t(row.value)] : texts.cancel;
         fitted(c.all.x + c.all.w * 0.5f, base, size, value, c.more.x - c.less.right() - 8.0f * u, text, Align::center);
-        const Color arrow = row.enabled ? (focused ? kFill : kFrame) : kDim.faded(0.5f);
+        const Color arrow = row.enabled ? (focused ? kBright : kText) : kDim.faded(0.5f);
         const float w = 6.0f * u, h = 8.0f * u;
         for (int side : {-1, 1}) {
             const Rect& a = side < 0 ? c.less : c.more;
@@ -164,8 +165,8 @@ void Screen::draw_row(int index, const Rect& r) {
     } else {
         const bool waiting = capturing == &row;
         const Rect box = {c.all.x + 4.0f * u, r.y + 6.0f * u, c.all.w - 8.0f * u, r.h - 12.0f * u};
-        painter.polygon(cut(box, 7.0f * u), waiting ? kTabActive : kTab);
-        painter.outline(cut(box, 7.0f * u), 1.5f * u, waiting ? kWarm : focused ? kFill : kDim);
+        painter.polygon(cut(box, 7.0f * u), kTab);
+        painter.outline(cut(box, 7.0f * u), 1.5f * u, waiting ? kWarm : focused ? kBright : kDim);
         const std::string name = waiting ? texts.press_key : binding_name ? binding_name(row) : std::to_string(row.value);
         const bool dark = waiting && (SDL_GetTicks() / 400) % 2;
         fitted(box.x + box.w * 0.5f, base, size, name, box.w - 16.0f * u, waiting ? kWarm.faded(dark ? 0.55f : 1.0f) : text, Align::center);
@@ -192,9 +193,9 @@ void Screen::draw(int width, int height) {
         const bool active = int(i) == model.tab();
         const auto shape = cut(l.tabs[i], 9.0f * u);
         painter.polygon(shape, active ? kTabActive : kTab, active ? kTabActive.faded(0.65f) : kTab.faded(0.6f));
-        painter.outline(shape, 1.5f * u, active ? kFill : kDim);
+        painter.outline(shape, 1.5f * u, active ? kBright : kDim);
         fitted(l.tabs[i].x + l.tabs[i].w * 0.5f, l.tabs[i].y + 28.5f * u, 21.0f * u, model.tabs[i].label, l.tabs[i].w - 20.0f * u,
-               active ? kBright : kText.faded(0.8f), Align::center);
+               active ? kBright : kSoft, Align::center);
     }
 
     painter.clip(l.list.x, l.list.y, l.list.w, l.list.h);
@@ -218,7 +219,7 @@ void Screen::draw(int width, int height) {
         else hint = std::string(keys ? "Enter" : "Left / Right") + ": change    Tab: page    Esc: " + texts.back;
     }
     if (capturing) hint = (pad ? texts.pad_start : "Esc") + ": " + texts.cancel;
-    fitted(l.hint.x + 14.0f * u, l.hint.y + 21.0f * u, 17.0f * u, hint, l.hint.w - 28.0f * u, kFrame);
+    fitted(l.hint.x + 14.0f * u, l.hint.y + 21.0f * u, 17.0f * u, hint, l.hint.w - 28.0f * u, kSoft);
 
     const std::string* labels[] = {&texts.back, &texts.reset, &texts.apply};
     for (int i = 0; i < kButtons; i++)
@@ -227,8 +228,8 @@ void Screen::draw(int width, int height) {
     if (model.prompt() != Model::Prompt::none) {
         painter.polygon(frame, {2, 8, 12, 170});
         const auto box = cut(l.prompt, 18.0f * u);
-        painter.polygon(box, {12, 42, 56, 250}, {6, 22, 31, 250});
-        painter.outline(box, 2.0f * u, kFill);
+        painter.polygon(box, {18, 64, 90, 250}, {13, 46, 66, 250});
+        painter.outline(box, 2.0f * u, kFrame);
         const bool keep = model.prompt() == Model::Prompt::keep;
         fitted(l.prompt.x + l.prompt.w * 0.5f, l.prompt_text.y + 42.0f * u, 24.0f * u, keep ? texts.keep_question : texts.reset_question,
                l.prompt_text.w, kBright, Align::center);
