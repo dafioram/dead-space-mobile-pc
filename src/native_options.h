@@ -9,8 +9,7 @@
 
 namespace native_options {
 
-void set_requested(bool on);  // --native-options: instead of the game's own pages
-void install();               // hooks (call once after the library is loaded, with the OpenGL context)
+void install();  // hooks (call once after the library is loaded, with the OpenGL context); if it cannot work, the game's own pages open
 bool is_open();
 
 // Main thread. True if the event was used up, which is nearly all of them while the screen is open.

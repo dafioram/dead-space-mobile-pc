@@ -90,9 +90,9 @@ read EA-XAS1, and nothing but the log said so. Now, before the game starts (`src
 
 | Where | Name | Effect |
 |---|---|---|
-| Options > General | Sound FX, Music | Volumes, stored in `settings.sb` as `sfx_volume` and `music_volume`. |
-| Options > General | Voices (`voice_volume`, 0 to 100) | Volume of dialogue, audio logs and suit announcements (`type == 2`). In `port_settings.ini`, because `settings.sb` has no place for it. Until Options is first opened they follow Sound FX, as in the original; from then on they are separate. |
-| Options > General | Headphone 3D (`headphone_3d`) | Gives sound effects a direction for headphones, see [below](#headphone-3d). Off by default. Native player only. |
+| Options > Audio | Sound FX, Music | Volumes, stored in `settings.sb` as `sfx_volume` and `music_volume`. |
+| Options > Audio | Voices (`voice_volume`, 0 to 100) | Volume of dialogue and suit announcements (`type == 2`). In `port_settings.ini`, because `settings.sb` has no place for it. They follow Sound FX, as in the original, until one of the two is changed in Options; from then on they are separate. |
+| Options > Audio | Headphone 3D (`headphone_3d`) | Gives sound effects a direction for headphones, see [below](#headphone-3d). Off by default. Native player only. |
 | Options > Controls | Melee/Stomp Sound (`melee_sound`) | The extra swipe sound for a melee or Stomp. Off by default; the attack itself is always heard. |
 | `port_settings.ini` | `audio_buffer_frames` | Native player's buffer, 256 to 4096 frames, rounded up to a power of two. `0` or absent lets the device choose. Raise it if the sound crackles; the delay grows with it. |
 | Command line | `--legacy-audio` | Use the original player. |

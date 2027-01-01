@@ -54,8 +54,6 @@ Display and graphics:
   --fps N                   Frame cap for this run; 0 = unlimited.
   --native-prep MODE         optimized (default) or reference; Native CPU vertices/
                              normals only. Does not select or change Legacy renderer.
-  --native-options          Trial: the port's own Options screen instead of the
-                             game's, on the title screen and in the pause menu.
   --msaa N                  Anti-aliasing for this run: 0, 2, 4 or 8 samples.
                              Does not change the saved Options > Graphics setting.
   --atc-textures            Force original-APK ATC texture decoding.

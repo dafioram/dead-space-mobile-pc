@@ -303,7 +303,7 @@ void run(const std::string& line) {
         auto v = menu_nav::usable_buttons();
         for (auto& b : v) menu += (menu.empty() ? "" : " ") + b.name;
         out(fmt("state: %s%s%s; highlighted: %s; usable buttons (%zu): %s", input::controls_active() ? "gameplay" : "menu / dialog",
-                patches::loading_wait() ? " (loading screen waiting)" : "", patches::options_open() ? " (options open)" : native_options::is_open() ? " (own options open)" : "",
+                patches::loading_wait() ? " (loading screen waiting)" : "", native_options::is_open() ? " (options open)" : "",
                 menu_nav::focused().empty() ? "none" : menu_nav::focused().c_str(), v.size(), menu.c_str()));
         out(render::report());
         if (input::controls_active())

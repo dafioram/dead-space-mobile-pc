@@ -12,7 +12,7 @@ The port supports external texture replacements in both the **Legacy** and **Nat
    - Subfolders inside a pack (for example `mods/textures/my-pack/suit/` or `chapter01/`) are scanned recursively.
    - Top-level folders starting with `_` (such as `mods/textures/_dump/`) are ignored.
    - Reanimated APK imports also stage bundled HD KTX1 files automatically into `gamedata/texture_hd/` (see [APK_IMPORT.md](APK_IMPORT.md)).
-2. Enable **Options > Graphics > Texture Packs (Restart)** (or set `texture_packs = 1` in `userdata/port_settings.ini`) and restart the game.
+2. Enable **Options > Graphics > Texture Packs** (or set `texture_packs = 1` in `userdata/port_settings.ini`) and restart the game.
 
 ### Load Order and Precedence
 
@@ -24,7 +24,7 @@ Packs in `mods/textures/` are scanned in alphabetical folder-name order (later f
 4. Imported **HD KTX1** (`<16-hex>.ktx`) in `gamedata/texture_hd/`
 5. Stock texture from the imported APK
 
-When an iPad IPA is imported with `--ipa`, matching **iPad 2 specular maps** (`*_spec.m3g`) are also attached automatically in the **Native** renderer (including when the diffuse texture comes from a custom pack, HD KTX1, or stock Android). Textures only the iPad has (those of the Heavy Pulse Rifle, `src/ipad_assets.h`) are upgraded the same way, from the smaller version in `ios_assets/published/textures/`. Both iPad 2 HD diffuse replacements and specular maps follow **Options > Graphics > Texture Packs (Restart)**.
+When an iPad IPA is imported with `--ipa`, matching **iPad 2 specular maps** (`*_spec.m3g`) are also attached automatically in the **Native** renderer (including when the diffuse texture comes from a custom pack, HD KTX1, or stock Android). Textures only the iPad has (those of the Heavy Pulse Rifle, `src/ipad_assets.h`) are upgraded the same way, from the smaller version in `ios_assets/published/textures/`. Both iPad 2 HD diffuse replacements and specular maps follow **Options > Graphics > Texture Packs**.
 
 ### Sharper Interface from the iPad
 
@@ -71,7 +71,7 @@ mods/textures/_dump/<8-hex-id>.png
    - **Resolution:** Any size from `1x1` up to `8192x8192` (clamped by your GPU's `GL_MAX_TEXTURE_SIZE`).
    - **Alpha channel:** Keep alpha intact — the game uses alpha for UI, decals, transparency, and emissive masks.
    - **Derived material maps:** Not supported (colour replacement only).
-4. Turn on **Options > Graphics > Texture Packs (Restart)**, remove `--dump-textures-png`, and restart. Check `deadspace.log` for `texture pack: ... replaces a WxH texture` lines to confirm your replacements loaded.
+4. Turn on **Options > Graphics > Texture Packs**, remove `--dump-textures-png`, and restart. Check `deadspace.log` for `texture pack: ... replaces a WxH texture` lines to confirm your replacements loaded.
 
 > **Memory note:** Loaded PNG replacements stay cached in CPU RAM for the session (`src/texpack.cpp`). Very large (e.g. 4K) full-game PNG packs can significantly increase RAM usage compared to KTX1 packs.
 

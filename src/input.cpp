@@ -1378,21 +1378,6 @@ std::string display_code_name(int code, PadFamily family) {
     }
     return code_name(code);
 }
-const std::vector<int>& bindable_codes() {
-    static std::vector<int> v = [] {
-        std::vector<int> r;
-        for (int sc = 1; sc < SDL_NUM_SCANCODES; sc++) {
-            const char* n = SDL_GetScancodeName(SDL_Scancode(sc));
-            if (n && *n) r.push_back(sc);
-        }
-        for (int b = 1; b < 8; b++)
-            if (mouse_name(b)) r.push_back(kMouseCode + b);
-        for (int c = kPadCode; c < kPadCode + 128; c++)
-            if (pad_name(c)) r.push_back(c);
-        return r;
-    }();
-    return v;
-}
 void run_on_game_thread(std::function<void(unsigned)> fn) {
     std::lock_guard lk(g_lock);
     g_jobs.push_back(std::move(fn));

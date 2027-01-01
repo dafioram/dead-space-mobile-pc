@@ -172,6 +172,23 @@ std::string word(const char* id, const char* english) {
     return it == g_words.end() || it->second.empty() ? english : it->second;
 }
 
+// Two words that the game has no text for, but that the port has in every language.
+struct Language {
+    const char *folder, *anti_aliasing, *off;
+};
+constexpr Language kLanguages[] = {
+    {"en-us", "Anti-Aliasing", "Off"},          {"de-de", "Kantenglättung", "Aus"},
+    {"fr-fr", "Anticrénelage", "Désactivé"},     {"it-it", "Anti-aliasing", "Disattivato"},
+    {"es-es", "Antialiasing", "Desactivado"},    {"ru-ru", "Сглаживание", "Выкл."},
+    {"ja-jp", "アンチエイリアス", "オフ"},        {"ko-kr", "안티 앨리어싱", "끄기"},
+    {"zh-cn", "抗锯齿", "关"},
+};
+const Language& language_words() {
+    for (const Language& l : kLanguages)
+        if (g_words_folder == l.folder) return l;
+    return kLanguages[0];
+}
+
 // ---------------------------------------------------------------- the rows
 struct Item {
     Row row;
@@ -183,7 +200,7 @@ struct Item {
 
 options::Screen g_screen;
 std::vector<Item> g_items;
-bool g_requested = false, g_available = false, g_open = false, g_in_level = false;
+bool g_available = false, g_open = false, g_in_level = false;
 bool g_wanted = false;      // Options was chosen: opens after this frame
 u32 g_title_layer = 0;
 bool g_bindings_touched = false;
@@ -353,7 +370,7 @@ void build_rows() {
     t.back = word("BTN_BACK", "Back");
     t.reset = word("RESET", "Reset");
     t.cancel = word("BTN_NEGATIVE", "Cancel");
-    const std::vector<std::string> no_yes = {word("NO", "No"), word("YES", "Yes")}, levels = {"Off", "Low", "Medium", "High"};
+    const std::vector<std::string> no_yes = {word("NO", "No"), word("YES", "Yes")}, levels = {language_words().off, "Low", "Medium", "High"};
     std::vector<Item> general, audio, graphics, controls, controller;
 
     // ---- General
@@ -420,8 +437,8 @@ void build_rows() {
         graphics.push_back(unless(std::move(renderer), !render::available(), "The Native renderer does not work with this graphics driver."));
         std::vector<std::string> samples;
         for (int n : kSamples)
-            if (n <= hle::max_msaa()) samples.push_back(n ? std::to_string(n) + "x" : "Off");
-        Item msaa = choice("msaa", "Anti-Aliasing", samples, samples_index(hle::msaa_samples()), samples_index(msaa_setting::kDefault), [](int v) {
+            if (n <= hle::max_msaa()) samples.push_back(n ? std::to_string(n) + "x" : language_words().off);
+        Item msaa = choice("msaa", language_words().anti_aliasing, samples, samples_index(hle::msaa_samples()), samples_index(msaa_setting::kDefault), [](int v) {
             hle::set_msaa(kSamples[v]);
             settings::set_int("msaa", hle::msaa_samples());
             if (Row* r = row("msaa")) r->value = samples_index(hle::msaa_samples());  // (the driver may refuse)
@@ -445,7 +462,7 @@ void build_rows() {
         graphics.push_back(number("texture_packs", "Texture Packs", no_yes, 1));
 
         graphics.push_back(heading("Native renderer"));
-        std::vector<std::string> filters = {"Off"};
+        std::vector<std::string> filters = {language_words().off};
         for (int level = 2; level <= std::min(16, render::max_anisotropy()); level *= 2) filters.push_back(std::to_string(level) + "x");
         int filter = 0;
         for (int level = render::anisotropy(); level > 1; level /= 2) filter++;
@@ -645,17 +662,13 @@ void on_menu_button(cpu::Ctx& c, bool in_level) {
 
 }  // namespace
 
-void set_requested(bool on) { g_requested = on; }
-
 void install() {
-    if (!g_requested) return;
     const u32 title = elf::find("_ZN13LayerMainMenu15onStringIdEventERK13StringIdEvent"), level = elf::find("_ZN3Hud15onStringIdEventERK13StringIdEvent");
     g_screen.painter.load_fonts(hle::g_assets_dir);
     g_available = find_functions() && title && level && g_screen.painter.has_text() &&
                   cpu::hook_entry(title, "LayerMainMenu::onStringIdEvent (options)", [](cpu::Ctx& c) { on_menu_button(c, false); }) &&
                   cpu::hook_entry(level, "Hud::onStringIdEvent (options)", [](cpu::Ctx& c) { on_menu_button(c, true); });
-    if (g_available) LOGI("options: using the port's own screen");
-    else LOGW("options: the port's own screen is not available; using the game's");
+    if (!g_available) LOGW("options: the port's own screen is not available; using the game's, which has none of the port's settings");
 }
 
 bool is_open() { return g_open; }

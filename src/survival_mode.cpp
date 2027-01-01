@@ -1146,20 +1146,6 @@ void on_get_layout_widget(cpu::Ctx& c) {
         return;
     }
 
-    if ((lid == "UI_OPTIONS_MAIN" || lid == "HUD_OPTIONS") && (name == "BTN_ARROW_LEFT" || name == "BTN_ARROW_RIGHT")) {
-        // The game reuses the layout, so an arrow hidden when Options was last closed would stay hidden: the new
-        // button counts as shown already and is only shown again after having been disabled.
-        set_entity_vis_flag(entity, true);
-    }
-    if (lid == "HUD_OPTIONS" && (name == "BTN_ARROW_LEFT" || name == "BTN_ARROW_RIGHT") && fn_sp_widget_from_small) {
-        const u32 obj = make_arrow_button(name_ws, entity_sp);
-        if (!obj) return;
-        patches::set_pause_options_arrow(name == "BTN_ARROW_RIGHT" ? 1 : 0, obj);
-        cpu::call(fn_sp_widget_from_small, {sret_out, obj});
-        cpu::skip_function(c, sret_out);
-        return;
-    }
-
     if (lid == "UI_SURVIVAL_SELECT_ENDLESS" || lid == "UI_SURVIVAL_SELECT_TIMED" || lid == "UI_CHAPTER_SELECT") {
         if ((name == "BTN_BACK" || name == "BTN_OK" || name == "BTN_HOME") && fn_small_btn_ctor &&
             fn_small_btn_set_icon && fn_sp_widget_from_small) {

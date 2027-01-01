@@ -31,37 +31,48 @@ startup or controller hotplug.
 
 ## Options menu and `port_settings.ini`
 
-The **Options menu** (title screen or pause menu) has six pages, named in its header. Click the arrows
-at the sides of the window or beside `//Options`, or press `Page Up` / `Page Down` (`LB` / `RB` or
-`L1` / `R1` on a controller), to turn pages; turning a page with the keyboard highlights its first row.
-The same keys turn pages on **Survival Select** and **Chapter Select**, where Left / Right past the last
-card also does, change between **Shop** and **Inventory** at the Store, and show the next or previous
-three guns at the Bench. In Options, Up / Down move by rows, Left / Right change the highlighted row's
-value (hold to repeat) and never turn the page; on the bottom buttons they move between them. Confirm
-(`Enter` / `Space` / `A`) picks a row's next value, or starts a rebind or reset. The last three pages are added by
-the port and scroll vertically (mouse wheel, drag, or moving past the last visible row; a bar on the
-right shows scroll position):
+The **Options menu** on the title screen and in the pause menu is the port's own screen. It has the game's options and
+the port's in five tabs, and explains the highlighted option at the bottom. Options that do nothing for now are greyed
+out, with the reason in the same place.
 
-- **General**, **Game**, **Camera**: the game's own options, with a **Voices** volume and **Headphone 3D** (No/Yes,
-  default No) added to **General** (see [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#settings-and-options)).
-- **Graphics**: **Anti-Aliasing** (MSAA Off/2x/4x/8x), **Renderer** (Legacy / Native), Native
-  renderer options (**Texture Filtering**, **Bloom**, **Sharpening**, **Ambient Occlusion**,
-  **Dynamic Lights**, **Specular Highlights**, **Shadows**, **Light Shadows**, **Light Contrast**,
-  **Vignette** — see [RENDERING.md](RENDERING.md)), **Texture Packs (Restart)** (No/Yes, enables
-  external PNG/HD KTX1 texture overrides on next start — see [TEXTURE_PACKS.md](TEXTURE_PACKS.md)), **V-Sync** (No/Yes, on by default; caps to monitor refresh rate),
-  **Frame Rate Limit** (30 / 60 / 72 / 90 / 120 / 144 / 240 / Unlimited, default 60; rates above 60 are untested
-  beyond walking speed) and **Show FPS** (No/Yes, off by default).
-- **Controls**: **Mouse Sensitivity** (10–300%), **Mouse Smoothing**, **Free Look (Standing)**,
-  **Combine Kinesis/Interact** (No/Yes, default No), **Melee/Stomp Sound** and **Melee/Stomp Arrow**
-  (No/Yes, default No: the original's touch feedback, for the controller too; stomp boxes and power
-  switches always show the arrow), remappable keyboard/mouse
-  rows (`Esc` cancels; picking a key already in use swaps bindings) and **Reset Controls**.
-- **Controller**: **Stick Sensitivity** (10–300%), **Combine Kinesis/Interact** (No/Yes, mirrored
-  with Controls), remappable controller rows (`Start`/`Options`/`Menu` cannot be bound; actions may
-  share a button when split by aiming) and **Reset Controller**.
+| | Keyboard | Controller | Mouse |
+|---|---|---|---|
+| Move between options | Up / Down, `W` / `S` | D-pad, left stick | point |
+| Change a value (hold to repeat) | Left / Right, `A` / `D` | D-pad, left stick | click the arrows, drag a slider |
+| Choose | `Enter`, `Space` | `A` / `Cross` | click |
+| Other tab | `Page Up` / `Page Down`, `Tab` | `LB` / `RB`, `L1` / `R1` | click |
+| Apply and close | **Apply** | `X` / `Square`, or **Apply** | click |
+| Back | `Esc` | `B` / `Circle`, `Start` | click **Back**, or beside the window |
+| Scroll | follows the highlight | follows the highlight | wheel, or the bar on the right |
 
-Changes on every page apply at once. The check mark keeps them; **Back** (or `Esc`) undoes everything changed since
-Options was opened, key bindings and the two control resets included.
+- **General**: **Language** (title screen only), **Brightness** (while playing only), **Subtitles**, **Tutorials**,
+  **Auto Reload** and **Show FPS** (off by default).
+- **Audio**: **Sound FX**, **Voices**, **Music** and **Headphone 3D** (default No; see
+  [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#settings-and-options)).
+- **Graphics**: **Renderer** (Legacy / Native), **Anti-Aliasing** (MSAA Off/2x/4x/8x), **V-Sync** (on by default; caps to
+  the monitor's refresh rate), **Frame Rate Limit** (30 / 60 / 72 / 90 / 120 / 144 / 240 / Unlimited, default 60; rates
+  above 60 are untested beyond walking speed) and **Texture Packs** (external PNG/HD KTX1 texture overrides, from the next
+  start; see [TEXTURE_PACKS.md](TEXTURE_PACKS.md)). Only with the Native renderer (see [RENDERING.md](RENDERING.md)):
+  **Texture Filtering**, **Bloom**, **Sharpening**, **Ambient Occlusion**, **Shadows**, **Vignette** and **Dynamic
+  Lights**, and with those **Specular Highlights**, **Light Shadows** and **Light Contrast**.
+- **Controls**: **Look Sensitivity** and **Invert Y Axis** (for the controller too), **Mouse Sensitivity** (10–300%),
+  **Mouse Smoothing**, **Free Look (Standing)**, **Combine Kinesis/Interact** (default No), **Melee/Stomp Sound** and
+  **Melee/Stomp Arrow** (default No: the original's touch feedback, for the controller too; stomp boxes and power
+  switches always show the arrow), and the keyboard and mouse bindings (`Esc` cancels; picking a key already in use swaps
+  bindings).
+- **Controller**: **Stick Sensitivity** (10–300%), **Combine Kinesis/Interact** (the same setting as on Controls) and the
+  button bindings (`Start`/`Options`/`Menu` cannot be bound; actions may share a button when split by aiming).
+
+Most changes can be seen and heard at once, but nothing is kept until you choose **Apply**. **Back** with unsaved changes
+asks whether to keep or discard them; discarding brings back everything as it was when Options was opened. **Reset** puts
+the open tab back to its defaults, key bindings included, and can be undone in the same way.
+
+If the screen cannot start (for example because the game's font cannot be read), the game's own three pages open instead,
+without the port's options; those can then be changed in `port_settings.ini`.
+
+In the game's other menus, `Page Up` / `Page Down` (`LB` / `RB`) turn pages on **Survival Select** and **Chapter Select**,
+where Left / Right past the last card also does, change between **Shop** and **Inventory** at the Store, and show the next
+or previous three guns at the Bench.
 
 Technical details:
 
@@ -78,8 +89,8 @@ Technical details:
 - **Mouse look math:** linear with no acceleration — at 100%, each mouse count turns the camera
   0.05 degrees. **Mouse Smoothing** averages the last 3 frames of movement (same total turn, less
   jitter). **Free Look (Standing)** orbits the camera around Vandal while standing still; moving,
-  aiming or any action turns Vandal to face the camera. The game's own **Look Sensitivity** (Camera
-  page) multiplies on top (1.0x at default).
+  aiming or any action turns Vandal to face the camera. The game's own **Look Sensitivity**
+  multiplies on top (1.0x at default).
 - **`userdata/port_settings.ini`:** created on first launch; settings still at their defaults are
   mostly not listed until they are changed.
   Recognised keys: `combine_kinesis`, `msaa`, `mouse_sensitivity`, `mouse_smoothing`, `free_look`,

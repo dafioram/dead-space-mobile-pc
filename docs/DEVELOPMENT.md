@@ -161,8 +161,10 @@ write-permission job. The Windows installer stays manual; see [RELEASING.md](REL
   Ripper and the Line Gun from firing during the switch
 - `src/ripper_blade.*`: keeps the Ripper's held blade above the floor while a body presses on it
 - `src/input.*`, `src/menu_nav.*`: keyboard, mouse and controller; menu navigation
-- `src/sbin.*`, `src/sound_base_patch.*`, `src/game_patches.*`: patches the game's menu data (SBIN databases: the
-  extra Options pages, keyboard / controller wording, the main menu's Quit button) and repairs broken dialogue chains
+- `src/native_options.*`, `src/options_screen.*`, `src/options_model.h`, `src/ui_painter.*`: the Options screen: the
+  settings behind its rows, drawing, its rules (without any drawing or game code), and shapes and text in both renderers
+- `src/sbin.*`, `src/sound_base_patch.*`, `src/game_patches.*`: patches the game's menu data (SBIN databases:
+  keyboard / controller wording, the main menu's Quit button) and repairs broken dialogue chains
   in `published/sounds/soundBase.sb` (see [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md))
 - `src/settings.*`: port settings (`userdata/port_settings.ini`)
 - `tools/`: dex disassembler, ARM disassembly helpers, texture/screenshot utilities

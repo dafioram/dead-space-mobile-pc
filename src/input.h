@@ -70,8 +70,6 @@ void reset_bindings();
 void reload_bindings();  // reads them, and Combine Kinesis, from the settings again
 std::string code_name(int code);  // canonical name for port_settings.ini: "W", "Left Shift", "A", "Touchpad"...
 std::string display_code_name(int code, PadFamily family);  // family-aware display name: "Cross", "R1", "View"...
-// Every code that can be bound (for building the menu's string table).
-const std::vector<int>& bindable_codes();
 // ---- controller
 // Controller codes: kPadCode + SDL_GameControllerButton; kPadCode + 100 / 101 = left / right trigger.
 // Controller bindings are binding indices kPadBindBase .. kPadBindBase + pad_binding_count() - 1 in

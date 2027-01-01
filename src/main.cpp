@@ -276,7 +276,6 @@ int main(int argc, char** argv) {
         else if (a == "--legacy-audio") native_audio::set_requested(false);
         else if (a == "--data") data = next();
         else if (a == "--no-save") no_save = true;
-        else if (a == "--native-options") native_options::set_requested(true);
         else if (a == "--ipad-player-model") ipad_assets::set_player_model_requested(true);
         else if (a == "--unlock-hard") unlock_hard::set_requested(true);
         else if (a == "--unlock-ng-plus-difficulty") ng_plus_arg = true;
@@ -850,10 +849,6 @@ int main(int argc, char** argv) {
                 g_taps.push_back({frames + 1, float(g_config.screen_w) * 0.5f, float(g_config.screen_h) * 0.7f, 4, 0, 0});
                 continue;
             }
-            if (e.type == SDL_MOUSEWHEEL && patches::options_open()) {  // scrolls an options page
-                patches::options_wheel(e.wheel.y);
-                continue;
-            }  // scrolls an options page
             if (e.type == SDL_WINDOWEVENT &&
                 (e.window.event == SDL_WINDOWEVENT_MOVED ||
                  e.window.event == SDL_WINDOWEVENT_RESIZED ||
@@ -890,7 +885,7 @@ int main(int argc, char** argv) {
 #endif
             case SDL_MOUSEBUTTONDOWN:
                 if (e.button.button == SDL_BUTTON_LEFT && to_game(e.button.x, e.button.y, gx, gy)) {
-                    if (!dev_menu_event && (patches::options_click(gx, gy) || menu_nav::click(gx, gy))) break;
+                    if (!dev_menu_event && menu_nav::click(gx, gy)) break;
                     mouse_down = true;
                     send_touch(g_touch.down, 0, gx, gy);
                 }
@@ -945,7 +940,7 @@ int main(int argc, char** argv) {
                 continue;
             }
             if (t.frame == frames + 1) {
-                if (patches::options_click(t.x, t.y) || menu_nav::click(t.x, t.y)) {  // options header page arrows; the main menu's Quit
+                if (menu_nav::click(t.x, t.y)) {  // the main menu's Quit
                     t.hold = 0;
                     continue;
                 }
