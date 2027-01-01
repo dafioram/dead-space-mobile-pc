@@ -25,6 +25,7 @@
 #include "floor_step.h"
 #include "headless_damage.h"
 #include "pickup_label.h"
+#include "native_skinning.h"
 #include "high_fps_physics.h"
 #include "kinesis_hold.h"
 #include "hle/gles.h"
@@ -1878,6 +1879,7 @@ void install() {
     pickup_label::install(g_config.screen_h);
     pickup_label::install_panels();
     custom_map::install();
+    native_skinning::install();
     attack_range::install();
     if (!floor_step::install()) LOGW("floor steps: unrecognized game code; steps and slopes can hold the player up at high frame rates");
     kinesis_hold::install();
