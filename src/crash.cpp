@@ -152,6 +152,8 @@ void install(const std::string& dir) {
     SetUnhandledExceptionFilter(on_exception);
     AddVectoredExceptionHandler(0, on_first_chance);
 #else
+    // Dynarmic puts its own SIGSEGV handler on top of this one with the first guest call and passes on what is not its
+    // own (see cpu.cpp). Installing this one later would take the faults it has to recover from.
     std::signal(SIGSEGV, on_signal);
     std::signal(SIGBUS, on_signal);
     std::signal(SIGILL, on_signal);

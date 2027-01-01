@@ -26,6 +26,14 @@ struct Result {
 
 inline bool is_power_of_two(std::size_t v) { return v != 0 && (v & (v - 1)) == 0; }
 
+// Whether guest code may access guest memory directly, as one host access at g_base + address ("fastmem"),
+// with an unmapped guest page found by the fault it causes. Only when a host page is exactly one guest page.
+// With larger host pages (16 KiB on Raspberry Pi 5, Asahi Linux and Apple Silicon, 64 KiB on some servers) the
+// kernel can only protect whole host pages, so SubpageTracker leaves the unmapped 4 KiB neighbours of a live
+// guest page accessible. A bad access to one of those would not fault and would go unnoticed. The page table
+// knows every 4 KiB guest page, so these hosts must stay on it.
+constexpr bool allows_direct_guest_memory(std::size_t host_page_size) { return host_page_size == kGuestPageSize; }
+
 inline Result evaluate(long page_size) {
     if (page_size <= 0) {
         return {false, page_size,

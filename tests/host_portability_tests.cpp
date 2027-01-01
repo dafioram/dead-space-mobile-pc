@@ -47,6 +47,10 @@ void test_host_page_policy() {
         require(!res.supported && res.detected == bad, "unsupported host page size must be rejected");
         require(!res.message.empty(), "rejected host page size must provide diagnostic message");
     }
+
+    require(host_page_policy::allows_direct_guest_memory(4096), "direct guest memory needs 4 KiB host pages");
+    for (std::size_t size : {8192u, 16384u, 32768u, 65536u, 0u, 2048u})
+        require(!host_page_policy::allows_direct_guest_memory(size), "other host page sizes stay on the page table");
 }
 
 void test_subpage_tracker_16k_and_64k() {
