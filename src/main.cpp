@@ -36,6 +36,7 @@
 #include "elf_loader.h"
 #include "game_patches.h"
 #include "native_audio.h"
+#include "native_options.h"
 #include "ng_plus_difficulty.h"
 #include "survival_mode.h"
 #include "survival_save.h"
@@ -795,8 +796,8 @@ int main(int argc, char** argv) {
         SDL_GL_GetDrawableSize(win, &win_w, &win_h);
         run_script(frames + 1);
         dev::frame();
-        if (mouse_down && !dev_menu::is_open() && input::blocks_gameplay_pointer()) {
-            // End a touch already held before a noninteractive scripted sequence. Merely
+        if (mouse_down && (native_options::is_open() || (!dev_menu::is_open() && input::blocks_gameplay_pointer()))) {
+            // End a touch already held before the Options screen or a noninteractive scripted sequence. Merely
             // swallowing its release would leave a stale press to replay later.
             mouse_down = false;
             send_touch(g_touch.cancel, 0, 0, 0);
@@ -813,6 +814,7 @@ int main(int argc, char** argv) {
             // With a second window open, SDL sends no SDL_QUIT when this one is closed.
             if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE) g_quit = true;
             if (console::event(e)) continue;
+            if (native_options::event(e, win, to_game)) continue;
             // The developer menu and the viewer work with the mouse alone; the port's own menus and gameplay stay out of it.
             const bool dev_menu_event = (dev_menu::is_open() || dev_menu::viewer_open()) &&
                                         (e.type == SDL_KEYDOWN || e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_MOUSEBUTTONDOWN ||
@@ -935,6 +937,11 @@ int main(int argc, char** argv) {
             menu_wheel -= rows;
         }
         for (auto& t : g_taps) {
+            if (native_options::is_open()) {
+                if (t.frame == frames + 1) native_options::tap(t.x, t.y);
+                t.hold = 0;
+                continue;
+            }
             if (t.frame == frames + 1) {
                 if (patches::options_click(t.x, t.y) || menu_nav::click(t.x, t.y)) {  // options header page arrows; the main menu's Quit
                     t.hold = 0;
@@ -1031,7 +1038,8 @@ int main(int argc, char** argv) {
         }
         survival::draw(g_config.screen_w, g_config.screen_h);
         console::draw(g_config.screen_w, g_config.screen_h);
-        menu_nav::frame(input::controls_active());
+        if (!native_options::is_open()) menu_nav::frame(input::controls_active());  // (the highlight stays where it is)
+        native_options::draw(g_config.screen_w, g_config.screen_h);
         hle::overlay_draw();  // debug overlays queued during the game frame
         ++frames;
         for (u64 f : shot_frames)

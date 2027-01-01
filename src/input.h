@@ -40,6 +40,7 @@ void hold_camera_while_paused();  // game thread, before a level is drawn: keeps
 float free_look_yaw();  // camera orbit relative to the player (game thread)
 void set_interact_debug(bool on);  // F10 view
 bool interact_debug();
+void note_device(const SDL_Event& e, SDL_Window* win);  // `e` may mean that the keyboard or mouse is in use again
 // Treats every key and mouse button as released (e.g. while a console takes the keyboard).
 void release_all();
 // True while gameplay controls are active (mouse captured; not in a menu).

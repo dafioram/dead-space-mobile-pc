@@ -359,6 +359,8 @@ static void draw_tex(float x, float y, float z, float w, float h) {
     glPopMatrix();
 }
 
+bool core_profile() { return g_core_profile; }
+
 void gles_init_host(bool core_profile) {
     g_core_profile = core_profile;
     load(p_glActiveTexture, "glActiveTexture");

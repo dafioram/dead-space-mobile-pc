@@ -8,6 +8,7 @@
 
 #include "host_file.h"
 #include "log.h"
+#include "ui_text.h"
 
 namespace companion {
 namespace {
@@ -25,14 +26,7 @@ std::vector<std::uint8_t> read_file(const std::string& path) {
     return out;
 }
 
-char32_t next_char(std::string_view s, std::size_t& i) {
-    const auto byte = [&](std::size_t k) { return k < s.size() ? static_cast<unsigned char>(s[k]) : 0u; };
-    const unsigned a = byte(i++);
-    if (a < 0x80) return a;
-    if (a < 0xe0) return char32_t((a & 0x1f) << 6 | (byte(i++) & 0x3f));
-    const unsigned b = byte(i++), c = byte(i++);
-    return char32_t((a & 0x0f) << 12 | (b & 0x3f) << 6 | (c & 0x3f));
-}
+using ui::next_char;
 
 bool is_digit(char32_t c) { return c >= U'0' && c <= U'9'; }
 
