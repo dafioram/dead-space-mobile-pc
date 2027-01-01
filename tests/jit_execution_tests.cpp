@@ -521,7 +521,7 @@ void test_bad_accesses_fault_once() {
 }
 
 void test_direct_memory_gate() {
-#if (defined(_WIN32) || defined(__linux__)) && defined(__x86_64__)
+#if ((defined(_WIN32) || defined(__linux__)) && defined(__x86_64__)) || (defined(__linux__) && defined(__aarch64__))
     require(cpu::direct_guest_memory() == (mem::host_page_size() == 4096), "direct memory exactly with 4 KiB host pages");
 #endif
     if (mem::host_page_size() != 4096) require(!cpu::direct_guest_memory(), "never with larger host pages");

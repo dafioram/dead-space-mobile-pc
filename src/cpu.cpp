@@ -79,7 +79,7 @@ std::atomic<bool> g_gl_trace_on{false};  // debug GL call trace
 // handler, which it installs with the first Jit and which passes every other fault on to the handler that was
 // there before: crash::install() must therefore run before the first guest call, and nothing may install a
 // SIGSEGV handler later without passing faults on.
-#if (defined(_WIN32) || defined(__linux__)) && defined(__x86_64__)
+#if ((defined(_WIN32) || defined(__linux__)) && defined(__x86_64__)) || (defined(__linux__) && defined(__aarch64__))
 constexpr bool kFaultRecovery = true;
 #else
 constexpr bool kFaultRecovery = false;
