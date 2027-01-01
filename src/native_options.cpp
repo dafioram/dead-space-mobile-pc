@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <map>
 #include <utility>
 #include <vector>
@@ -195,12 +196,12 @@ struct About {
 constexpr About kAbout[] = {
     {"language", "The language of the game's texts. Changes when you apply."},
     {"brightness", "Makes the game darker or brighter."},
-    {"subtitles", "Shows what is said as text."},
+    {"subtitles", "Displays Voice Dialogue"},
     {"tutorials", "Shows hints about the controls and your equipment while you play."},
-    {"auto_reload", "Reloads your weapon by itself when you stand still for a while."},
+    {"auto_reload", "Refills a partly used clip when you stand still without aiming. An empty one always reloads when you shoot."},
     {"show_fps", "Shows how many frames are drawn per second."},
     {"sfx_volume", "Volume of weapons, monsters, machines and menus."},
-    {"voice_volume", "Volume of dialogue, audio logs and suit announcements."},
+    {"voice_volume", "Volume of dialogue and suit announcements."},
     {"music_volume", "Volume of the music."},
     {"headphone_3d", "Lets you hear whether a sound is ahead of you or behind you. For headphones; leave it off with speakers."},
     {"renderer", "Native adds lights, shadows and effects. Legacy looks like the original; try it on a slower PC."},
@@ -213,10 +214,10 @@ constexpr About kAbout[] = {
     {"sharpen", "Makes details crisper. Menus and text stay as they are."},
     {"ambient_occlusion", "Soft shading in corners and gaps."},
     {"dynamic_lights", "Shots, explosions, lamps and the suit light up what is around them."},
-    {"specular", "Lets surfaces shine where light falls on them. Needs Dynamic Lights."},
+    {"specular", "Lets surfaces shine where light falls on them."},
     {"shadows", "Shadows of characters, doors and other things that move."},
-    {"light_shadows", "Lamps cast their own shadows, at some cost in speed. Needs Dynamic Lights."},
-    {"light_contrast", "Darkens rooms, so that lights stand out. Needs Dynamic Lights."},
+    {"light_shadows", "Lamps cast their own shadows, at some cost in speed."},
+    {"light_contrast", "Darkens rooms, so that lights stand out."},
     {"vignette", "Darkens the edges of the picture."},
     {"sensitivity", "How fast the view turns, with the mouse and with a controller."},
     {"invert_y", "Moving the mouse or the stick up looks down."},
@@ -296,18 +297,18 @@ Item effect(const char* key, const char* label, std::vector<std::string> choices
     return i;
 }
 
-bool native_only(const std::string& id) {
-    for (const char* name : {"anisotropy", "bloom", "sharpen", "ambient_occlusion", "dynamic_lights", "specular", "shadows", "light_shadows",
-                             "light_contrast", "vignette"})
-        if (id == name) return true;
-    return false;
+// Rows that do nothing for now are greyed out.
+bool is_one_of(const std::string& id, std::initializer_list<const char*> names) {
+    return std::any_of(names.begin(), names.end(), [&](const char* name) { return id == name; });
 }
-void update_native_only() {
+void update_greyed() {
+    const Row* lights = row("dynamic_lights");
     for (options::Tab& t : g_screen.model.tabs)
         for (Row& r : t.rows) {
-            if (!native_only(r.id)) continue;
-            r.enabled = render::enabled();
-            r.note = r.enabled ? "" : "Only with the Native renderer.";
+            const bool needs_lights = is_one_of(r.id, {"specular", "light_shadows", "light_contrast"});
+            if (!needs_lights && !is_one_of(r.id, {"anisotropy", "bloom", "sharpen", "ambient_occlusion", "dynamic_lights", "shadows", "vignette"})) continue;
+            r.note = !render::enabled() ? "Only with the Native renderer." : needs_lights && lights && !lights->value ? "Needs Dynamic Lights." : "";
+            r.enabled = r.note.empty();
         }
 }
 
@@ -413,7 +414,7 @@ void build_rows() {
         Item renderer = choice("renderer", "Renderer", {"Legacy", "Native"}, render::enabled(), hle::core_profile() ? 1 : 0, [](int v) {
             render::set_enabled(v != 0);
             settings::set_string("renderer", render::enabled() ? "native" : "legacy");
-            update_native_only();
+            update_greyed();
         });
         renderer.keys = {"renderer"};
         graphics.push_back(unless(std::move(renderer), !render::available(), "The Native renderer does not work with this graphics driver."));
@@ -454,16 +455,20 @@ void build_rows() {
         graphics.push_back(effect("bloom", "Bloom", levels, render::bloom(), 1, [](int v) { return render::set_bloom(v), render::bloom(); }));
         graphics.push_back(effect("sharpen", "Sharpening", levels, render::sharpen(), 1, [](int v) { return render::set_sharpen(v), render::sharpen(); }));
         graphics.push_back(effect("ambient_occlusion", "Ambient Occlusion", levels, render::ao(), 0, [](int v) { return render::set_ao(v), render::ao(); }));
-        graphics.push_back(effect("dynamic_lights", "Dynamic Lights", levels, render::lights_level(), 2,
-                                  [](int v) { return render::set_lights(v), render::lights_level(); }));
+        graphics.push_back(effect("shadows", "Shadows", levels, render::shadows(), 2, [](int v) { return render::set_shadows(v), render::shadows(); }));
+        graphics.push_back(effect("vignette", "Vignette", no_yes, render::vignette(), 0, [](int v) { return render::set_vignette(v != 0), v; }));
+
+        graphics.push_back(heading("Dynamic lighting"));
+        Item lights = effect("dynamic_lights", "Dynamic Lights", levels, render::lights_level(), 2,
+                             [](int v) { return render::set_lights(v), render::lights_level(); });
+        lights.show = [set = lights.show](int v) { set(v), update_greyed(); };
+        graphics.push_back(std::move(lights));
         graphics.push_back(effect("specular", "Specular Highlights", levels, render::specular(), 2,
                                   [](int v) { return render::set_specular(v), render::specular(); }));
-        graphics.push_back(effect("shadows", "Shadows", levels, render::shadows(), 2, [](int v) { return render::set_shadows(v), render::shadows(); }));
         graphics.push_back(effect("light_shadows", "Light Shadows", no_yes, render::light_shadows(), 0,
                                   [](int v) { return render::set_light_shadows(v != 0), v; }));
         graphics.push_back(effect("light_contrast", "Light Contrast", levels, render::env_light(), 2,
                                   [](int v) { return render::set_env_light(v), render::env_light(); }));
-        graphics.push_back(effect("vignette", "Vignette", no_yes, render::vignette(), 0, [](int v) { return render::set_vignette(v != 0), v; }));
     }
 
     // ---- Controls and Controller
@@ -524,7 +529,7 @@ void build_rows() {
         g_screen.model.tabs.push_back(std::move(tab));
         std::move(items->begin(), items->end(), std::back_inserter(g_items));
     }
-    update_native_only();
+    update_greyed();
 }
 
 // ---------------------------------------------------------------- changes
@@ -579,9 +584,14 @@ void on_effect(const Effect& e) {
         g_screen.capturing = e.row;
         g_bindings_touched = true;
         break;
-    case Effect::reset:
+    case Effect::reset: {
+        // Sorted first: showing one row can grey out others, or make them usable.
+        std::vector<Row*> usable, greyed;
         for (Row& r : g_screen.model.current().rows)
-            if (r.selectable() && r.enabled && r.kind != Kind::binding) show(r);
+            if (r.selectable() && r.kind != Kind::binding) (r.enabled ? usable : greyed).push_back(&r);
+        for (const Row* r : usable) show(*r);
+        for (Row* r : greyed)
+            if (r->enabled) r->value = r->standard, show(*r);
         for (const Row& r : g_screen.model.current().rows) {
             if (r.kind != Kind::binding) continue;
             binding_of(r) >= input::kPadBindBase ? input::reset_pad_bindings() : input::reset_bindings();
@@ -590,6 +600,7 @@ void on_effect(const Effect& e) {
         }
         show_bindings();
         break;
+    }
     case Effect::keep:
         play("confirm");
         close(true);
@@ -698,7 +709,7 @@ bool event(const SDL_Event& e, SDL_Window* window, const ToGame& to_game) {
     input::note_device(e, window);
     const int tab = g_screen.model.tab();
     g_screen.event(e, x, y);
-    if (g_open && g_screen.model.tab() != tab) play("swipe");
+    if (g_open && g_screen.model.tab() != tab) play("select");  // (the game's own pages play "swipe", which is much louder)
     return true;
 }
 
