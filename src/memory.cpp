@@ -110,6 +110,8 @@ static void decommit(u32 addr, u32 size) {
 #endif
 }
 
+std::size_t host_page_size() { return g_page_tracker.host_page_size(); }
+
 bool is_mapped(u32 addr) { return (*g_page_table)[addr >> PAGE_BITS] != nullptr; }
 
 // ---------------------------------------------------------------- permanent data

@@ -12,6 +12,7 @@
 #include <dynarmic/interface/A32/config.h>
 #include <dynarmic/interface/exclusive_monitor.h>
 
+#include "host_page_policy.h"
 #include "log.h"
 
 namespace cpu {
@@ -74,6 +75,18 @@ std::atomic<bool> g_gl_trace_on{false};  // debug GL call trace
 
 }  // namespace
 
+// Hosts where Dynarmic can recover from a fault in the code it generated. On Linux it does so in its own SIGSEGV
+// handler, which it installs with the first Jit and which passes every other fault on to the handler that was
+// there before: crash::install() must therefore run before the first guest call, and nothing may install a
+// SIGSEGV handler later without passing faults on.
+#if (defined(_WIN32) || defined(__linux__)) && defined(__x86_64__)
+constexpr bool kFaultRecovery = true;
+#else
+constexpr bool kFaultRecovery = false;
+#endif
+
+bool direct_guest_memory() { return kFaultRecovery && host_page_policy::allows_direct_guest_memory(mem::host_page_size()); }
+
 class Cpu final : public Dynarmic::A32::UserCallbacks {
 public:
     explicit Cpu(size_t cache_size) : processor_id(acquire_processor_id()) {
@@ -82,14 +95,11 @@ public:
         cfg.arch_version = Dynarmic::A32::ArchVersion::v7;
         cfg.page_table = mem::g_page_table;
         cfg.absolute_offset_page_table = false;
-#if defined(_WIN32) && defined(__x86_64__)
         // Guest memory is one 4 GiB region, so a guest access can be a single host access at g_base + address
         // instead of a page table lookup. An access to an unmapped page faults; Dynarmic catches that, calls the
         // Memory* callback below as before, and recompiles the block to use the page table for that access.
-        // Only for hosts with 4 KiB pages, as on x86-64 Windows. With larger ones (Apple Silicon, some ARM64 Linux) an unmapped
-        // guest page that shares a host page with a mapped one does not fault, and a bad access would go unnoticed.
-        cfg.fastmem_pointer = reinterpret_cast<uintptr_t>(mem::g_base);
-#endif
+        // Only with 4 KiB host pages: see host_page_policy::allows_direct_guest_memory for why.
+        if (direct_guest_memory()) cfg.fastmem_pointer = reinterpret_cast<uintptr_t>(mem::g_base);
         cfg.enable_cycle_counting = false;
         cfg.code_cache_size = cache_size;
         cfg.define_unpredictable_behaviour = true;
@@ -522,6 +532,10 @@ bool init() {
     mem::w32(0xFFFF0FA0, 0xF57FF05F);  // __kuser_memory_barrier: DMB SY
     mem::w32(0xFFFF0FA4, 0xE12FFF1E);  // BX LR
     mem::w32(0xFFFF0FFC, 3);           // __kuser_helper_version
+    if (direct_guest_memory()) LOGI("direct guest memory: on");
+    else if (!host_page_policy::allows_direct_guest_memory(mem::host_page_size()))
+        LOGI("direct guest memory: off (host memory pages are %zu bytes, 4096 needed)", mem::host_page_size());
+    else LOGI("direct guest memory: off (not supported on this system)");
     thread_attach();
     return true;
 }

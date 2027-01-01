@@ -95,6 +95,8 @@ std::string symbolize(u32 addr);  // provided by the ELF loader
 void dump_regs(Ctx& c);
 // Current guest PC of the innermost running JIT on this thread (for diagnostics).
 u32 current_pc();
+// True when guest code reads and writes guest memory directly instead of through the page table.
+bool direct_guest_memory();
 // Unwind the guest stack a little (frame-pointer-less heuristic: scan for code addresses).
 void backtrace(Ctx* c);
 

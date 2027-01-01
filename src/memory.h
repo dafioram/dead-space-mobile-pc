@@ -40,6 +40,7 @@ extern std::array<u8*, (1u << 20)>* g_page_table;
 bool init();
 void commit(u32 addr, u32 size);
 bool is_mapped(u32 addr);
+std::size_t host_page_size();  // of the running system; valid after init()
 // True when every page of [address, address + size) is mapped. Rejects null/low addresses, an empty
 // range and a range that wraps past 4 GiB. Prefer this over local copies.
 inline bool range_mapped(u32 address, u32 size) {

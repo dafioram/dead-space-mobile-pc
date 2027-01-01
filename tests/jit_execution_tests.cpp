@@ -12,6 +12,15 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#elif defined(__linux__)
+#include <signal.h>
+#endif
+
+#include <atomic>
+
 namespace cpu {
 std::string symbolize(u32) { return "synthetic"; }
 }  // namespace cpu
@@ -407,6 +416,117 @@ void test_try_call_abandons_faults() {
     require(cpu::call(g_sum_fn, {10}) == 55u, "and so does an ordinary one");
 }
 
+// Counts the host faults on guest addresses while it lives, and leaves handling them to Dynarmic.
+std::atomic<int> g_guest_faults{0};
+void count_fault(const void* address) {
+    const auto a = reinterpret_cast<uintptr_t>(address), base = reinterpret_cast<uintptr_t>(mem::g_base);
+    if (a >= base && a < base + (1ull << 32)) g_guest_faults++;
+}
+#if defined(_WIN32)
+struct FaultCounter {
+    static LONG WINAPI handler(EXCEPTION_POINTERS* ep) {
+        auto* er = ep->ExceptionRecord;
+        if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2)
+            count_fault(reinterpret_cast<void*>(er->ExceptionInformation[1]));
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    void* handle = AddVectoredExceptionHandler(1, handler);
+    ~FaultCounter() { RemoveVectoredExceptionHandler(handle); }
+};
+#elif defined(__linux__)
+struct FaultCounter {
+    static inline struct sigaction previous{};
+    static void handler(int sig, siginfo_t* info, void* context) {
+        count_fault(info->si_addr);
+        previous.sa_sigaction(sig, info, context);
+    }
+    FaultCounter() {
+        struct sigaction sa{};
+        sa.sa_sigaction = handler;
+        sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGSEGV, &sa, &previous);
+        require(previous.sa_flags & SA_SIGINFO, "Dynarmic has installed its SIGSEGV handler");
+    }
+    ~FaultCounter() { sigaction(SIGSEGV, &previous, nullptr); }
+};
+#else
+struct FaultCounter {};
+#endif
+
+// Every kind of bad access ends in the Memory* callbacks, costs one round of host faults when guest memory is
+// accessed directly and none after that, and never one when it is not.
+void test_bad_accesses_fault_once() {
+    struct Access {
+        const char* name;
+        std::initializer_list<u32> code;  // uses r0 as the address
+    };
+    const Access accesses[] = {
+        {"ldrb", {0xE5D01000u, 0xE3A00007u, 0xE12FFF1Eu}},
+        {"ldrh", {0xE1D010B0u, 0xE3A00007u, 0xE12FFF1Eu}},
+        {"ldr", {0xE5901000u, 0xE3A00007u, 0xE12FFF1Eu}},
+        {"ldrd", {0xE1C020D0u, 0xE3A00007u, 0xE12FFF1Eu}},
+        {"ldm", {0xE890000Eu, 0xE3A00007u, 0xE12FFF1Eu}},
+        {"vldr", {0xED900B00u, 0xE3A00007u, 0xE12FFF1Eu}},
+        {"strb", {0xE5C01000u, 0xE3A00007u, 0xE12FFF1Eu}},
+        {"strh", {0xE1C010B0u, 0xE3A00007u, 0xE12FFF1Eu}},
+        {"str", {0xE5801000u, 0xE3A00007u, 0xE12FFF1Eu}},
+        {"strd", {0xE1C020F0u, 0xE3A00007u, 0xE12FFF1Eu}},
+        {"stm", {0xE880000Eu, 0xE3A00007u, 0xE12FFF1Eu}},
+        {"vstr", {0xED800B00u, 0xE3A00007u, 0xE12FFF1Eu}},
+    };
+    const FaultCounter counter;
+    const u32 region = mem::map_alloc(0x10000u);
+    auto check = [&](const Access& access, u32 fn, u32 bad) {
+        auto fail = [&](const char* what) { return std::string(access.name) + ": " + what; };
+        u32 result = 0;
+        require(cpu::try_call(fn, {kDataBase + 0x200u}, result) && result == 7u, fail("a good access works").c_str());
+        g_guest_faults = 0;
+        require(!cpu::try_call(fn, {bad}, result), fail("a bad access is reported").c_str());
+        require((g_guest_faults > 0) == cpu::direct_guest_memory(), fail("faults only with direct memory").c_str());
+        g_guest_faults = 0;
+        for (int i = 0; i < 3; i++) require(!cpu::try_call(fn, {bad}, result), fail("and again").c_str());
+        require(g_guest_faults == 0, fail("without another fault").c_str());
+        require(cpu::try_call(fn, {kDataBase + 0x200u}, result) && result == 7u, fail("a good one still works").c_str());
+        require(g_guest_faults == 0, fail("without a fault").c_str());
+    };
+    for (const auto& access : accesses) check(access, emit_arm(access.code), 0x40u);
+
+    // Another thread has its own Jit and, on Linux, no alternate signal stack.
+    std::string error;
+    std::vector<u32> functions;
+    for (const auto& access : accesses) functions.push_back(emit_arm(access.code));
+    std::thread([&] {
+        try {
+            for (size_t i = 0; i < functions.size(); i++) check(accesses[i], functions[i], 0x40u);
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        cpu::thread_detach();
+    }).join();
+    require(error.empty(), ("on a second thread, " + error).c_str());
+
+    // Memory the guest has given back is bad again, and good once it is handed out anew.
+    const u32 fn = emit_arm({0xE5900000u, 0xE12FFF1Eu});  // ldr r0, [r0]; bx lr
+    u32 result = 1;
+    mem::w32(region, 42u);
+    require(cpu::try_call(fn, {region}, result) && result == 42u, "mapped memory can be read");
+    mem::map_free(region, 0x10000u);
+    g_guest_faults = 0;
+    require(!cpu::try_call(fn, {region}, result), "freed memory can not");
+    require((g_guest_faults > 0) == cpu::direct_guest_memory(), "and faults with direct memory");
+    require(mem::map_alloc(0x10000u) == region, "the region is handed out again");
+    require(cpu::try_call(fn, {region}, result) && result == 0u, "and reads as zero");
+    mem::map_free(region, 0x10000u);
+}
+
+void test_direct_memory_gate() {
+#if (defined(_WIN32) || defined(__linux__)) && defined(__x86_64__)
+    require(cpu::direct_guest_memory() == (mem::host_page_size() == 4096), "direct memory exactly with 4 KiB host pages");
+#endif
+    if (mem::host_page_size() != 4096) require(!cpu::direct_guest_memory(), "never with larger host pages");
+}
+
 }  // namespace
 
 int main() {
@@ -425,6 +545,8 @@ int main() {
         test_hook_entry_pc_relative_ldr();
         test_hook_entry_chaining();
         test_try_call_abandons_faults();
+        test_direct_memory_gate();
+        test_bad_accesses_fault_once();
         std::cout << "jit_execution_tests: ok\n";
         return 0;
     } catch (const std::exception& e) {
