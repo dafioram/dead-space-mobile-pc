@@ -213,9 +213,11 @@ void Screen::draw(int width, int height) {
     if (focused >= 0) hint = model.current().rows[std::size_t(focused)].note;
     if (hint.empty()) {
         const bool keys = focused >= 0 && model.current().rows[std::size_t(focused)].kind == Kind::binding;
-        hint = pad ? std::string(keys ? "A: change    " : "Left / Right: change    ") + "LB / RB: page    X: " + texts.apply + "    B: " + texts.back
-                   : std::string(keys ? "Enter: change    " : "Left / Right: change    ") + "Tab: page    Esc: " + texts.back;
+        if (pad) hint = (keys ? texts.pad_a : "Left / Right") + ": change    " + texts.pad_lb + " / " + texts.pad_rb + ": page    " + texts.pad_x +
+                        ": " + texts.apply + "    " + texts.pad_b + ": " + texts.back;
+        else hint = std::string(keys ? "Enter" : "Left / Right") + ": change    Tab: page    Esc: " + texts.back;
     }
+    if (capturing) hint = (pad ? texts.pad_start : "Esc") + ": " + texts.cancel;
     fitted(l.hint.x + 14.0f * u, l.hint.y + 21.0f * u, 17.0f * u, hint, l.hint.w - 28.0f * u, kFrame);
 
     const std::string* labels[] = {&texts.back, &texts.reset, &texts.apply};

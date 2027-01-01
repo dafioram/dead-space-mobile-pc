@@ -276,6 +276,7 @@ int main(int argc, char** argv) {
         else if (a == "--legacy-audio") native_audio::set_requested(false);
         else if (a == "--data") data = next();
         else if (a == "--no-save") no_save = true;
+        else if (a == "--native-options") native_options::set_requested(true);
         else if (a == "--ipad-player-model") ipad_assets::set_player_model_requested(true);
         else if (a == "--unlock-hard") unlock_hard::set_requested(true);
         else if (a == "--unlock-ng-plus-difficulty") ng_plus_arg = true;
@@ -723,6 +724,7 @@ int main(int argc, char** argv) {
     console::install();
     dev_menu::install();
     menu_nav::install();
+    native_options::install();
     save_lifecycle::install();
     survival::install();
     // First run: write the defaults seeded so far. Not earlier: a file without combine_kinesis, which

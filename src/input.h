@@ -90,5 +90,6 @@ unsigned binding_generation();
 // Waits for the next key / mouse button press and binds it to action i (Esc cancels).
 void begin_capture(int i);
 bool capturing();
+bool waiting_for_key();  // capturing() for a keyboard / mouse action, not a controller one
 
 }  // namespace input

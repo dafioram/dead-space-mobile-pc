@@ -59,6 +59,7 @@
 #include "interact.h"
 #include "ipad_assets.h"
 #include "native_audio.h"
+#include "native_options.h"
 #include "log.h"
 #include "memory.h"
 #include "game_layout.h"
@@ -302,7 +303,7 @@ void run(const std::string& line) {
         auto v = menu_nav::usable_buttons();
         for (auto& b : v) menu += (menu.empty() ? "" : " ") + b.name;
         out(fmt("state: %s%s%s; highlighted: %s; usable buttons (%zu): %s", input::controls_active() ? "gameplay" : "menu / dialog",
-                patches::loading_wait() ? " (loading screen waiting)" : "", patches::options_open() ? " (options open)" : "",
+                patches::loading_wait() ? " (loading screen waiting)" : "", patches::options_open() ? " (options open)" : native_options::is_open() ? " (own options open)" : "",
                 menu_nav::focused().empty() ? "none" : menu_nav::focused().c_str(), v.size(), menu.c_str()));
         out(render::report());
         if (input::controls_active())
@@ -326,6 +327,9 @@ void run(const std::string& line) {
         std::snprintf(e.text.text, sizeof e.text.text, "%s", t.c_str());
         SDL_PushEvent(&e);
     } else if (c == "buttons") {  // menu buttons on screen
+        for (const auto& p : native_options::parts())
+            out(fmt("%08x %-28s %d,%d %dx%d en=%d sub=%08x vis=1 st=%d a=0", 1, p.name.c_str(), p.x, p.y, p.w, p.h, p.enabled, p.focused, p.value));
+        if (native_options::is_open()) return;
         for (auto& b : menu_nav::buttons())
             out(fmt("%08x %-28s %d,%d %dx%d en=%d sub=%08x vis=%d st=%d a=%08x", b.obj, b.name.c_str(), b.x, b.y, b.w, b.h,
                     mem::r8(b.obj + 0x24), mem::r32(b.obj + 0x38), mem::r32(b.obj + 0x38) ? mem::r8(mem::r32(b.obj + 0x38) + 0x54) : 9,

@@ -1,75 +1,642 @@
 #include "native_options.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <utility>
+#include <vector>
+
+#include "cpu.h"
+#include "elf_loader.h"
+#include "guest_util.h"
+#include "hle/gles.h"
 #include "hle/hle.h"
+#include "host_file.h"
 #include "input.h"
 #include "log.h"
+#include "memory.h"
+#include "msaa_setting.h"
+#include "native_audio.h"
 #include "options_screen.h"
+#include "render/native.h"
+#include "sbin.h"
+#include "settings.h"
 
 namespace native_options {
 namespace {
 
-options::Screen g_screen;
-bool g_open = false, g_fonts = false;
-
+using options::Effect;
 using options::Kind;
 using options::Row;
 
-// A trial of the drawing: every kind of row, and every alphabet the game has.
-void sample_rows() {
-    const auto row = [](const char* id, const char* label, Kind kind, int value, std::vector<std::string> choices = {}) {
-        Row r;
-        r.id = id, r.label = label, r.kind = kind, r.value = value, r.choices = std::move(choices);
-        return r;
+// ---------------------------------------------------------------- the game's own settings
+// Every Settings setter writes settings.sb. They are only called when the player keeps the changes; until then a change is
+// shown with the functions that the setters use themselves. Two functions must stay unused: Settings::resetSettings and
+// resetSettingsNotBrightness also select the first save slot.
+struct Game {
+    u32 instance, language, language_count, language_at, set_language, sfx, set_sfx, music, set_music, brightness, set_brightness,
+        subtitles, set_subtitles, tutorials, set_tutorials, reload, set_reload, sensitivity, set_sensitivity, inverted, set_inverted,
+        sounds, category_volume, play_sound, world_brightness, application, on_language, title_state;
+} fn{};
+
+bool find_functions() {
+    const std::pair<u32*, const char*> all[] = {
+        {&fn.instance, "_ZN8Settings11getInstanceEv"},
+        {&fn.language, "_ZNK8Settings11getLanguageEv"},
+        {&fn.language_count, "_ZN8Settings16getLanguageCountEv"},
+        {&fn.language_at, "_ZN8Settings20getSupportedLanguageEi"},
+        {&fn.set_language, "_ZN8Settings18setLanguageByIndexEi"},
+        {&fn.sfx, "_ZNK8Settings12getSFXVolumeEv"},
+        {&fn.set_sfx, "_ZN8Settings12setSFXVolumeEf"},
+        {&fn.music, "_ZNK8Settings14getMusicVolumeEv"},
+        {&fn.set_music, "_ZN8Settings14setMusicVolumeEf"},
+        {&fn.brightness, "_ZNK8Settings13getBrightnessEv"},
+        {&fn.set_brightness, "_ZN8Settings13setBrightnessEf"},
+        {&fn.subtitles, "_ZNK8Settings19areSubtitlesEnabledEv"},
+        {&fn.set_subtitles, "_ZN8Settings19setSubtitlesEnabledEa"},
+        {&fn.tutorials, "_ZNK8Settings19areTutorialsEnabledEv"},
+        {&fn.set_tutorials, "_ZN8Settings19setTutorialsEnabledEa"},
+        {&fn.reload, "_ZNK8Settings19isAutoReloadEnabledEv"},
+        {&fn.set_reload, "_ZN8Settings20setAutoReloadEnabledEa"},
+        {&fn.sensitivity, "_ZNK8Settings14getSensitivityEv"},
+        {&fn.set_sensitivity, "_ZN8Settings14setSensitivityEf"},
+        {&fn.inverted, "_ZNK8Settings10isYFlippedEv"},
+        {&fn.set_inverted, "_ZN8Settings11setYFlippedEa"},
+        {&fn.sounds, "_ZN2im12SoundManager15getSoundManagerEv"},
+        {&fn.category_volume, "_ZN2im12SoundManager17setCategoryVolumeEPKcf"},
+        {&fn.play_sound, "_ZN2im12SoundManager9playSoundERKN5eastl12basic_stringIwNS_20StringEASTLAllocatorEEE"},
+        {&fn.world_brightness, "_ZN9GameWorld13setBrightnessEf"},
+        {&fn.application, "_ZN11Application11getInstanceEv"},
+        {&fn.on_language, "_ZN11Application16onLanguageChangeEv"},
+        {&fn.title_state, "_ZN13LayerMainMenu15stateTransitionENS_5StateE"},
     };
-    auto& tabs = g_screen.model.tabs;
-    tabs.assign(5, {});
-    const char* names[] = {"General", "Audio", "Graphics", "Controls", "Controller"};
-    for (int i = 0; i < 5; i++) tabs[std::size_t(i)].label = names[i];
-    tabs[0].rows = {row("a", "Anti-Aliasing", Kind::choice, 1, {"Off", "2x", "4x"}), row("b", "Brightness", Kind::slider, 40),
-                    row("c", "Kantenglättung / Anticrénelage", Kind::choice, 0, {"Désactivé", "Größe"}),
-                    row("d", "明るさ アンチエイリアス", Kind::choice, 0, {"いいえ", "はい"}), row("e", "抗锯齿 亮度", Kind::choice, 0, {"否", "是"}),
-                    row("f", "안티 앨리어싱", Kind::choice, 0, {"아니요", "예"}), row("g", "Greyed out", Kind::slider, 70)};
-    tabs[0].rows[6].enabled = false;
-    tabs[0].rows[6].note = "Why it is greyed out";
-    for (int t = 1; t < 5; t++)
-        for (int i = 0; i < 6 * t; i++) tabs[std::size_t(t)].rows.push_back(i % 7 ? row("k", "Key", Kind::binding, i) : row("", "Heading", Kind::heading, 0));
+    for (const auto& [to, name] : all) {
+        *to = elf::find(name);
+        if (!*to) {
+            LOGW("options: %s not found", name);
+            return false;
+        }
+    }
+    return true;
 }
 
-void on_effect(const options::Effect& e) {
-    if (e.kind == options::Effect::keep || e.kind == options::Effect::discard || e.kind == options::Effect::close) g_open = false;
+u32 bits_of(float f) {
+    u32 b;
+    std::memcpy(&b, &f, 4);
+    return b;
+}
+u32 game_settings() { return cpu::call(fn.instance); }
+float get_float(u32 getter) {
+    const u32 bits = cpu::call(getter, {game_settings()});
+    float f;
+    std::memcpy(&f, &bits, 4);
+    return f;
+}
+bool get_bool(u32 getter) { return (cpu::call(getter, {game_settings()}) & 0xff) != 0; }
+void set_game(u32 setter, u32 value) { cpu::call(setter, {game_settings(), value}); }
+
+void category_volume(const char* name, float volume) {
+    static std::map<std::string, u32> names;
+    u32& text = names[name];
+    if (!text) text = mem::data_strdup(name);
+    if (const u32 sounds = cpu::call(fn.sounds)) cpu::call(fn.category_volume, {sounds, text, bits_of(volume)});
+}
+
+void play(const char* sound) {
+    static std::map<std::string, u32> names;
+    u32& name = names[sound];
+    if (!name) name = guest::wstring(std::string("deadspace/ui/") + sound);
+    cpu::call(fn.play_sound, {name});
+}
+
+std::string read_wstring(u32 object) {
+    std::string out;
+    if (!object || !mem::range_mapped(object, 8)) return out;
+    for (u32 p = mem::r32(object), end = mem::r32(object + 4); p && p < end && out.size() < 64 && mem::range_mapped(p, 2); p += 2)
+        out += char(mem::r16(p));
+    return out;
+}
+
+// ---------------------------------------------------------------- languages
+// Settings::Language: the name's text id, the language and the folder of its texts, as strings of 20 bytes.
+constexpr u32 kLanguageCode = 20, kLanguageFolder = 40;
+
+int language_index() {
+    static const u32 text = mem::data_alloc(32, 8);
+    std::memset(mem::host(text), 0, 32);
+    cpu::call(fn.language, {text, game_settings()});
+    const std::string now = read_wstring(text);
+    const int count = int(cpu::call(fn.language_count, {game_settings()}));
+    for (int i = 0; i < count; i++) {
+        const u32 language = cpu::call(fn.language_at, {game_settings(), u32(i)});
+        if (now == read_wstring(language + kLanguageFolder) || now == read_wstring(language + kLanguageCode)) return i;
+    }
+    return 0;
+}
+
+// The game's own texts for what it has words for, in its current language.
+std::map<std::string, std::string> g_words;
+std::string g_words_folder;
+void load_words() {
+    const std::string folder = read_wstring(cpu::call(fn.language_at, {game_settings(), u32(language_index())}) + kLanguageFolder);
+    if (folder == g_words_folder) return;
+    g_words_folder = folder;
+    g_words.clear();
+    std::vector<std::uint8_t> file;
+    if (std::FILE* f = host_file::open(hle::g_assets_dir + "/published/stringdata/" + folder + "/deadspace.bin", "rb")) {
+        std::uint8_t buffer[65536];
+        for (std::size_t n; (n = std::fread(buffer, 1, sizeof buffer, f)) > 0;) file.insert(file.end(), buffer, buffer + n);
+        std::fclose(f);
+    }
+    sbin::Database db;
+    if (!db.parse(file)) return;
+    const int s_table = db.find_struct("StringTable"), s_pair = db.find_struct("StringPair");
+    if (s_table < 0 || s_pair < 0) return;
+    const auto at = [](const std::uint8_t* p, int offset, auto value) { return std::memcpy(&value, p + offset, sizeof value), value; };
+    const int pairs = db.field_offset(s_table, "stringpairs"), id = db.field_offset(s_pair, "stringid"), text = db.field_offset(s_pair, "string");
+    for (std::size_t i = 0; i < db.object_count(); i++) {
+        if (db.kind(i) != 0 || db.struct_of(i) != s_table) continue;
+        const std::size_t list = std::size_t(at(db.body(i), pairs, s32()));
+        for (u32 k = 0; k < db.array_count(list); k++) {
+            const std::uint8_t* pair = db.body(list) + std::size_t(k) * db.array_stride(list);
+            g_words[db.string(at(pair, id, u16()))] = db.string(at(pair, text, u16()));
+        }
+        return;
+    }
+}
+std::string word(const char* id, const char* english) {
+    const auto it = g_words.find(id);
+    return it == g_words.end() || it->second.empty() ? english : it->second;
+}
+
+// ---------------------------------------------------------------- the rows
+struct Item {
+    Row row;
+    std::function<void(int)> show;       // puts a value into effect without writing anything
+    std::function<void()> undo;          // instead of show(original), where that would lose precision
+    std::function<void(int)> keep;       // the game's settings: writes the value
+    std::vector<std::string> keys = {};  // the port's settings: what show() changes in memory
+};
+
+options::Screen g_screen;
+std::vector<Item> g_items;
+bool g_requested = false, g_available = false, g_open = false, g_in_level = false;
+bool g_wanted = false;      // Options was chosen: opens after this frame
+u32 g_title_layer = 0;
+bool g_bindings_touched = false;
+input::PadFamily g_pad_family = input::PadFamily::xbox;
+
+Item* item(const std::string& id) {
+    for (Item& i : g_items)
+        if (i.row.id == id) return &i;
+    return nullptr;
+}
+Row* row(const std::string& id) { return g_screen.model.find(id); }
+
+Item choice(const char* id, std::string label, std::vector<std::string> choices, int value, int standard, std::function<void(int)> show) {
+    Item i;
+    i.row.id = id;
+    i.row.label = std::move(label);
+    i.row.kind = Kind::choice;
+    i.row.choices = std::move(choices);
+    i.row.value = value;
+    i.row.standard = standard;
+    i.show = std::move(show);
+    return i;
+}
+Item slider(const char* id, std::string label, int min, int max, int value, int standard, std::function<void(int)> show) {
+    Item i = choice(id, std::move(label), {}, std::clamp(value, min, max), standard, std::move(show));
+    i.row.kind = Kind::slider;
+    i.row.min = min;
+    i.row.max = max;
+    return i;
+}
+Item heading(const char* label) {
+    Item i;
+    i.row.kind = Kind::heading;
+    i.row.label = label;
+    return i;
+}
+Item with_note(Item i, std::string note, bool enabled = true) {
+    i.row.note = std::move(note);
+    i.row.enabled = enabled;
+    return i;
+}
+Item kept_by(Item i, std::function<void(int)> keep, std::function<void()> undo = {}) {
+    i.keep = std::move(keep);
+    i.undo = std::move(undo);
+    return i;
+}
+
+// A setting of the port that is only a number in port_settings.ini, read wherever it is used.
+Item number(const char* key, std::string label, std::vector<std::string> choices, int standard) {
+    const std::string name = key;
+    const int value = std::clamp(settings::get_int(name, standard), 0, int(choices.size()) - 1);
+    Item i = choice(key, std::move(label), std::move(choices), value, standard, [name](int v) { settings::set_int(name, v); });
+    i.keys = {name};
+    return i;
+}
+// One of the Native renderer's effects.
+Item effect(const char* key, const char* label, std::vector<std::string> choices, int value, int standard, std::function<int(int)> set) {
+    const std::string name = key;
+    Item i = choice(key, label, std::move(choices), value, standard, [name, set](int v) { settings::set_int(name, set(v)); });
+    i.keys = {name};
+    return i;
+}
+
+bool native_only(const std::string& id) {
+    for (const char* name : {"anisotropy", "bloom", "sharpen", "ambient_occlusion", "dynamic_lights", "specular", "shadows", "light_shadows",
+                             "light_contrast", "vignette"})
+        if (id == name) return true;
+    return false;
+}
+void update_native_only() {
+    for (options::Tab& t : g_screen.model.tabs)
+        for (Row& r : t.rows) {
+            if (!native_only(r.id)) continue;
+            r.enabled = render::enabled();
+            r.note = r.enabled ? "" : "Only with the Native renderer";
+        }
+}
+
+constexpr int kSamples[] = {0, 2, 4, 8};
+int samples_index(int samples) {
+    int best = 0;
+    for (int i = 0; i < int(std::size(kSamples)); i++)
+        if (kSamples[i] <= samples) best = i;
+    return best;
+}
+
+std::string binding_key(int i) { return (i >= input::kPadBindBase ? "padbind_" : "bind_") + std::string(input::binding(i).key); }
+int binding_of(const Row& r) { return r.kind == Kind::binding ? std::atoi(r.id.c_str() + r.id.find(':') + 1) : -1; }
+
+void show_bindings() {
+    for (options::Tab& t : g_screen.model.tabs)
+        for (Row& r : t.rows) {
+            const int i = binding_of(r);
+            if (i < 0) continue;
+            r.value = r.standard = input::binding_code(i);
+            // Another controller has other standard buttons: that is no change of the player's.
+            const std::string key = binding_key(i);
+            if (settings::get_string(key, "") == settings::held_value(key).value_or("")) r.original = r.value;
+        }
+}
+
+void name_pad_buttons() {
+    const auto name = [](int button) { return input::display_code_name(input::kPadCode + button, g_pad_family); };
+    options::Texts& t = g_screen.texts;
+    t.pad_a = name(SDL_CONTROLLER_BUTTON_A);
+    t.pad_b = name(SDL_CONTROLLER_BUTTON_B);
+    t.pad_x = name(SDL_CONTROLLER_BUTTON_X);
+    t.pad_lb = name(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+    t.pad_rb = name(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+    t.pad_start = input::action_label("pause", true);
+}
+
+void build_rows() {
+    load_words();
+    options::Texts& t = g_screen.texts;
+    t.title = word("BTN_OPTIONS", "Options");
+    t.back = word("BTN_BACK", "Back");
+    t.reset = word("RESET", "Reset");
+    t.cancel = word("BTN_NEGATIVE", "Cancel");
+    const std::vector<std::string> no_yes = {word("NO", "No"), word("YES", "Yes")}, levels = {"Off", "Low", "Medium", "High"};
+    std::vector<Item> general, audio, graphics, controls, controller;
+
+    // ---- General
+    {
+        std::vector<std::string> languages;
+        const int count = int(cpu::call(fn.language_count, {game_settings()}));
+        for (int i = 0; i < count; i++) {
+            const std::string id = read_wstring(cpu::call(fn.language_at, {game_settings(), u32(i)}));
+            languages.push_back(word(id.c_str(), id.c_str()));
+        }
+        // In a level the game would go on drawing letters that changing the language has thrown away.
+        const int now = language_index();
+        general.push_back(with_note(kept_by(choice("language", word("LANGUAGE", "Language"), languages, now, now, {}), [](int v) {
+            set_game(fn.set_language, u32(v));
+            cpu::call(fn.on_language, {cpu::call(fn.application)});
+            constexpr u32 kTitleMenu = 7;  // LayerMainMenu::State: entering it again gives it its texts in the new language
+            if (g_title_layer) cpu::call(fn.title_state, {g_title_layer, kTitleMenu});
+        }), g_in_level ? "Can only be changed on the title screen" : "Changes when you apply", !g_in_level));
+    }
+    {
+        const float before = get_float(fn.brightness);
+        const auto show = [](float v) { if (const u32 world = input::world()) cpu::call(fn.world_brightness, {world, bits_of(v)}); };
+        general.push_back(with_note(kept_by(slider("brightness", word("BRIGHTNESS", "Brightness"), 0, 100, int(std::lround(before * 100)), 50,
+                                                   [show](int v) { show(float(v) / 100.0f); }),
+                                            [](int v) { set_game(fn.set_brightness, bits_of(float(v) / 100.0f)); }, [show, before] { show(before); }),
+                                    g_in_level ? "" : "Can only be changed while playing", g_in_level));
+    }
+    general.push_back(kept_by(choice("subtitles", word("SUBTITLES", "Subtitles"), no_yes, get_bool(fn.subtitles), 1, {}),
+                              [](int v) { set_game(fn.set_subtitles, u32(v)); }));
+    general.push_back(kept_by(choice("tutorials", word("TUTORIALS", "Tutorials"), no_yes, get_bool(fn.tutorials), 1, {}),
+                              [](int v) { set_game(fn.set_tutorials, u32(v)); }));
+    general.push_back(kept_by(choice("auto_reload", word("AUTO_RELOAD", "Auto Reload"), no_yes, get_bool(fn.reload), 0, {}),
+                              [](int v) { set_game(fn.set_reload, u32(v)); }));
+    general.push_back(number("show_fps", "Show FPS", no_yes, 0));
+
+    // ---- Audio
+    {
+        const float sfx = get_float(fn.sfx), music = get_float(fn.music);
+        const auto show_sfx = [](float v) { category_volume("sfx", v), category_volume("ui", v); };
+        audio.push_back(kept_by(slider("sfx_volume", word("SOUND_FX", "Sound FX"), 0, 100, int(std::lround(sfx * 100)), 75, [show_sfx](int v) {
+            // Voices follow Sound FX until they have a value of their own. Here they have a row, so they stay where it says.
+            if (settings::get_int("voice_volume", -1) < 0) native_audio::set_voice_volume(row("voice_volume")->value);
+            show_sfx(float(v) / 100.0f);
+        }), [](int v) { set_game(fn.set_sfx, bits_of(float(v) / 100.0f)); }, [show_sfx, sfx] { show_sfx(sfx); }));
+        Item voices = slider("voice_volume", "Voices", 0, 100, native_audio::voice_volume(), 75, [](int v) { native_audio::set_voice_volume(v); });
+        voices.keys = {"voice_volume"};
+        audio.push_back(std::move(voices));
+        audio.push_back(kept_by(slider("music_volume", word("MUSIC", "Music"), 0, 100, int(std::lround(music * 100)), 50,
+                                       [](int v) { category_volume("music", float(v) / 100.0f); }),
+                                [](int v) { set_game(fn.set_music, bits_of(float(v) / 100.0f)); }, [music] { category_volume("music", music); }));
+        Item headphones = choice("headphone_3d", "Headphone 3D", no_yes, native_audio::headphone_3d(), 0, [](int v) { native_audio::set_headphone_3d(v != 0); });
+        headphones.keys = {"headphone_3d"};
+        audio.push_back(std::move(headphones));
+    }
+
+    // ---- Graphics
+    {
+        Item renderer = choice("renderer", "Renderer", {"Legacy", "Native"}, render::enabled(), hle::core_profile() ? 1 : 0, [](int v) {
+            render::set_enabled(v != 0);
+            settings::set_string("renderer", render::enabled() ? "native" : "legacy");
+            update_native_only();
+        });
+        renderer.keys = {"renderer"};
+        graphics.push_back(render::available() ? std::move(renderer)
+                                               : with_note(std::move(renderer), "The Native renderer does not work with this graphics driver", false));
+        std::vector<std::string> samples;
+        for (int n : kSamples)
+            if (n <= hle::max_msaa()) samples.push_back(n ? std::to_string(n) + "x" : "Off");
+        Item msaa = choice("msaa", "Anti-Aliasing", samples, samples_index(hle::msaa_samples()), samples_index(msaa_setting::kDefault), [](int v) {
+            hle::set_msaa(kSamples[v]);
+            settings::set_int("msaa", hle::msaa_samples());
+            if (Row* r = row("msaa")) r->value = samples_index(hle::msaa_samples());  // (the driver may refuse)
+        });
+        msaa.undo = [samples = hle::msaa_samples()] { hle::set_msaa(samples); };
+        msaa.keys = {"msaa"};
+        graphics.push_back(std::move(msaa));
+        Item vsync = number("vsync", "V-Sync", no_yes, 1);
+        vsync.show = [](int v) { settings::set_int("vsync", v), SDL_GL_SetSwapInterval(v); };
+        graphics.push_back(std::move(vsync));
+
+        std::vector<int> limits = {30, 60, 72, 90, 120, 144, 240, 0};
+        const int limit = settings::get_int("fps_limit", 60);
+        auto at = std::find(limits.begin(), limits.end(), limit);
+        if (at == limits.end()) at = limits.insert(at, limit);  // written into the file by hand
+        std::vector<std::string> names;
+        for (int l : limits) names.push_back(l ? std::to_string(l) : "Unlimited");
+        Item fps = choice("fps_limit", "Frame Rate Limit", names, int(at - limits.begin()), 1, [limits](int v) { settings::set_int("fps_limit", limits[std::size_t(v)]); });
+        fps.keys = {"fps_limit"};
+        graphics.push_back(std::move(fps));
+        graphics.push_back(with_note(number("texture_packs", "Texture Packs", no_yes, 1), "Restart required"));
+
+        graphics.push_back(heading("Native renderer"));
+        std::vector<std::string> filters = {"Off"};
+        for (int level = 2; level <= std::min(16, render::max_anisotropy()); level *= 2) filters.push_back(std::to_string(level) + "x");
+        int filter = 0;
+        for (int level = render::anisotropy(); level > 1; level /= 2) filter++;
+        const int last = int(filters.size()) - 1;
+        graphics.push_back(effect("anisotropy", "Texture Filtering", filters, std::min(filter, last), last,
+                                  [](int v) { return render::set_anisotropy(1 << v), render::anisotropy(); }));
+        graphics.push_back(effect("bloom", "Bloom", levels, render::bloom(), 1, [](int v) { return render::set_bloom(v), render::bloom(); }));
+        graphics.push_back(effect("sharpen", "Sharpening", levels, render::sharpen(), 1, [](int v) { return render::set_sharpen(v), render::sharpen(); }));
+        graphics.push_back(effect("ambient_occlusion", "Ambient Occlusion", levels, render::ao(), 0, [](int v) { return render::set_ao(v), render::ao(); }));
+        graphics.push_back(effect("dynamic_lights", "Dynamic Lights", levels, render::lights_level(), 2,
+                                  [](int v) { return render::set_lights(v), render::lights_level(); }));
+        graphics.push_back(effect("specular", "Specular Highlights", levels, render::specular(), 2,
+                                  [](int v) { return render::set_specular(v), render::specular(); }));
+        graphics.push_back(effect("shadows", "Shadows", levels, render::shadows(), 2, [](int v) { return render::set_shadows(v), render::shadows(); }));
+        graphics.push_back(effect("light_shadows", "Light Shadows", no_yes, render::light_shadows(), 0,
+                                  [](int v) { return render::set_light_shadows(v != 0), v; }));
+        graphics.push_back(effect("light_contrast", "Light Contrast", levels, render::env_light(), 2,
+                                  [](int v) { return render::set_env_light(v), render::env_light(); }));
+        graphics.push_back(effect("vignette", "Vignette", no_yes, render::vignette(), 0, [](int v) { return render::set_vignette(v != 0), v; }));
+    }
+
+    // ---- Controls and Controller
+    const auto percent = [](const char* key, const char* label) {
+        const std::string name = key;
+        Item i = slider(key, label, 10, 300, settings::get_int(name, 100), 100, [name](int v) { settings::set_int(name, v); });
+        i.keys = {name};
+        return i;
+    };
+    const auto combine = [&](const char* id, const char* other) {
+        const std::string twin = other;
+        Item i = choice(id, "Combine Kinesis/Interact", no_yes, input::combine_kinesis(), 0, [twin](int v) {
+            input::set_combine_kinesis(v != 0);
+            if (Row* r = row(twin)) r->value = v;  // one setting on two pages
+        });
+        i.keys = {"combine_kinesis"};
+        return i;
+    };
+    const auto bindings = [](std::vector<Item>& to, const char* id, int from, int count) {
+        to.push_back(heading(from ? "Buttons" : "Keys"));
+        for (int k = from; k < from + count; k++) {
+            Item i;
+            i.row.id = id + std::to_string(k);
+            i.row.label = input::binding(k).label;
+            i.row.kind = Kind::binding;
+            i.row.value = i.row.standard = input::binding_code(k);
+            i.keys = {binding_key(k)};
+            to.push_back(std::move(i));
+        }
+    };
+    {
+        const float before = get_float(fn.sensitivity);  // 0.5 to 3.5, as the game's own slider goes
+        controls.push_back(kept_by(slider("sensitivity", word("OPTIONS_SENSITIVITY", "Look Sensitivity"), 50, 350, int(std::lround(before * 100)), 100, {}),
+                                   [](int v) { set_game(fn.set_sensitivity, bits_of(float(v) / 100.0f)); }));
+    }
+    controls.push_back(kept_by(choice("invert_y", word("OPTIONS_AXIS", "Invert Y Axis"), no_yes, get_bool(fn.inverted), 0, {}),
+                               [](int v) { set_game(fn.set_inverted, u32(v)); }));
+    controls.push_back(percent("mouse_sensitivity", "Mouse Sensitivity"));
+    controls.push_back(number("mouse_smoothing", "Mouse Smoothing", no_yes, 0));
+    controls.push_back(number("free_look", "Free Look (Standing)", no_yes, 1));
+    controls.push_back(combine("combine_kinesis", "pad_combine_kinesis"));
+    controls.push_back(number("melee_sound", "Melee/Stomp Sound", no_yes, 0));
+    controls.push_back(number("melee_arrow", "Melee/Stomp Arrow", no_yes, 0));
+    bindings(controls, "key:", 0, input::binding_count());
+    controller.push_back(percent("pad_sensitivity", "Stick Sensitivity"));
+    controller.push_back(combine("pad_combine_kinesis", "combine_kinesis"));
+    bindings(controller, "button:", input::kPadBindBase, input::pad_binding_count());
+
+    g_items.clear();
+    g_screen.model.tabs.clear();
+    for (auto& [name, items] : {std::pair<const char*, std::vector<Item>*>{"General", &general}, {"Audio", &audio}, {"Graphics", &graphics},
+                                {"Controls", &controls}, {"Controller", &controller}}) {
+        options::Tab tab{name, {}};
+        for (Item& i : *items) tab.rows.push_back(i.row);
+        g_screen.model.tabs.push_back(std::move(tab));
+        std::move(items->begin(), items->end(), std::back_inserter(g_items));
+    }
+    update_native_only();
+}
+
+// ---------------------------------------------------------------- changes
+void show(const Row& r) {
+    const Item* i = item(r.id);
+    if (i && i->show) i->show(r.value);
+}
+
+void close(bool keep) {
+    input::begin_capture(-1);
+    g_screen.capturing = nullptr;
+    bool bindings = false, language = false;
+    // The game's settings first: their functions may look at the port's.
+    for (const Item& i : g_items) {
+        const Row* r = i.row.selectable() ? row(i.row.id) : nullptr;
+        if (!r) continue;
+        if (keep && r->changed()) {
+            if (i.row.id == "language") language = true;  // (last: it replaces the texts)
+            else if (i.keep) i.keep(r->value);
+            continue;
+        }
+        if (!keep && r->changed() && r->kind != Kind::binding) {
+            if (i.undo) i.undo();
+            else if (i.show) i.show(r->original);
+        }
+        bindings |= r->kind == Kind::binding;
+        const bool follows = keep && i.row.id == "voice_volume" && row("sfx_volume")->changed();  // (see Sound FX)
+        // Exactly as it was, also if it was not in the file or has a value that no row can show.
+        if (!follows)
+            for (const std::string& key : i.keys) settings::restore_held(key);
+    }
+    settings::release();
+    if (bindings && g_bindings_touched) input::reload_bindings();
+    g_open = false;
+    if (language) item("language")->keep(row("language")->value);
+    LOGI("options: closed, %s", keep ? "changes kept" : "nothing changed");
+}
+
+void on_effect(const Effect& e) {
+    switch (e.kind) {
+    case Effect::moved: break;
+    case Effect::changed:
+        show(*e.row);
+        // As the game does, to hear the new volume. Not for every step of a slider that is being dragged.
+        if (e.row->id == "sfx_volume") {
+            static Uint32 last = 0;
+            if (SDL_GetTicks() - last > 150) last = SDL_GetTicks(), play("button_down");
+        }
+        break;
+    case Effect::capture:
+        input::begin_capture(binding_of(*e.row));
+        g_screen.capturing = e.row;
+        g_bindings_touched = true;
+        break;
+    case Effect::reset:
+        for (Row& r : g_screen.model.current().rows)
+            if (r.selectable() && r.enabled && r.kind != Kind::binding) show(r);
+        for (const Row& r : g_screen.model.current().rows) {
+            if (r.kind != Kind::binding) continue;
+            binding_of(r) >= input::kPadBindBase ? input::reset_pad_bindings() : input::reset_bindings();
+            g_bindings_touched = true;
+            break;
+        }
+        show_bindings();
+        break;
+    case Effect::keep:
+        play("confirm");
+        close(true);
+        break;
+    case Effect::discard:
+    case Effect::close:
+        play("back");
+        close(false);
+        break;
+    case Effect::none: break;
+    }
+}
+
+bool open_now() {
+    if (g_open) return true;
+    if (!g_available || !g_screen.painter.has_text()) return false;
+    settings::hold();
+    build_rows();
+    g_bindings_touched = false;
+    g_pad_family = input::pad_family();
+    name_pad_buttons();
+    g_screen.on_effect = on_effect;
+    g_screen.binding_name = [](const Row& r) {
+        return r.value >= input::kPadCode ? input::display_code_name(r.value, input::pad_family()) : input::code_name(r.value);
+    };
+    g_screen.open();
+    input::release_all();
+    LOGI("options: opened over the %s", g_in_level ? "pause menu" : "title screen");
+    return g_open = true;
+}
+
+// LayerMainMenu / Hud ::onStringIdEvent: a button of the menu was pressed. Options does not get through to the game, whose menu
+// stays as it is under the screen.
+void on_menu_button(cpu::Ctx& c, bool in_level) {
+    const u32 event = c.reg(1);
+    if (!g_available || !event || !mem::range_mapped(event, 0x10) || read_wstring(event + 8) != "BTN_OPTIONS") return;
+    g_in_level = in_level;
+    g_title_layer = in_level ? 0 : c.reg(0);
+    g_wanted = true;
+    cpu::skip_function(c, 1);
 }
 
 }  // namespace
 
-bool open() {
-    if (g_open) return true;
-    if (!std::exchange(g_fonts, true)) g_screen.painter.load_fonts(hle::g_assets_dir);
-    if (!g_screen.painter.has_text()) return false;
-    sample_rows();
-    g_screen.on_effect = on_effect;
-    g_screen.open();
-    input::release_all();
-    return g_open = true;
+void set_requested(bool on) { g_requested = on; }
+
+void install() {
+    if (!g_requested) return;
+    const u32 title = elf::find("_ZN13LayerMainMenu15onStringIdEventERK13StringIdEvent"), level = elf::find("_ZN3Hud15onStringIdEventERK13StringIdEvent");
+    g_screen.painter.load_fonts(hle::g_assets_dir);
+    g_available = find_functions() && title && level && g_screen.painter.has_text() &&
+                  cpu::hook_entry(title, "LayerMainMenu::onStringIdEvent (options)", [](cpu::Ctx& c) { on_menu_button(c, false); }) &&
+                  cpu::hook_entry(level, "Hud::onStringIdEvent (options)", [](cpu::Ctx& c) { on_menu_button(c, true); });
+    if (g_available) LOGI("options: using the port's own screen");
+    else LOGW("options: the port's own screen is not available; using the game's");
 }
 
 bool is_open() { return g_open; }
 
 bool event(const SDL_Event& e, SDL_Window* window, const ToGame& to_game) {
     if (!g_open) return false;
+    const bool waiting = g_screen.capturing != nullptr;
+    const auto give_to_input = [&] {
+        input::event(e, window);
+        if (waiting && !input::capturing()) {  // bound, or cancelled
+            g_screen.capturing = nullptr;
+            show_bindings();
+        }
+        return true;
+    };
     switch (e.type) {
     case SDL_CONTROLLERDEVICEADDED: case SDL_CONTROLLERDEVICEREMOVED: case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP:
     case SDL_CONTROLLERAXISMOTION:
     case SDL_KEYUP:
-        input::event(e, window);  // (it keeps track of what is held, and sends the D-pad and the stick back as keys)
-        return true;
+        return give_to_input();  // (it keeps track of what is held, and sends the D-pad and the stick back as keys)
     case SDL_KEYDOWN:
         // Screenshots and full screen work everywhere.
         if (e.key.keysym.sym == SDLK_F11 || e.key.keysym.sym == SDLK_F12 || (e.key.keysym.sym == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)))
             return false;
+        if (waiting && (input::waiting_for_key() || e.key.keysym.scancode == SDL_SCANCODE_ESCAPE)) return give_to_input();
+        if (waiting) return true;  // a controller button is wanted
+        if (e.key.keysym.sym == SDLK_F8) {  // switches the renderer, as always, but through its row
+            Row* r = row("renderer");
+            if (r && r->enabled && !e.key.repeat) r->value = !r->value, show(*r);
+            return true;
+        }
         break;
-    case SDL_MOUSEMOTION: case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEWHEEL: break;
+    case SDL_MOUSEBUTTONDOWN:
+        if (waiting && input::waiting_for_key()) return give_to_input();
+        if (waiting) {
+            input::begin_capture(-1);
+            g_screen.capturing = nullptr;
+            return true;
+        }
+        break;
+    case SDL_MOUSEMOTION: case SDL_MOUSEBUTTONUP: case SDL_MOUSEWHEEL: break;
     default: return false;
     }
+    if (waiting) return true;
     float x = -1, y = -1;
     int mx = 0, my = 0;
     SDL_GetMouseState(&mx, &my);
@@ -77,7 +644,9 @@ bool event(const SDL_Event& e, SDL_Window* window, const ToGame& to_game) {
     if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) mx = e.button.x, my = e.button.y;
     to_game(mx, my, x, y);
     input::note_device(e, window);
+    const int tab = g_screen.model.tab();
     g_screen.event(e, x, y);
+    if (g_open && g_screen.model.tab() != tab) play("swipe");
     return true;
 }
 
@@ -90,9 +659,42 @@ void pad_button(int button) {
 void tap(float x, float y) { g_screen.tap(x, y); }
 
 void draw(int width, int height) {
+    if (std::exchange(g_wanted, false)) open_now();
     if (!g_open) return;
+    if (g_in_level && !input::paused()) {  // the level went away underneath
+        close(false);
+        return;
+    }
+    if (input::pad_family() != g_pad_family) {
+        g_pad_family = input::pad_family();
+        name_pad_buttons();
+        show_bindings();
+    }
     g_screen.pad = input::using_pad();
+    g_screen.texts.press_key = g_screen.capturing && !input::waiting_for_key() ? "Press a button..." : "Press a key...";
     g_screen.draw(width, height);
+}
+
+std::vector<Part> parts() {
+    std::vector<Part> out;
+    const options::Layout& l = g_screen.layout();
+    const options::Model& m = g_screen.model;
+    const auto add = [&](std::string name, const options::Rect& r, bool enabled, int value, bool focused) {
+        out.push_back({"OPT_" + std::move(name), int(r.x), int(r.y), int(r.w), int(r.h), enabled, value, focused});
+    };
+    if (!g_open) return out;
+    if (m.prompt() != options::Model::Prompt::none) {
+        for (int i = 0; i < m.prompt_count(); i++) add("ANSWER_" + std::to_string(i), prompt_button(l, i, m.prompt_count()), true, 0, m.prompt_choice() == i);
+        return out;
+    }
+    for (std::size_t i = 0; i < l.tabs.size(); i++) add("TAB_" + std::to_string(i), l.tabs[i], true, int(i) == m.tab(), false);
+    const char* names[] = {"BACK", "RESET", "APPLY"};
+    for (int i = 0; i < options::kButtons; i++) add(names[i], l.buttons[std::size_t(i)], true, 0, m.focused_button() == i);
+    for (int i = 0; i < int(m.current().rows.size()); i++) {
+        const Row& r = m.current().rows[std::size_t(i)];
+        if (r.selectable()) add(r.id, m.row_rect(l, i), r.enabled, r.value, m.focused_row() == i);
+    }
+    return out;
 }
 
 }  // namespace native_options

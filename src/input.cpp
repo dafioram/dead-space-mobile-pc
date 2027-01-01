@@ -1433,6 +1433,7 @@ bool blocks_gameplay_pointer() { return block_scripted_pointer() && noninteracti
 void press_back() { back_key(); }
 void begin_capture(int i) { g_capture = i; }
 bool capturing() { return g_capture >= 0; }
+bool waiting_for_key() { return g_capture >= 0 && g_capture < kPadBindBase; }
 bool fast_forwarding() { return g_fast_forward; }
 void set_test_mode(bool on) { g_test = on; }
 void set_give_weapons(bool on) { g_give_weapons = on; }

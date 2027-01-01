@@ -105,6 +105,35 @@ void test_settings(const fs::path& root) {
     require(contents.find("padbind_rig = Touchpad") != std::string::npos,
             "erase_prefix preserves unrelated keys on disk");
 
+    // Held changes: used at once, written only at the end, and only if something is different.
+    {
+        const auto held = path.parent_path() / "held.ini";
+        const auto on_disk = [&] { std::ifstream f(held); return std::string(std::istreambuf_iterator<char>(f), {}); };
+        { std::ofstream(held) << "a = 1\nb = 2\n"; }
+        settings::load(held.string());
+        const std::string before = on_disk();
+        settings::hold();
+        settings::set_int("a", 5);
+        settings::set_string("new", "x");
+        settings::erase_prefix("b");
+        require(settings::get_int("a", 0) == 5 && settings::get_int("b", -1) == -1 && settings::get_string("new", "") == "x",
+                "held changes are in effect");
+        require(on_disk() == before, "but not in the file");
+        require(settings::held_value("a") == "1" && !settings::held_value("new"), "the values from before can be asked for");
+        for (const char* key : {"a", "b", "new"}) settings::restore_held(key);
+        require(settings::get_int("a", 0) == 1 && settings::get_int("b", 0) == 2 && settings::get_string("new", "-") == "-", "and restored");
+        fs::remove(held);
+        require(settings::release() && !fs::exists(held), "without a difference nothing is written");
+        settings::hold();
+        settings::set_int("a", 7);
+        settings::hold();
+        require(settings::held_value("a") == "1", "holding twice keeps the first values");
+        require(settings::release() && on_disk().find("a = 7") != std::string::npos && on_disk().find("b = 2") != std::string::npos,
+                "a difference is written at the end");
+        settings::set_int("a", 8);
+        require(on_disk().find("a = 8") != std::string::npos, "and after that at once again");
+        fs::remove(held);
+    }
     // Fresh install seeding: must not eagerly create port_settings.ini, must persist
     // combine_kinesis=0 once any setting is written later, and must also flush
     // immediately if an earlier startup write (e.g. a lowered msaa) already created the file.

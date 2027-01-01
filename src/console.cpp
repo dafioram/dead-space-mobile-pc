@@ -17,7 +17,6 @@
 #include "console_debug.h"
 #include "console_spawn.h"
 #include "dev_menu.h"
-#include "native_options.h"
 #include "debugview.h"
 #include "render/native.h"
 
@@ -119,7 +118,6 @@ const Command kCommands[] = {
     {"/restore", "", "restore native health/stasis maxima and request oxygen refill; can autosave"},
     {"/enemies", "[_RADIUS]", "read-only nearest enemies; default 30 m, maximum 500 m"},
     {"/dev_menu", "", "open the game's own developer menu; some entries change your save"},
-    {"/options", "", "try the port's new Options screen (drawing only)"},
     {"/model_viewer", "", "view the game's models, textures and effects; leaves the level"},
     {"/debug_lights", "", "toggle the light placement view (F6)"},
     {"/debug_hitboxes", "", "toggle the hitbox view (F7)"},
@@ -270,10 +268,6 @@ void run(const std::string& raw) {
     if (line == "/bandana") {
         g_bandana = !g_bandana;
         return print(g_bandana ? "infinite ammo on" : "infinite ammo off");
-    }
-    if (line == "/options") {
-        if (!native_options::open()) return fail("the game's font is missing");
-        return set_open(false);
     }
     if (line == "/dev_menu") {
         const bool open = !dev_menu::is_open();

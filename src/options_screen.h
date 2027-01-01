@@ -16,7 +16,8 @@ struct Texts {  // in the game's language where the game has them
     std::string title = "Options", back = "Back", reset = "Reset", apply = "Apply";
     std::string keep_question = "Keep the changes?", keep = "Keep", discard = "Discard", cancel = "Cancel";
     std::string reset_question = "Set everything on this page back to its standard value?";
-    std::string press_key = "Press a key...", press_button = "Press a button...";
+    std::string press_key = "Press a key...";
+    std::string pad_a = "A", pad_b = "B", pad_x = "X", pad_start = "Start", pad_lb = "LB", pad_rb = "RB";
 };
 
 class Screen {
