@@ -188,6 +188,56 @@ u32 g_title_layer = 0;
 bool g_bindings_touched = false;
 input::PadFamily g_pad_family = input::PadFamily::xbox;
 
+// What the rows do, for the line at the bottom. In English only, as the names of the port's own rows are.
+struct About {
+    const char *id, *text;
+};
+constexpr About kAbout[] = {
+    {"language", "The language of the game's texts. Changes when you apply."},
+    {"brightness", "Makes the game darker or brighter."},
+    {"subtitles", "Shows what is said as text."},
+    {"tutorials", "Shows hints about the controls and your equipment while you play."},
+    {"auto_reload", "Reloads your weapon by itself when you stand still for a while."},
+    {"show_fps", "Shows how many frames are drawn per second."},
+    {"sfx_volume", "Volume of weapons, monsters, machines and menus."},
+    {"voice_volume", "Volume of dialogue, audio logs and suit announcements."},
+    {"music_volume", "Volume of the music."},
+    {"headphone_3d", "Lets you hear whether a sound is ahead of you or behind you. For headphones; leave it off with speakers."},
+    {"renderer", "Native adds lights, shadows and effects. Legacy looks like the original; try it on a slower PC."},
+    {"msaa", "Smooths jagged edges. Higher is smoother, but more work for the graphics card."},
+    {"vsync", "Prevents tearing. Keeps the frame rate at or below the refresh rate of your screen."},
+    {"fps_limit", "The highest frame rate allowed. A lower limit is less work for your PC."},
+    {"texture_packs", "Uses sharper or custom textures, if you have installed any. Requires restart."},
+    {"anisotropy", "Keeps floors and walls sharp when you see them at an angle."},
+    {"bloom", "A soft glow around lights, screens and the glowing parts of the suit."},
+    {"sharpen", "Makes details crisper. Menus and text stay as they are."},
+    {"ambient_occlusion", "Soft shading in corners and gaps."},
+    {"dynamic_lights", "Shots, explosions, lamps and the suit light up what is around them."},
+    {"specular", "Lets surfaces shine where light falls on them. Needs Dynamic Lights."},
+    {"shadows", "Shadows of characters, doors and other things that move."},
+    {"light_shadows", "Lamps cast their own shadows, at some cost in speed. Needs Dynamic Lights."},
+    {"light_contrast", "Darkens rooms, so that lights stand out. Needs Dynamic Lights."},
+    {"vignette", "Darkens the edges of the picture."},
+    {"sensitivity", "How fast the view turns, with the mouse and with a controller."},
+    {"invert_y", "Moving the mouse or the stick up looks down."},
+    {"mouse_sensitivity", "How fast the mouse turns the view. Works on top of Look Sensitivity."},
+    {"mouse_smoothing", "Evens out jittery mouse movement, but the view follows a little later."},
+    {"free_look", "While you stand still, the camera moves around Vandal, who keeps facing the same way."},
+    {"combine_kinesis", "Interact also grabs things with Kinesis when there is nothing to use nearby."},
+    {"melee_sound", "Plays the original swipe sound when you hit or stomp."},
+    {"melee_arrow", "Shows the original swipe arrow when you hit or stomp."},
+    {"pad_sensitivity", "How fast the stick turns the view. Works on top of Look Sensitivity."},
+    {"pad_combine_kinesis", "Interact also grabs things with Kinesis when there is nothing to use nearby."},
+};
+std::string about(const Row& r) {
+    // (%: the button that confirms, see Screen::hint)
+    if (r.kind == Kind::binding)
+        return r.id.rfind("button:", 0) == 0 ? "Press %, then the new button." : "Press %, then the new key or mouse button. If it is already in use, the two are swapped.";
+    for (const About& a : kAbout)
+        if (r.id == a.id) return a.text;
+    return "";
+}
+
 Item* item(const std::string& id) {
     for (Item& i : g_items)
         if (i.row.id == id) return &i;
@@ -219,9 +269,9 @@ Item heading(const char* label) {
     i.row.label = label;
     return i;
 }
-Item with_note(Item i, std::string note, bool enabled = true) {
-    i.row.note = std::move(note);
-    i.row.enabled = enabled;
+Item unless(Item i, bool greyed, std::string why) {
+    i.row.enabled = !greyed;
+    if (greyed) i.row.note = std::move(why);
     return i;
 }
 Item kept_by(Item i, std::function<void(int)> keep, std::function<void()> undo = {}) {
@@ -257,7 +307,7 @@ void update_native_only() {
         for (Row& r : t.rows) {
             if (!native_only(r.id)) continue;
             r.enabled = render::enabled();
-            r.note = r.enabled ? "" : "Only with the Native renderer";
+            r.note = r.enabled ? "" : "Only with the Native renderer.";
         }
 }
 
@@ -315,20 +365,20 @@ void build_rows() {
         }
         // In a level the game would go on drawing letters that changing the language has thrown away.
         const int now = language_index();
-        general.push_back(with_note(kept_by(choice("language", word("LANGUAGE", "Language"), languages, now, now, {}), [](int v) {
+        general.push_back(unless(kept_by(choice("language", word("LANGUAGE", "Language"), languages, now, now, {}), [](int v) {
             set_game(fn.set_language, u32(v));
             cpu::call(fn.on_language, {cpu::call(fn.application)});
             constexpr u32 kTitleMenu = 7;  // LayerMainMenu::State: entering it again gives it its texts in the new language
             if (g_title_layer) cpu::call(fn.title_state, {g_title_layer, kTitleMenu});
-        }), g_in_level ? "Can only be changed on the title screen" : "Changes when you apply", !g_in_level));
+        }), g_in_level, "Can only be changed on the title screen."));
     }
     {
         const float before = get_float(fn.brightness);
         const auto show = [](float v) { if (const u32 world = input::world()) cpu::call(fn.world_brightness, {world, bits_of(v)}); };
-        general.push_back(with_note(kept_by(slider("brightness", word("BRIGHTNESS", "Brightness"), 0, 100, int(std::lround(before * 100)), 50,
+        general.push_back(unless(kept_by(slider("brightness", word("BRIGHTNESS", "Brightness"), 0, 100, int(std::lround(before * 100)), 50,
                                                    [show](int v) { show(float(v) / 100.0f); }),
                                             [](int v) { set_game(fn.set_brightness, bits_of(float(v) / 100.0f)); }, [show, before] { show(before); }),
-                                    g_in_level ? "" : "Can only be changed while playing", g_in_level));
+                                    !g_in_level, "Can only be changed while playing."));
     }
     general.push_back(kept_by(choice("subtitles", word("SUBTITLES", "Subtitles"), no_yes, get_bool(fn.subtitles), 1, {}),
                               [](int v) { set_game(fn.set_subtitles, u32(v)); }));
@@ -366,8 +416,7 @@ void build_rows() {
             update_native_only();
         });
         renderer.keys = {"renderer"};
-        graphics.push_back(render::available() ? std::move(renderer)
-                                               : with_note(std::move(renderer), "The Native renderer does not work with this graphics driver", false));
+        graphics.push_back(unless(std::move(renderer), !render::available(), "The Native renderer does not work with this graphics driver."));
         std::vector<std::string> samples;
         for (int n : kSamples)
             if (n <= hle::max_msaa()) samples.push_back(n ? std::to_string(n) + "x" : "Off");
@@ -392,7 +441,7 @@ void build_rows() {
         Item fps = choice("fps_limit", "Frame Rate Limit", names, int(at - limits.begin()), 1, [limits](int v) { settings::set_int("fps_limit", limits[std::size_t(v)]); });
         fps.keys = {"fps_limit"};
         graphics.push_back(std::move(fps));
-        graphics.push_back(with_note(number("texture_packs", "Texture Packs", no_yes, 1), "Restart required"));
+        graphics.push_back(number("texture_packs", "Texture Packs", no_yes, 1));
 
         graphics.push_back(heading("Native renderer"));
         std::vector<std::string> filters = {"Off"};
@@ -468,7 +517,10 @@ void build_rows() {
     for (auto& [name, items] : {std::pair<const char*, std::vector<Item>*>{"General", &general}, {"Audio", &audio}, {"Graphics", &graphics},
                                 {"Controls", &controls}, {"Controller", &controller}}) {
         options::Tab tab{name, {}};
-        for (Item& i : *items) tab.rows.push_back(i.row);
+        for (Item& i : *items) {
+            i.row.about = about(i.row);
+            tab.rows.push_back(i.row);
+        }
         g_screen.model.tabs.push_back(std::move(tab));
         std::move(items->begin(), items->end(), std::back_inserter(g_items));
     }
@@ -687,7 +739,7 @@ std::vector<Part> parts() {
         for (int i = 0; i < m.prompt_count(); i++) add("ANSWER_" + std::to_string(i), prompt_button(l, i, m.prompt_count()), true, 0, m.prompt_choice() == i);
         return out;
     }
-    for (std::size_t i = 0; i < l.tabs.size(); i++) add("TAB_" + std::to_string(i), l.tabs[i], true, int(i) == m.tab(), false);
+    for (std::size_t i = 0; i < l.tabs.size(); i++) add("TAB_" + std::to_string(i), l.tabs[i], true, int(i) == m.tab(), m.focused_tab() == int(i));
     const char* names[] = {"BACK", "RESET", "APPLY"};
     for (int i = 0; i < options::kButtons; i++) add(names[i], l.buttons[std::size_t(i)], true, 0, m.focused_button() == i);
     for (int i = 0; i < int(m.current().rows.size()); i++) {

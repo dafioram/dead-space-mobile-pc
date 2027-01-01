@@ -28,7 +28,8 @@ struct Row {
     int original = 0;                  // when the screen was opened
     int standard = 0;                  // what Reset sets
     bool enabled = true;
-    std::string note;                  // shown while highlighted: why it is greyed out, or what to know about it
+    std::string about;                 // what it does, shown while highlighted
+    std::string note;                  // shown before that: why it is greyed out
 
     bool selectable() const { return kind != Kind::heading; }
     bool changed() const { return selectable() && value != original; }
@@ -142,7 +143,7 @@ public:
             for (Row& r : t.rows) r.original = r.value;
         state_.assign(tabs.size(), {});
         for (std::size_t i = 0; i < tabs.size(); i++) state_[i].row = next_row(int(i), -1, 1);
-        tab_ = 0;
+        tab_ = header_ = 0;
         button_ = -1;
         prompt_ = Prompt::none;
     }
@@ -150,7 +151,10 @@ public:
     int tab() const { return tab_; }
     Tab& current() { return tabs[std::size_t(tab_)]; }
     const Tab& current() const { return tabs[std::size_t(tab_)]; }
-    int focused_row() const { return button_ < 0 ? state_[std::size_t(tab_)].row : -1; }
+    // One of these is highlighted. A tab is when the player comes to it from the rows, or the mouse is on it; then it need not
+    // be the one that is open.
+    int focused_tab() const { return header_; }
+    int focused_row() const { return button_ < 0 && header_ < 0 ? state_[std::size_t(tab_)].row : -1; }
     int focused_button() const { return button_; }
     Prompt prompt() const { return prompt_; }
     int prompt_choice() const { return prompt_choice_; }
@@ -181,6 +185,7 @@ public:
         case Command::left:
         case Command::right: {
             const int dir = c == Command::right ? 1 : -1;
+            if (header_ >= 0) return press(dir > 0 ? Command::next_tab : Command::previous_tab, l);
             if (button_ >= 0) {
                 const int b = std::clamp(button_ + dir, 0, int(kButtons) - 1);
                 return std::exchange(button_, b) == b ? Effect{} : Effect{Effect::moved};
@@ -190,6 +195,7 @@ public:
             return set(*r, r->kind == Kind::slider ? step(*r, dir) : std::clamp(r->value + dir, 0, int(r->choices.size()) - 1));
         }
         case Command::confirm:
+            if (header_ >= 0) return header_ == tab_ ? move(1, l) : select_tab(header_);
             if (button_ >= 0) return press_button(button_);
             return activate(row());
         }
@@ -231,7 +237,12 @@ public:
         case Hit::less:
         case Hit::more:
         case Hit::track: return focus_row(h.index);
-        case Hit::button: return std::exchange(button_, h.index) == h.index ? Effect{} : Effect{Effect::moved};
+        case Hit::tab:
+            button_ = -1;
+            return std::exchange(header_, h.index) == h.index ? Effect{} : Effect{Effect::moved};
+        case Hit::button:
+            header_ = -1;
+            return std::exchange(button_, h.index) == h.index ? Effect{} : Effect{Effect::moved};
         case Hit::prompt_button: return std::exchange(prompt_choice_, h.index) == h.index ? Effect{} : Effect{Effect::moved};
         default: return {};
         }
@@ -325,8 +336,8 @@ private:
         return -1;
     }
     Effect focus_row(int index) {
-        const bool same = button_ < 0 && state_[std::size_t(tab_)].row == index;
-        button_ = -1;
+        const bool same = focused_row() == index;
+        button_ = header_ = -1;
         state_[std::size_t(tab_)].row = index;
         return same ? Effect{} : Effect{Effect::moved};
     }
@@ -334,24 +345,32 @@ private:
         if (index == tab_ || index < 0 || index >= int(tabs.size())) return {};
         tab_ = index;
         button_ = -1;
+        if (header_ >= 0) header_ = index;
         return {Effect::moved};
     }
+    // Up and down: the tabs, the rows, the buttons.
     Effect move(int dir, const Layout& l) {
-        if (button_ >= 0) {
+        int next;
+        if (header_ >= 0) {
+            if (dir < 0) return {};
+            next = next_row(tab_, -1, 1);
+        } else if (button_ >= 0) {
             if (dir > 0) return {};
-            const int last = next_row(tab_, int(current().rows.size()), -1);
-            if (last < 0) return {};
-            focus_row(last);
+            next = next_row(tab_, int(current().rows.size()), -1);
         } else {
-            const int next = next_row(tab_, state_[std::size_t(tab_)].row, dir);
-            if (next < 0 && dir < 0) {
-                scroll_to(l, 0);
-                return {};
-            }
-            if (next < 0) button_ = kApply;
-            else focus_row(next);
+            next = next_row(tab_, state_[std::size_t(tab_)].row, dir);
         }
-        reveal(l);
+        if (next >= 0) {
+            focus_row(next);
+            reveal(l);
+        } else if (dir > 0) {
+            header_ = -1;
+            button_ = kApply;
+        } else {
+            scroll_to(l, 0);
+            button_ = -1;
+            header_ = tab_;
+        }
         return {Effect::moved};
     }
 
@@ -411,7 +430,7 @@ private:
     static int prompt_count_of(Prompt p) { return p == Prompt::keep ? 3 : 2; }
 
     std::vector<TabState> state_;
-    int tab_ = 0, button_ = -1;
+    int tab_ = 0, header_ = -1, button_ = -1;
     Prompt prompt_ = Prompt::none;
     int prompt_choice_ = 0;
 };

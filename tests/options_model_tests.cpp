@@ -37,6 +37,8 @@ Row slider(std::string id, int min, int max, int value, int standard) {
 }
 Row binding(std::string id, int code) { return make(std::move(id), Kind::binding, code, code); }
 
+const Layout kHd = layout_for(1280, 720, 3);
+
 Model sample() {
     Model m;
     m.tabs = {{"A", {choice("yes", 2, 0), slider("loud", 0, 100, 75, 50), choice("grey", 3, 1)}},
@@ -45,10 +47,9 @@ Model sample() {
     m.tabs[0].rows[2].enabled = false;
     for (int i = 0; i < 19; i++) m.tabs[1].rows.push_back(binding("key" + std::to_string(i), 10 + i));
     m.open();
+    m.press(Command::down, kHd);  // from the tabs to the first row
     return m;
 }
-
-const Layout kHd = layout_for(1280, 720, 3);
 
 void test_layout_on_every_screen() {
     for (const auto& [w, h] : {std::pair{1280, 1024}, {1024, 768}, {640, 480}, {1280, 720}, {1280, 800}, {1920, 1080}, {2560, 1080},
@@ -81,8 +82,7 @@ void test_layout_on_every_screen() {
 
 void test_moving_and_changing() {
     Model m = sample();
-    require(m.focused_row() == 0 && m.focused_button() < 0, "starts on the first row");
-    require(m.press(Command::up, kHd).kind == Effect::none && m.focused_row() == 0, "and cannot go above it");
+    require(m.focused_row() == 0 && m.focused_button() < 0 && m.focused_tab() < 0, "down from the tabs is the first row");
     Effect e = m.press(Command::right, kHd);
     require(e.kind == Effect::changed && e.row->id == "yes" && e.row->value == 1, "right changes the value");
     require(m.press(Command::right, kHd).kind == Effect::none, "and stops at the last one");
@@ -124,7 +124,45 @@ void test_tabs() {
     require(m.focused_row() == -1 && m.press(Command::right, kHd).kind == Effect::none && m.press(Command::confirm, kHd).kind == Effect::none,
             "an empty tab does no harm");
     m.press(Command::down, kHd);
-    require(m.focused_button() == kApply && m.press(Command::up, kHd).kind == Effect::none, "and its buttons can be reached");
+    require(m.focused_button() == kApply, "and its buttons can be reached");
+    m.press(Command::up, kHd);
+    require(m.focused_tab() == 2 && m.focused_button() < 0, "and left again, to the tabs");
+}
+
+void test_highlighted_tab() {
+    Model m = sample();
+    m.open();
+    require(m.focused_tab() == 0 && m.focused_row() < 0 && m.focused_button() < 0, "starts on the first tab");
+    require(m.press(Command::up, kHd).kind == Effect::none && m.focused_tab() == 0, "nothing is above it");
+    require(m.press(Command::right, kHd).kind == Effect::moved && m.tab() == 1 && m.focused_tab() == 1, "right opens the next one");
+    require(m.press(Command::left, kHd).kind == Effect::moved && m.tab() == 0 && m.focused_tab() == 0, "left the one before");
+    require(m.press(Command::next_tab, kHd).kind == Effect::moved && m.focused_tab() == 1, "the keys for turning pages stay on the tabs");
+    require(!m.dirty(), "and no value has changed");
+    require(m.press(Command::confirm, kHd).kind == Effect::moved && m.focused_row() == 1 && m.focused_tab() < 0, "confirm goes to its first row");
+    for (int i = 0; i < 12; i++) m.press(Command::down, kHd);
+    require(m.scroll(kHd) > 0, "(scrolled down)");
+    for (int i = 0; i < 13; i++) m.press(Command::up, kHd);
+    require(m.focused_tab() == 1 && m.scroll(kHd) == 0, "up from the first row is the tab, with the top of the list");
+    m.press(Command::down, kHd);
+    m.press(Command::next_tab, kHd);
+    require(m.tab() == 2 && m.focused_tab() < 0, "turning the page from a row does not go to the tabs");
+    // The mouse highlights a tab before it is opened.
+    const auto over = [&](const Rect& r) { return m.hit(kHd, r.x + r.w * 0.5f, r.y + r.h * 0.5f); };
+    require(m.hover(over(kHd.tabs[0])).kind == Effect::moved && m.focused_tab() == 0 && m.tab() == 2, "the mouse highlights a tab");
+    require(m.hover(over(kHd.tabs[0])).kind == Effect::none, "once");
+    require(m.press(Command::confirm, kHd).kind == Effect::moved && m.tab() == 0 && m.focused_tab() == 0, "confirm opens it");
+    m.hover(over(kHd.buttons[kReset]));
+    require(m.focused_button() == kReset && m.focused_tab() < 0, "a button takes the highlight");
+    m.hover(over(kHd.tabs[1]));
+    require(m.focused_button() < 0 && m.focused_tab() == 1, "and gives it back");
+    m.hover(over(m.row_rect(kHd, 1)));
+    require(m.focused_row() == 1 && m.focused_tab() < 0, "a row too");
+    m.press(Command::right, kHd);
+    m.hover(over(kHd.tabs[1]));
+    m.press(Command::back, kHd);
+    require(m.prompt() == Model::Prompt::keep, "Back asks from the tabs as well");
+    m.press(Command::back, kHd);
+    require(m.focused_tab() == 1, "and Cancel returns to them");
 }
 
 void test_scrolling() {
@@ -238,6 +276,7 @@ int main() {
         test_layout_on_every_screen();
         test_moving_and_changing();
         test_tabs();
+        test_highlighted_tab();
         test_scrolling();
         test_closing_asks();
         test_reset();

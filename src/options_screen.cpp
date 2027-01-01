@@ -99,10 +99,9 @@ void Screen::event(const SDL_Event& e, float x, float y) {
 // Text that is never wider than its place: smaller first, then cut.
 void Screen::fitted(float x, float y, float size, const std::string& text, float width, Color color, Align align) {
     float w = painter.text_width(size, text);
-    if (w > width) {
-        size = std::max(size * 0.7f, size * width / w);
-        w = painter.text_width(size, text);
-    }
+    // (Letters have whole widths, so the text does not shrink exactly as its size does.)
+    for (const float smallest = size * 0.7f; w > width && size > smallest; w = painter.text_width(size, text))
+        size = std::max(smallest, std::min(size * width / w, size * 0.98f));
     if (w <= width) return painter.text(x, y, size, text, color, align);
     std::string cut_text = text;
     while (!cut_text.empty() && painter.text_width(size, cut_text + "...") > width) {
@@ -173,6 +172,22 @@ void Screen::draw_row(int index, const Rect& r) {
     }
 }
 
+// What the highlighted row or button does; on the tabs, how to get around.
+std::string Screen::hint() const {
+    if (capturing) return (pad ? texts.pad_start : "Esc") + ": " + texts.cancel;
+    if (const int button = model.focused_button(); button >= 0)
+        return button == kBack ? texts.about_back : button == kReset ? texts.about_reset : texts.about_apply;
+    if (const int focused = model.focused_row(); focused >= 0) {
+        const Row& row = model.current().rows[std::size_t(focused)];
+        std::string text = row.note.empty() || row.about.empty() ? row.note + row.about : row.note + " " + row.about;
+        if (const std::size_t at = text.find('%'); at != std::string::npos) text.replace(at, 1, pad ? texts.pad_a : "Enter");
+        return text;
+    }
+    if (pad) return "Left / Right: change    " + texts.pad_lb + " / " + texts.pad_rb + ": page    " + texts.pad_x + ": " + texts.apply + "    " +
+                    texts.pad_b + ": " + texts.back;
+    return "Left / Right: change    Tab: page    Esc: " + texts.back;
+}
+
 void Screen::draw(int width, int height) {
     layout_ = layout_for(float(width), float(height), int(model.tabs.size()));
     const Layout& l = layout_;
@@ -190,12 +205,13 @@ void Screen::draw(int width, int height) {
 
     painter.text(l.title.x + 14.0f * u, l.title.y + 30.0f * u, 30.0f * u, "// " + texts.title, kBright);
     for (std::size_t i = 0; i < l.tabs.size(); i++) {
-        const bool active = int(i) == model.tab();
+        const bool active = int(i) == model.tab(), focused = model.focused_tab() == int(i) && model.prompt() == Model::Prompt::none;
         const auto shape = cut(l.tabs[i], 9.0f * u);
         painter.polygon(shape, active ? kTabActive : kTab, active ? kTabActive.faded(0.65f) : kTab.faded(0.6f));
-        painter.outline(shape, 1.5f * u, active ? kBright : kDim);
+        if (focused) painter.polygon(shape, kLit, kLit.faded(0.8f));
+        painter.outline(shape, (focused ? 2.5f : 1.5f) * u, active || focused ? kBright : kDim);
         fitted(l.tabs[i].x + l.tabs[i].w * 0.5f, l.tabs[i].y + 28.5f * u, 21.0f * u, model.tabs[i].label, l.tabs[i].w - 20.0f * u,
-               active ? kBright : kSoft, Align::center);
+               active || focused ? kBright : kSoft, Align::center);
     }
 
     painter.clip(l.list.x, l.list.y, l.list.w, l.list.h);
@@ -209,17 +225,7 @@ void Screen::draw(int width, int height) {
         painter.rect(thumb.x, thumb.y, thumb.w, thumb.h, held_bar_ ? kBright : kFill);
     }
 
-    std::string hint;
-    const int focused = model.focused_row();
-    if (focused >= 0) hint = model.current().rows[std::size_t(focused)].note;
-    if (hint.empty()) {
-        const bool keys = focused >= 0 && model.current().rows[std::size_t(focused)].kind == Kind::binding;
-        if (pad) hint = (keys ? texts.pad_a : "Left / Right") + ": change    " + texts.pad_lb + " / " + texts.pad_rb + ": page    " + texts.pad_x +
-                        ": " + texts.apply + "    " + texts.pad_b + ": " + texts.back;
-        else hint = std::string(keys ? "Enter" : "Left / Right") + ": change    Tab: page    Esc: " + texts.back;
-    }
-    if (capturing) hint = (pad ? texts.pad_start : "Esc") + ": " + texts.cancel;
-    fitted(l.hint.x + 14.0f * u, l.hint.y + 21.0f * u, 17.0f * u, hint, l.hint.w - 28.0f * u, kSoft);
+    fitted(l.hint.x + 14.0f * u, l.hint.y + 21.0f * u, 17.0f * u, hint(), l.hint.w - 28.0f * u, kSoft);
 
     const std::string* labels[] = {&texts.back, &texts.reset, &texts.apply};
     for (int i = 0; i < kButtons; i++)
