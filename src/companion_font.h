@@ -1,7 +1,8 @@
-// Reads a TrueType font and draws its characters as coverage bitmaps, for the companion window. It uses the
-// game's own font from the player's files, so nothing needs to be shipped. No hinting or kerning.
+// Reads a TrueType or OpenType font and draws its characters as coverage bitmaps, for the port's own windows and menus. It
+// uses the game's own fonts from the player's files, so nothing needs to be shipped. No hinting or kerning.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -16,7 +17,7 @@ struct GlyphBitmap {
 
 class Font {
 public:
-    // False if this is not a usable TrueType font; the object then has no characters.
+    // False if this is not a usable font; the object then has no characters.
     bool load(std::vector<std::uint8_t> file);
     bool loaded() const { return units_per_em_ > 0; }
     bool has(char32_t c) const { return glyph_index(c) != 0; }
@@ -39,6 +40,23 @@ private:
     Table table(const char* tag) const;
     int glyph_index(char32_t c) const;
     void outline(int glyph, float scale, int depth, std::vector<Segment>& out) const;
+
+    // Outlines in a 'CFF ' table: companion_font_cff.cpp.
+    struct Index {  // a list of byte strings
+        int count = 0, offset_size = 0;
+        std::size_t offsets = 0, data = 0, end = 0;
+    };
+    Index cff_index(std::size_t at) const;
+    std::size_t cff_offset(const Index& index, int i) const;
+    Table cff_item(const Index& index, int i) const;
+    bool cff_entry(Table dict, int wanted, std::array<int, 2>& out) const;
+    Index cff_local_subrs(Table dict) const;
+    bool load_cff(Table table);
+    std::size_t cff_set_of(int glyph) const;
+    void outline_cff(int glyph, float scale, std::vector<Segment>& out) const;
+    std::size_t cff_ = 0, cff_select_ = 0;
+    Index cff_glyphs_, cff_global_;
+    std::vector<Index> cff_local_;
 
     std::vector<std::uint8_t> data_;
     Table glyf_, loca_, hmtx_;

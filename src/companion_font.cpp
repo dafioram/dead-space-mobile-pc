@@ -74,7 +74,12 @@ bool Font::load(std::vector<std::uint8_t> file) {
     glyf_ = table("glyf");
     loca_ = table("loca");
     hmtx_ = table("hmtx");
-    if (head.size < 54 || maxp.size < 6 || hhea.size < 36 || !glyf_.size || !loca_.size || !hmtx_.size) return false;
+    if (head.size < 54 || maxp.size < 6 || hhea.size < 36 || !hmtx_.size) return false;
+    if (const Table cff = table("CFF "); cff.size) {
+        if (!load_cff(cff)) return false;
+    } else if (!glyf_.size || !loca_.size) {
+        return false;
+    }
     for (int i = 0; i < u16(cmap.offset + 2) && !cmap_; ++i) {
         const std::size_t record = cmap.offset + 4 + 8 * std::size_t(i), sub = cmap.offset + u32(record + 4);
         const int platform = u16(record), encoding = u16(record + 2);
@@ -208,7 +213,8 @@ GlyphBitmap Font::render(char32_t c, float em_px) const {
     GlyphBitmap bitmap;
     if (!loaded() || em_px <= 0.0f) return bitmap;
     std::vector<Segment> contours;
-    outline(glyph_index(c), em_px / float(units_per_em_), 0, contours);
+    if (cff_) outline_cff(glyph_index(c), em_px / float(units_per_em_), contours);
+    else outline(glyph_index(c), em_px / float(units_per_em_), 0, contours);
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
     for (const Segment& s : contours) {
         for (const Point& p : s) {
