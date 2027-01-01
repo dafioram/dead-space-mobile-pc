@@ -325,6 +325,11 @@ target_include_directories(companion_tests PRIVATE ../src)
 add_test(NAME companion COMMAND companion_tests)
 set_tests_properties(companion PROPERTIES TIMEOUT 60)
 
+add_executable(options_model_tests options_model_tests.cpp)
+target_include_directories(options_model_tests PRIVATE ../src)
+add_test(NAME options_model COMMAND options_model_tests)
+set_tests_properties(options_model PROPERTIES TIMEOUT 60)
+
 add_executable(high_fps_physics_tests high_fps_physics_tests.cpp)
 target_include_directories(high_fps_physics_tests PRIVATE ../src)
 add_test(NAME high_fps_physics COMMAND high_fps_physics_tests)
