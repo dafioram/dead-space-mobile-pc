@@ -25,6 +25,7 @@
 #include "render/native.h"
 #include "sbin.h"
 #include "settings.h"
+#include "survival_mode.h"
 
 namespace native_options {
 namespace {
@@ -219,6 +220,8 @@ constexpr About kAbout[] = {
     {"tutorials", "Shows hints about the controls and your equipment while you play."},
     {"auto_reload", "Refills a partly used clip when you stand still without aiming. An empty one always reloads when you shoot."},
     {"show_fps", "Shows how many frames are drawn per second."},
+    {"survival_show_stats", "Shows wave, kills, score and Credits in one line during Survival, and announces each wave."},
+    {"companion_rotate", "Turns the map so that the way you face is up. The view of the whole level never turns."},
     {"companion_enemies", "Shows enemies on the map in Story. Survival always shows them."},
     {"sfx_volume", "Volume of weapons, monsters, machines and menus."},
     {"voice_volume", "Volume of dialogue and suit announcements."},
@@ -323,10 +326,11 @@ bool is_one_of(const std::string& id, std::initializer_list<const char*> names) 
 }
 void update_greyed() {
     g_companion_open = companion::is_open();
-    if (Row* r = row("companion_enemies")) {
-        r->enabled = g_companion_open;
-        r->note = g_companion_open ? "" : "Only with the companion window (--companion).";
-    }
+    for (const char* id : {"companion_rotate", "companion_enemies"})
+        if (Row* r = row(id)) {
+            r->enabled = g_companion_open;
+            r->note = g_companion_open ? "" : "Only with the companion window (--companion).";
+        }
     const Row* lights = row("dynamic_lights");
     for (options::Tab& t : g_screen.model.tabs)
         for (Row& r : t.rows) {
@@ -413,7 +417,11 @@ void build_rows() {
     general.push_back(kept_by(choice("auto_reload", word("AUTO_RELOAD", "Auto Reload"), no_yes, get_bool(fn.reload), 0, {}),
                               [](int v) { set_game(fn.set_reload, u32(v)); }));
     general.push_back(number("show_fps", "Show FPS", no_yes, 0));
+    general.push_back(unless(number("survival_show_stats", "Survival Stats", no_yes, 0), !survival::available(), "Survival needs the files of the iPad version."));
     general.push_back(heading("Companion window"));
+    Item turning = number("companion_rotate", "Turn Map With You", no_yes, 0);
+    turning.show = [set = turning.show](int v) { set(v), companion::turn_map(v != 0); };
+    general.push_back(std::move(turning));
     Item enemies = number("companion_enemies", "Show Enemies in Story", no_yes, 0);
     enemies.show = [set = enemies.show](int v) { set(v), companion::show_story_enemies(v != 0); };
     general.push_back(std::move(enemies));
