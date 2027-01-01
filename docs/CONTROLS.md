@@ -46,7 +46,8 @@ out, with the reason in the same place.
 | Scroll | follows the highlight | follows the highlight | wheel, or the bar on the right |
 
 - **General**: **Language** (title screen only), **Brightness** (while playing only), **Subtitles**, **Tutorials**,
-  **Auto Reload** and **Show FPS** (off by default).
+  **Auto Reload** and **Show FPS** (off by default), and for the [companion window](COMPANION_WINDOW.md) **Show Enemies in
+  Story** (default No).
 - **Audio**: **Sound FX**, **Voices**, **Music** and **Headphone 3D** (default No; see
   [AUDIO_SUBTITLES.md](AUDIO_SUBTITLES.md#settings-and-options)).
 - **Graphics**: **Renderer** (Legacy / Native), **Anti-Aliasing** (MSAA Off/2x/4x/8x), **V-Sync** (on by default; caps to

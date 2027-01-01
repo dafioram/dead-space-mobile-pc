@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "companion.h"
 #include "cpu.h"
 #include "elf_loader.h"
 #include "guest_util.h"
@@ -204,6 +205,7 @@ bool g_available = false, g_open = false, g_in_level = false;
 bool g_wanted = false;      // Options was chosen: opens after this frame
 u32 g_title_layer = 0;
 bool g_bindings_touched = false;
+bool g_companion_open = false;  // when the rows were last greyed out
 input::PadFamily g_pad_family = input::PadFamily::xbox;
 
 // What the rows do, for the line at the bottom. In English only, as the names of the port's own rows are.
@@ -217,6 +219,7 @@ constexpr About kAbout[] = {
     {"tutorials", "Shows hints about the controls and your equipment while you play."},
     {"auto_reload", "Refills a partly used clip when you stand still without aiming. An empty one always reloads when you shoot."},
     {"show_fps", "Shows how many frames are drawn per second."},
+    {"companion_enemies", "Shows enemies on the map in Story. Survival always shows them."},
     {"sfx_volume", "Volume of weapons, monsters, machines and menus."},
     {"voice_volume", "Volume of dialogue and suit announcements."},
     {"music_volume", "Volume of the music."},
@@ -319,6 +322,11 @@ bool is_one_of(const std::string& id, std::initializer_list<const char*> names) 
     return std::any_of(names.begin(), names.end(), [&](const char* name) { return id == name; });
 }
 void update_greyed() {
+    g_companion_open = companion::is_open();
+    if (Row* r = row("companion_enemies")) {
+        r->enabled = g_companion_open;
+        r->note = g_companion_open ? "" : "Only with the companion window (--companion).";
+    }
     const Row* lights = row("dynamic_lights");
     for (options::Tab& t : g_screen.model.tabs)
         for (Row& r : t.rows) {
@@ -405,6 +413,10 @@ void build_rows() {
     general.push_back(kept_by(choice("auto_reload", word("AUTO_RELOAD", "Auto Reload"), no_yes, get_bool(fn.reload), 0, {}),
                               [](int v) { set_game(fn.set_reload, u32(v)); }));
     general.push_back(number("show_fps", "Show FPS", no_yes, 0));
+    general.push_back(heading("Companion window"));
+    Item enemies = number("companion_enemies", "Show Enemies in Story", no_yes, 0);
+    enemies.show = [set = enemies.show](int v) { set(v), companion::show_story_enemies(v != 0); };
+    general.push_back(std::move(enemies));
 
     // ---- Audio
     {
@@ -746,6 +758,7 @@ void draw(int width, int height) {
         name_pad_buttons();
         show_bindings();
     }
+    if (companion::is_open() != g_companion_open) update_greyed();  // (closed in the meantime)
     g_screen.pad = input::using_pad();
     g_screen.texts.press_key = g_screen.capturing && !input::waiting_for_key() ? "Press a button..." : "Press a key...";
     g_screen.draw(width, height);

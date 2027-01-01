@@ -21,6 +21,8 @@ bool event(const SDL_Event& e);
 void frame();
 
 void set_choice(const Choice& choice);  // applied at the next frame()
+bool is_open();
+void show_story_enemies(bool on);  // on the Story map, at once; the setting itself is companion_enemies
 bool has_focus();
 // The RIG button: the map close up or the whole level. False if the player cannot see the companion, or it has no map.
 bool switch_zoom();
