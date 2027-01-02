@@ -30,6 +30,8 @@
 #include "settings.h"
 #include "temporary_profile.h"
 #include "save_io.h"
+#include "save_warning.h"
+#include "startup_problem.h"
 #include "save_lifecycle.h"
 #include "texpack.h"
 #include "cpu.h"
@@ -144,10 +146,27 @@ void save_screenshot(const std::string& path, int w, int h) {
     for (int y = 0; y < h; y++) std::memcpy(&flipped[size_t(y) * w * 4], &px[size_t(h - 1 - y) * w * 4], size_t(w) * 4);
     SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(flipped.data(), w, h, 32, w * 4, SDL_PIXELFORMAT_ABGR8888);
     if (s) {
-        SDL_SaveBMP(s, path.c_str());
+        const bool saved = SDL_SaveBMP(s, path.c_str()) == 0;
         SDL_FreeSurface(s);
-        LOGI("screenshot %s", path.c_str());
+        if (saved) LOGI("screenshot %s", path.c_str());
+        else LOGW("screenshot %s could not be written: %s", path.c_str(), SDL_GetError());
     }
+}
+
+// At the top of the screen, for some seconds after a save or the settings could not be written.
+void draw_save_warning() {
+    static u64 last = SDL_GetPerformanceCounter();
+    const u64 now = SDL_GetPerformanceCounter();
+    const auto warning = save_warning::frame(double(now - last) / double(SDL_GetPerformanceFrequency()));
+    last = now;
+    if (!warning) return;
+    const float px = hle::overlay_pixel(g_config.screen_h);
+    const float title_w = float(std::strlen(warning->title)) * 6 * px, reason_w = float(warning->reason.size()) * 6 * px;
+    const float w = std::max(title_w, reason_w), x = (g_config.screen_w - w) * 0.5f;
+    const float y = std::round(g_config.screen_h * 0.19f);  // below the "Achievement unlocked" box
+    hle::overlay_rect(x - 5 * px, y - 5 * px, w + 10 * px, 29 * px, 0x000000d0u);
+    hle::overlay_text((g_config.screen_w - title_w) * 0.5f, y, px, warning->title, 0xff7050ffu);
+    hle::overlay_text((g_config.screen_w - reason_w) * 0.5f, y + 12 * px, px, warning->reason.c_str(), 0xffffffffu);
 }
 
 // The game's current frame as 8-bit RGB rows (top row first), scaled down by `div` (box filter).
@@ -442,21 +461,32 @@ int main(int argc, char** argv) {
                                        .game_dir_given = !game_dir.empty(),
                                        .assets_given = !assets.empty()})) {
     case drop_in::Result::ok: break;
-    case drop_in::Result::apk_failed:
+    case drop_in::Result::apk_failed: {
+        const std::string advice = startup_problem::folder_advice(gamedata + "/..");
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
-                                 ("Could not import the APK: " + apk::last_error() +
-                                  ".\n\nExisting game data was not overwritten.\nUse a fresh --game-dir for another APK.\nSee deadspace.log.").c_str(), nullptr);
+                                 ("Could not import the APK: " + apk::last_error() + "." +
+                                  (advice.empty() ? "\n\nExisting game data was not overwritten.\nUse a fresh --game-dir for another APK." : advice) +
+                                  startup_problem::see_log(logging::file_is_open())).c_str(), nullptr);
         return 1;
-    case drop_in::Result::ipa_failed:
+    }
+    case drop_in::Result::ipa_failed: {
+        const std::string advice = startup_problem::folder_advice(gamedata);
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
-                                 "Could not import the IPA. Existing iOS assets were not overwritten.\nUse a fresh --game-dir for another IPA.\nSee deadspace.log.", nullptr);
+                                 ("Could not import the IPA: " + apk::last_error() + "." +
+                                  (advice.empty() ? "\n\nExisting iOS assets were not overwritten.\nUse a fresh --game-dir for another IPA." : advice) +
+                                  startup_problem::see_log(logging::file_is_open())).c_str(), nullptr);
         return 1;
-    case drop_in::Result::drop_in_ipa_failed:
+    }
+    case drop_in::Result::drop_in_ipa_failed: {
         LOGW("could not import the optional .ipa next to the executable; starting without iOS/iPad assets");
+        const std::string advice = startup_problem::folder_advice(gamedata);
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Dead Space",
-                                 "Could not import the IPA next to the game, so it starts without Survival Mode and the iPad HD assets.\n"
-                                 "Remove or replace the .ipa file to stop seeing this message.\nSee deadspace.log.", nullptr);
+                                 ("Could not import the IPA next to the game: " + apk::last_error() +
+                                  ".\n\nThe game starts without Survival Mode and the iPad HD assets." +
+                                  (advice.empty() ? "\nRemove or replace the .ipa file to stop seeing this message." : advice) +
+                                  startup_problem::see_log(logging::file_is_open())).c_str(), nullptr);
         break;
+    }
     }
     {  // (left by the importer when the APK was an unmodified one; --atc-textures forces it)
         std::error_code ec;
@@ -542,7 +572,11 @@ int main(int argc, char** argv) {
     logging::set_path_roots(base, data);
     if (!profile_lock.acquire(save_io::utf8_path(data))) {
         LOGE("[save-io] refusing concurrent/unwritable profile startup; existing saves are untouched");
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space", "Cannot acquire exclusive access to userdata. Close another game instance or check directory permissions. See deadspace.log.", nullptr);
+        const std::string why = profile_lock.in_use()
+            ? "The saves are in use by another copy of the game. Close it, then start the game again."
+            : "The save folder cannot be used." + startup_problem::folder_advice(data);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
+                                 (why + startup_problem::see_log(logging::file_is_open())).c_str(), nullptr);
         return 1;
     }
     save_io::set_profile_root(save_io::utf8_path(data));
@@ -705,7 +739,8 @@ int main(int argc, char** argv) {
     } else if (kCoreProfile) {
         LOGE("OpenGL Core Profile shader renderer failed to initialize; cannot continue");
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dead Space",
-                                 "OpenGL 4.1 Core Profile renderer failed to initialize. See deadspace.log.", win);
+                                 ("OpenGL 4.1 Core Profile renderer failed to initialize." +
+                                  startup_problem::see_log(logging::file_is_open())).c_str(), win);
         return 1;
     } else {
         LOGW("native renderer unavailable; using the legacy path");
@@ -1030,6 +1065,7 @@ int main(int argc, char** argv) {
             }
         }
         survival::draw(g_config.screen_w, g_config.screen_h);
+        draw_save_warning();
         console::draw(g_config.screen_w, g_config.screen_h);
         menu_nav::frame(input::controls_active());
         hle::overlay_draw();  // debug overlays queued during the game frame
@@ -1037,8 +1073,10 @@ int main(int argc, char** argv) {
         for (u64 f : shot_frames)
             if (f == frames) {
                 std::string dir = shot_dir.empty() ? base + "shots" : shot_dir;
-                fs::create_directories(host_file::path(dir));
-                save_screenshot(dir + "/frame_" + std::to_string(frames) + ".bmp", g_config.screen_w, g_config.screen_h);
+                std::error_code ec;
+                fs::create_directories(host_file::path(dir), ec);
+                if (ec) LOGW("screenshot folder %s could not be created: %s", dir.c_str(), ec.message().c_str());
+                else save_screenshot(dir + "/frame_" + std::to_string(frames) + ".bmp", g_config.screen_w, g_config.screen_h);
             }
         patches::frame();
 #ifdef __APPLE__

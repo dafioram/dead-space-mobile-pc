@@ -10,7 +10,7 @@ endif()
 option(DEADSPACE_BUILD_APP "Build the game port (requires SDL2, OpenGL and Dynarmic)" ON)
 include(CTest)
 
-add_library(profile_io STATIC src/save_io.cpp src/save_validation.cpp)
+add_library(profile_io STATIC src/save_io.cpp src/save_validation.cpp src/save_warning.cpp)
 target_include_directories(profile_io PUBLIC src)
 
 if (BUILD_TESTING)
@@ -46,6 +46,7 @@ add_executable(deadspace
     src/host_diagnostics.cpp
     src/apk.cpp
     src/drop_in_import.cpp
+    src/startup_problem.cpp
     src/profile_folder.cpp
     src/apk_cli.cpp
     src/sha256.cpp

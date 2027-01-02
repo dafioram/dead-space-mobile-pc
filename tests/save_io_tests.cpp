@@ -1,6 +1,8 @@
 #include "save_fixture.h"
 #include "save_io.h"
 #include "save_validation.h"
+#include "save_warning.h"
+#include "startup_problem.h"
 #include "temporary_profile.h"
 #include "settings.h"
 #include <chrono>
@@ -263,6 +265,45 @@ void concurrency_and_protection(const fs::path& root) {
     require(save_io::atomic_text(text,"new")&&read_file(text)==Bytes({'n','e','w'}),"normal preference save blocked after failure");
     no_temporary(root);
 }
+std::string warning(double seconds=0) {
+    auto shown=save_warning::frame(seconds);
+    return shown?std::string(shown->title)+": "+shown->reason:"";
+}
+void player_messages(const fs::path& root) {
+    while(!warning(1).empty()) {}  // from the tests before
+    auto path=root/"07_LevelSave.sb",text=root/"port_settings.ini";auto a=save_fixture::valid(1);
+    require(save(path,a)&&warning().empty(),"successful save warns the player");
+    { Inject injected({.write_error=true});require(!save(path,a),"full disk save reported success"); }
+    require(warning()=="YOUR PROGRESS WAS NOT SAVED: The disk is full.","full disk is not told to the player");
+    { Inject injected({.replace_error=true});require(!save_io::atomic_text(text,"x"),"failed settings commit reported success"); }
+    require(warning().starts_with("YOUR PROGRESS"),"settings warning hides the one about progress");
+    require(save(path,a),"save after a failed one blocked");
+    require(warning()=="YOUR SETTINGS WERE NOT SAVED: The game is not allowed to write to its save folder.","progress warning outlived a good save, or settings warning lost");
+    require(save_io::atomic_text(text,"y")&&warning().empty(),"settings warning outlived a good write");
+    require(!save(path,a,false)&&warning().starts_with("YOUR PROGRESS"),"failed serialization is not told to the player");
+    require(!save(root/"settings.sb",a,false)&&warning().starts_with("YOUR PROGRESS"),"the game's settings hide lost progress");
+    for(int i=0;i<50;i++)require(!warning(60).empty(),"long pauses in drawing used up the warning");
+    while(!warning(0.05).empty()) {}
+    require(!save(root/"settings.sb",a,false)&&warning().starts_with("YOUR SETTINGS"),"the game's settings are called progress");
+    while(!warning(0.05).empty()) {}
+    { Inject injected({.directory_sync_error=true});save(root/"08_LevelSave.sb",a); }  // a new file: no backup is made first
+    require(warning().empty(),"a save that was written warns the player");
+
+    auto missing=root/"not"/"there";
+    require(startup_problem::can_write(save_io::path_utf8(missing))&&!fs::exists(root/"not"),"writable folder refused, or a folder made by the test");
+    require(startup_problem::folder_advice(save_io::path_utf8(root)).empty(),"advice for a writable folder");
+    for(const auto& e:fs::directory_iterator(root))require(!e.path().filename().string().starts_with(".ds-write-test"),"write test left a file");
+#ifndef _WIN32
+    if(::geteuid()!=0) {
+        auto closed=root/"closed";fs::create_directory(closed);fs::permissions(closed,fs::perms::owner_read|fs::perms::owner_exec);
+        require(startup_problem::folder_advice(save_io::path_utf8(closed/"gamedata")).find("closed")!=std::string::npos,"no advice for a protected folder");
+        fs::permissions(closed,fs::perms::owner_all);
+    }
+#endif
+    require(startup_problem::see_log(false).empty()&&!startup_problem::see_log(true).empty(),"message names a log that does not exist");
+    save_io::ProfileLock first,second;
+    require(first.acquire(root)&&!second.acquire(root)&&second.in_use(),"a second copy of the game is not recognised");
+}
 }
 namespace logging {
 bool g_verbose = false;
@@ -302,7 +343,7 @@ int main(int argc,char** argv) {
         auto root=fs::temp_directory_path()/("deadspace-save-io-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         require(fs::create_directory(root),"cannot create unique synthetic test root");
         save_io::set_profile_root(root);
-        validation();successful_saving(root);failure_paths(root);stdio_and_modes(root);concurrency_and_protection(root);
+        validation();successful_saving(root);failure_paths(root);stdio_and_modes(root);concurrency_and_protection(root);player_messages(root);
         require(std::any_of(logs.begin(),logs.end(),[](const std::string& s){return s.find("COMMITTED")!=std::string::npos;}),"successful saves have no commit diagnostic");
         require(std::any_of(logs.begin(),logs.end(),[](const std::string& s){return s.find("FAILED")!=std::string::npos&&s.find("path=")!=std::string::npos;}),"failures lack operation/path diagnostic");
         fs::remove_all(root); // only this test's exclusively-created synthetic root

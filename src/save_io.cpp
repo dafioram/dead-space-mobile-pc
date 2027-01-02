@@ -1,6 +1,7 @@
 #include "save_io.h"
 #include "host_file.h"
 #include "save_validation.h"
+#include "save_warning.h"
 #include "log.h"
 #include "log_path.h"
 #include <algorithm>
@@ -85,6 +86,11 @@ int filesystem_error(const std::error_code& error) {
     return EIO;
 }
 
+void warn_player(const Entry& entry, int error) {
+    const Path name = entry.path.filename();
+    const bool settings = name == "port_settings.ini" || name == "settings.sb";  // the port's and the game's own
+    save_warning::failed(path_utf8(entry.path), settings, error);
+}
 void failure(Entry& entry, const char* operation, int error, uint64_t requested = 0, uint64_t completed = 0) {
     if (!error) error = EIO;
     if (entry.stream) entry.stream_error = true;
@@ -93,6 +99,7 @@ void failure(Entry& entry, const char* operation, int error, uint64_t requested 
     if (entry.transaction) {
         if (auto scope = entry.owner.lock()) scope->failed = true;
         else if (!entry.text && !scopes.empty()) scopes.back()->failed = true;
+        warn_player(entry, error);
     }
     LOGE("[save-io] %s FAILED path=%s errno=%d (%s) requested=%llu completed=%llu prior-final=%s",
          operation, path_text(entry.path).c_str(), error, std::strerror(error),
@@ -400,8 +407,10 @@ bool publish(Entry& entry) {
     stage(Stage::final_replaced);
     if (!sync_directory(entry.path.parent_path())) {
         failure(entry, "directory durability after publication (new final installed; durability uncertain)", errno);
+        save_warning::written(path_utf8(entry.path));  // (some file systems never confirm it: no warning at every save)
         return false;
     }
+    save_warning::written(path_utf8(entry.path));
     LOGI("[save-io] COMMITTED path=%s written=%llu", path_text(entry.path).c_str(), (unsigned long long)entry.written);
     return true;
 }
@@ -611,7 +620,10 @@ bool finish_save(bool serialized) {
     if (!okay) {
         for (auto& entry : scope->opened) {
             std::lock_guard lock(entry->mutex);
-            if (!entry->error) entry->error = EIO;
+            if (!entry->error) {
+                entry->error = EIO;
+                warn_player(*entry, EIO);
+            }
             if (entry->closed) discard(*entry);
         }
         if (!scopes.empty()) scopes.back()->failed = true;
@@ -816,6 +828,7 @@ void describe_library(const Path& path) {
 
 ProfileLock::~ProfileLock() { release(); }
 bool ProfileLock::acquire(const Path& root) {
+    in_use_ = false;
     if (handle_ != -1) { errno = EBUSY; return false; }
     std::error_code ec;
     fs::create_directories(root, ec);
@@ -829,6 +842,7 @@ bool ProfileLock::acquire(const Path& root) {
     OVERLAPPED overlapped{};
     if (!LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &overlapped)) {
         DWORD error = GetLastError(); CloseHandle(handle);
+        in_use_ = error == ERROR_LOCK_VIOLATION || error == ERROR_IO_PENDING;
         LOGE("[save-io] profile already in use or cannot lock path=%s Windows-error=%lu; close other instance or use a separate disposable profile", path_text(path).c_str(), (unsigned long)error);
         return false;
     }
@@ -837,6 +851,7 @@ bool ProfileLock::acquire(const Path& root) {
     int fd = os_open(path, O_RDWR | O_CREAT, 0600);
     if (fd < 0 || ::flock(fd, LOCK_EX | LOCK_NB) < 0) {
         int error = errno; if (fd >= 0) ::close(fd);
+        in_use_ = fd >= 0 && error == EWOULDBLOCK;
         LOGE("[save-io] profile already in use or cannot lock path=%s errno=%d (%s)", path_text(path).c_str(), error, std::strerror(error));
         return false;
     }

@@ -9,6 +9,7 @@ void write(char level, const char* fmt, ...)
     ;
 void open_file(const char* path);
 void close_file();
+bool file_is_open();  // false if the log could not be written
 extern bool g_verbose;
 }  // namespace logging
 

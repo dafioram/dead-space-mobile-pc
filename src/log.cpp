@@ -26,6 +26,10 @@ void close_file() {
     if (g_file) std::fclose(g_file);
     g_file = nullptr;
 }
+bool file_is_open() {
+    std::lock_guard lk(g_lock);
+    return g_file != nullptr;
+}
 
 void write(char level, const char* fmt, ...) {
     using namespace std::chrono;

@@ -48,12 +48,14 @@ void describe_library(const Path& path);
 
 class ProfileLock {
     intptr_t handle_ = -1;
+    bool in_use_ = false;
 public:
     ProfileLock() = default;
     ProfileLock(const ProfileLock&) = delete;
     ProfileLock& operator=(const ProfileLock&) = delete;
     ~ProfileLock();
     bool acquire(const Path& root);
+    bool in_use() const { return in_use_; }  // the last acquire() failed because another copy of the game has it
     void release();
 };
 

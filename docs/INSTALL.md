@@ -171,6 +171,9 @@ portable folder does not migrate an existing profile. Under RecompLauncher they 
   level or `.bak` files from different snapshots.
 - Normal saving uses checked per-file atomic replacement and previous-file `.bak` backups. Backups are
   not a coordinated whole-profile backup and are not restored automatically.
+- If a save or the settings cannot be written while you play (the disk is full, or the folder is protected), the
+  game says so at the top of the screen and keeps the older file. Free some space or make the folder writable, then
+  save again before you quit.
 - `--no-save` plays on a temporary copy and discards progress on exit. **Omit it when you want to keep
   progress.** See [Command-line options (`--no-save`)](cli_options.md#disposable-sessions---no-save).
 - Do not run multiple builds against the same profile, including older builds that do not respect

@@ -22,7 +22,9 @@ int main(int argc, char** argv) {
             else if (option == "--game-dir") request.gamedata = value, request.game_dir_given = true;
             else return 2;
         }
-        return int(drop_in::import_game_data(request)) * 10;  // 0 ok, 10 APK, 20 --ipa, 30 .ipa beside the executable
+        const auto result = drop_in::import_game_data(request);
+        std::cout << "\nlast_error=" << apk::last_error() << std::endl;
+        return int(result) * 10;  // 0 ok, 10 APK, 20 --ipa, 30 .ipa beside the executable
     }
     if (argc == 3 && std::string(argv[1]) == "--hash") {
         std::string p = argv[2];

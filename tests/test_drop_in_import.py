@@ -182,13 +182,15 @@ class DropInImportTests(unittest.TestCase):
         self.apk()
         bad = self.base / "game.ipa"
         bad.write_bytes(b"not a zip")
-        self.start(expect=DROP_IN_IPA_FAILED)
+        reason = self.start(expect=DROP_IN_IPA_FAILED).split("last_error=")[1].strip()
+        self.assertTrue(reason)  # shown to the player
+        self.assertFalse(reason.endswith("."))
         self.assertEqual(self.sample(), "a")
         self.assertFalse(self.ios.exists())
         self.start("--ipa", bad, expect=IPA_FAILED)
         self.assertFalse(self.ios.exists())
         self.ipa()  # replaced with a good one
-        self.start()
+        self.assertEqual(self.start().split("last_error=")[1].strip(), "")
         self.assertEqual(self.ipa_tag(), "burst-v1")
 
     def test_non_ascii_folder_and_file_names(self):

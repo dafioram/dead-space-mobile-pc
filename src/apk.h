@@ -13,7 +13,7 @@ struct ImportFaults {  // synthetic tests only; no application CLI/env switch
 // Different existing data, reparse paths and Reanimated/HD are refused unchanged.
 // Extracts assets/ and the ARM32 library into dest_dir. Returns false on failure.
 bool import(const std::string& apk_path, const std::string& dest_dir, ImportFaults* faults = nullptr);
-// Why the last import() failed, for the player; empty if it did not.
+// Why the last import() or import_ipa() failed, for the player; empty if it did not.
 const std::string& last_error();
 // Extracts allowlisted iOS/iPad game assets (published/, published_ipad2/, published_ipad/)
 // from a user-supplied IPA into dest_ios_dir (typically <game-dir>/ios_assets), never

@@ -238,6 +238,10 @@ bool has_game_functions(const std::vector<uint8_t>& library) {
 }
 
 std::string g_last_error;
+void keep_error(const std::exception& error) {
+    g_last_error = error.what();
+    if (g_last_error.ends_with('.')) g_last_error.pop_back();  // (the message box ends the sentence)
+}
 
 bool plain(const fs::path& p) {
     std::error_code ec;
@@ -610,14 +614,14 @@ bool import(const std::string& apk_path, const std::string& destination, ImportF
         }
         return true;
     } catch (const std::exception& error) {
-        g_last_error = error.what();
-        if (g_last_error.ends_with('.')) g_last_error.pop_back();  // (the message box ends the sentence)
+        keep_error(error);
         LOGE("[apk-import] FAILED: %s", error.what());
         return false;
     }
 }
 
 bool import_ipa(const std::string& ipa_path, const std::string& destination, ImportFaults* faults) {
+    g_last_error.clear();
     try {
         require(!ipa_path.empty() && !destination.empty(), "IPA source and iOS asset destination are required");
         Archive archive;
@@ -752,6 +756,7 @@ bool import_ipa(const std::string& ipa_path, const std::string& destination, Imp
              has_survival_maps ? 1 : 0, logging::display_path(dest).c_str());
         return true;
     } catch (const std::exception& error) {
+        keep_error(error);
         LOGE("[ipa-import] FAILED: %s", error.what());
         return false;
     }

@@ -24,6 +24,11 @@ failures, without skipping native cleanup. Unsupported hook layouts are logged;
 checked atomic I/O remains active with validated-close publication, without
 claiming native-result tracking for an unknown library.
 
+The game itself shows nothing when a save fails, so the port does
+(`src/save_warning.*`): a line at the top of the screen with the reason, for ten
+seconds of drawn frames or until the same file is written. Lost progress goes
+before lost settings.
+
 On supported Windows/Linux filesystems, completed siblings replace the final
 atomically, **without deleting it first**. POSIX uses rename and directory fsync;
 Windows uses wide MoveFileExW replacement with WRITE_THROUGH and file `_commit`.
