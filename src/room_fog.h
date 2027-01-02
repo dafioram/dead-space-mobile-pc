@@ -3,7 +3,9 @@
 // corridor was lit from inside the room, went out one step later and came back when he was near.
 //
 // Now only the open room itself is seen from afar. The rooms beyond it keep the usual fog all the time, so what is ahead only ever
-// gets clearer. Distances are those of the original. Native renderer only; Legacy draws the fog as the original does.
+// gets clearer. On the way into an open room the original lit all of it in one step. Now it clears over the first metres inside, and
+// closes the same way on the way back. From outside, and farther inside, all is as in the original. Native renderer only; Legacy
+// draws the fog as the original does.
 #pragma once
 
 #include <algorithm>
@@ -21,6 +23,14 @@ struct Box {
         for (int i = 0; i < 3; i++)
             if (!(p[i] >= lo[i] && p[i] <= hi[i])) return false;
         return true;
+    }
+    float distance(const float p[3]) const {
+        float sum = 0;
+        for (int i = 0; i < 3; i++) {
+            const float away = std::max({lo[i] - p[i], p[i] - hi[i], 0.0f});
+            sum += away * away;
+        }
+        return std::sqrt(sum);
     }
     float side(int i) const { return std::max(0.0f, hi[i] - lo[i]); }
 };
@@ -48,6 +58,26 @@ inline bool is_open(const Box& room, const Box* zone, const float player[3], con
     return room.contains(player) || room.contains(eye);
 }
 
+// How much of an open room still has the usual fog, 0 to 1, for a player who is so far inside (0: at the way in)
+constexpr float kWayIn = 4.0f;
+inline float shut_at(float inside) {
+    const float t = std::clamp(inside / kWayIn, 0.0f, 1.0f);
+    return 1 - t * t * (3 - 2 * t);
+}
+// The way in: the part of the zone's edge around the place where the player went through it, from `outside`
+constexpr float kHalfWay = 3.0f;
+inline Box way_in(const Box& zone, const float outside[3]) {
+    Box way;
+    bool found = false;
+    for (int i = 0; i < 3; i++) {
+        const float at = std::clamp(outside[i], zone.lo[i], zone.hi[i]);
+        const bool edge = !found && at != outside[i];
+        way.lo[i] = edge ? at : std::max(zone.lo[i], at - kHalfWay), way.hi[i] = edge ? at : std::min(zone.hi[i], at + kHalfWay);
+        found |= edge;
+    }
+    return way;
+}
+
 // Light shafts and glowing fog fade out before the camera is inside them, where they would cover the picture. The original does it
 // 4 to 2 m (light) and 7 to 4 m (fog) from the player: they were seen from afar and gone when he came. Now only right at the camera.
 inline float opacity_near(float distance, bool fog) {
@@ -65,10 +95,13 @@ struct Frame {
     unsigned number = 0;       // changes with every frame that has one
     Range usual{}, late{};     // the usual fog, and that of the lamps, which starts just before all is black
     std::vector<Box> open, beyond;
+    std::vector<float> shut;   // for each open one: how much of it still has the usual fog
+    float rest = 0;            // the same for what lies in none of the boxes
 };
 // The player leaves an open room at its edge: that near, neither fog hides anything. In a scene the camera is far away then.
 constexpr float kZoneEdge = 6.0f, kSceneEdge = 0.5f;
 constexpr std::size_t kMostOpen = 12, kMostBeyond = 24;  // sizes in the renderer's shader
+constexpr std::size_t kMostZones = 4;
 
 const Frame& frame();
 // The usual fog for something that is drawn with this one

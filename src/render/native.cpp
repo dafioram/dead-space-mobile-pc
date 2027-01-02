@@ -282,10 +282,12 @@ uniform float u_mat_alpha;
 uniform mat4 u_mv;
 uniform mat3 u_nmat;  // normals: object -> eye space
 // While an open room is seen from afar (room_fog.h): what lies in a room beyond it
-uniform int u_beyond, u_open;  // how many boxes; no boxes beyond: off
+uniform int u_beyond, u_open;  // how many boxes; u_beyond -1: off
 uniform float u_edge;
 uniform mat4 u_to_world;
 uniform vec3 u_beyond_lo[24], u_beyond_hi[24], u_open_lo[12], u_open_hi[12];
+uniform vec3 u_shut[12];   // (x) how much of an open room still has the usual fog
+uniform float u_shut_rest;  // the same for what is in no box
 in vec4 a_pos;
 in vec4 a_color;
 in vec4 a_tex0;
@@ -299,12 +301,13 @@ out float v_beyond;  // 0: in the open room, 1: beyond it
 void main() {
     gl_Position = u_mvp * a_pos;
     v_beyond = 0.0;
-    if (u_beyond > 0) {
+    if (u_beyond >= 0) {
+        v_beyond = u_shut_rest;
         vec3 p = (u_to_world * a_pos).xyz;
-        for (int i = 0; i < u_beyond && v_beyond == 0.0; i++)
+        for (int i = 0; i < u_beyond && v_beyond < 1.0; i++)
             if (all(greaterThan(p, u_beyond_lo[i] - 0.3)) && all(lessThan(p, u_beyond_hi[i] + 0.3))) v_beyond = 1.0;
         for (int i = 0; i < u_open && v_beyond > 0.0; i++)
-            v_beyond = min(v_beyond, smoothstep(0.0, u_edge, length(max(max(u_open_lo[i] - p, p - u_open_hi[i]), 0.0))));
+            v_beyond = min(v_beyond, max(u_shut[i].x, smoothstep(0.0, u_edge, length(max(max(u_open_lo[i] - p, p - u_open_hi[i]), 0.0)))));
     }
     v_eye = (u_mv * a_pos).xyz;
     v_nrm = u_nmat * a_nrm;
@@ -1803,7 +1806,7 @@ bool invert(const Mat4& a, Mat4& out) {
 
 // The rooms beyond an open one (room_fog.h)
 void set_room_fog(bool fogged) {
-    static GLint u_beyond = -2, u_open, u_edge, u_to_world, u_usual, u_beyond_lo, u_beyond_hi, u_open_lo, u_open_hi;
+    static GLint u_beyond = -2, u_open, u_edge, u_to_world, u_usual, u_beyond_lo, u_beyond_hi, u_open_lo, u_open_hi, u_shut, u_rest;
     static GLuint program = 0;
     static unsigned done = 0;
     static bool on = false, have_view = false;
@@ -1812,6 +1815,8 @@ void set_room_fog(bool fogged) {
         auto at = [](const char* name) { return p_glGetUniformLocation(g_prog, name); };
         u_beyond = at("u_beyond"), u_open = at("u_open"), u_edge = at("u_edge"), u_to_world = at("u_to_world"), u_usual = at("u_fog_usual");
         u_beyond_lo = at("u_beyond_lo"), u_beyond_hi = at("u_beyond_hi"), u_open_lo = at("u_open_lo"), u_open_hi = at("u_open_hi");
+        u_shut = at("u_shut"), u_rest = at("u_shut_rest");
+        p_glUniform1i(u_beyond, -1);
         program = g_prog, on = false, done = 0;
     }
     const room_fog::Frame& rooms = room_fog::frame();
@@ -1833,11 +1838,15 @@ void set_room_fog(bool fogged) {
         send(rooms.open, u_open_lo, u_open_hi);
         p_glUniform1i(u_open, GLint(rooms.open.size()));
         p_glUniform1f(u_edge, rooms.edge);
+        p_glUniform1f(u_rest, rooms.rest);
+        std::vector<float> shut;
+        for (float s : rooms.shut) shut.insert(shut.end(), {s, 0.0f, 0.0f});
+        if (!shut.empty()) p_glUniform3fv_(u_shut, shut.data(), GLsizei(rooms.shut.size()));
         on = false;
     }
     if ((wanted && have_view) != on || (wanted && !on)) {
         on = wanted && have_view;
-        p_glUniform1i(u_beyond, on ? GLint(rooms.beyond.size()) : 0);
+        p_glUniform1i(u_beyond, on ? GLint(rooms.beyond.size()) : -1);
     }
     if (!on) return;
     const Mat4 to_world = from_eye * g_mv.top();

@@ -107,7 +107,8 @@ with no lights: scene ambient x vertex colour. The native shader implements that
   the level files) and in the opening scene it moves the fog to 200 or 300 m, for all that is drawn, and back as soon as the player
   leaves. So a lamp in the next corridor was lit from inside the room, went out one step later and came back when he was near. Now only
   the open room itself is seen from afar; the rooms beyond it always have the usual fog, and what is ahead only gets clearer
-  (`src/room_fog.h`). Legacy draws the fog as the original does.
+  (`src/room_fog.h`). On the way in, the original lit the whole open room in one step at its edge. Now it clears over the first 4 m
+  inside, and closes the same way on the way back; from outside all is as dark as in the original. Legacy draws the fog as the original does.
 - **Light shafts and glowing fog** (Legacy too) faded out 4 to 2 m (fog: 7 to 4 m) before the player reached them. Now they stay until
   the camera itself is about to be inside them.
 - **World tints**: the red alarm lighting and the hallucinations' blackouts (fade to black, then a dim
