@@ -23,10 +23,11 @@ fs::path existing(const std::string& folder) {
 bool can_write(const std::string& folder) {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path probe = existing(folder) / (".ds-write-test-" + std::to_string(stamp) + ".tmp");
-    std::FILE* file = host_file::open(host_file::utf8(probe), "wbx");  // x: never an existing file
+    std::error_code ec;
+    if (fs::exists(probe, ec)) return true;  // never an existing file (mode "x" is unknown to the older C library of Windows)
+    std::FILE* file = host_file::open(host_file::utf8(probe), "wb");
     if (!file) return false;
     std::fclose(file);
-    std::error_code ec;
     fs::remove(probe, ec);
     return true;
 }

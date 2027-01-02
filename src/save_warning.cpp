@@ -50,7 +50,8 @@ std::optional<Text> frame(double seconds) {
     std::optional<Text> text;
     if (shown) text = Text{shown->settings ? "YOUR SETTINGS WERE NOT SAVED" : "YOUR PROGRESS WAS NOT SAVED", reason_of(shown->error)};
     const double passed = std::clamp(seconds, 0.0, kLongFrame);
-    std::erase_if(g_problems, [&](auto& item) { return (item.second.left -= passed) <= 0; });
+    for (auto& [file, problem] : g_problems) problem.left -= passed;
+    std::erase_if(g_problems, [](const auto& item) { return item.second.left <= 0; });
     return text;
 }
 
