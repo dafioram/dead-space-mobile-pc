@@ -23,7 +23,6 @@
 #include "menu_widget_safety.h"
 #include "menu_window_cache.h"
 #include "movement_handoff.h"
-#include "options_paging.h"
 #include "msaa_setting.h"
 #include "ng_plus_difficulty.h"
 #include "settings.h"
@@ -105,6 +104,35 @@ void test_settings(const fs::path& root) {
     require(contents.find("padbind_rig = Touchpad") != std::string::npos,
             "erase_prefix preserves unrelated keys on disk");
 
+    // Held changes: used at once, written only at the end, and only if something is different.
+    {
+        const auto held = path.parent_path() / "held.ini";
+        const auto on_disk = [&] { std::ifstream f(held); return std::string(std::istreambuf_iterator<char>(f), {}); };
+        { std::ofstream(held) << "a = 1\nb = 2\n"; }
+        settings::load(held.string());
+        const std::string before = on_disk();
+        settings::hold();
+        settings::set_int("a", 5);
+        settings::set_string("new", "x");
+        settings::erase_prefix("b");
+        require(settings::get_int("a", 0) == 5 && settings::get_int("b", -1) == -1 && settings::get_string("new", "") == "x",
+                "held changes are in effect");
+        require(on_disk() == before, "but not in the file");
+        require(settings::held_value("a") == "1" && !settings::held_value("new"), "the values from before can be asked for");
+        for (const char* key : {"a", "b", "new"}) settings::restore_held(key);
+        require(settings::get_int("a", 0) == 1 && settings::get_int("b", 0) == 2 && settings::get_string("new", "-") == "-", "and restored");
+        fs::remove(held);
+        require(settings::release() && !fs::exists(held), "without a difference nothing is written");
+        settings::hold();
+        settings::set_int("a", 7);
+        settings::hold();
+        require(settings::held_value("a") == "1", "holding twice keeps the first values");
+        require(settings::release() && on_disk().find("a = 7") != std::string::npos && on_disk().find("b = 2") != std::string::npos,
+                "a difference is written at the end");
+        settings::set_int("a", 8);
+        require(on_disk().find("a = 8") != std::string::npos, "and after that at once again");
+        fs::remove(held);
+    }
     // Fresh install seeding: must not eagerly create port_settings.ini, must persist
     // combine_kinesis=0 once any setting is written later, and must also flush
     // immediately if an earlier startup write (e.g. a lowered msaa) already created the file.
@@ -708,60 +736,6 @@ void test_menu_window_cache() {
         horiz_only.scroll_y = std::numeric_limits<int32_t>::min();
         menu_nav::window_content_view(horiz_only, ox, oy, rect);
         require(oy == 52.0f, "horizontal-only sentinel scroll_y must be treated as zero");
-    }
-
-    // Options page snap math: crisp convergence at 60 FPS and 25 FPS, plus rapid retargeting.
-    {
-        constexpr int kHalf = -392;
-        float pos = 0.0f;
-        int frames60 = 0;
-        bool done = false;
-        while (!done && frames60 < 20) {
-            auto s = patches::advance_options_snap(pos, kHalf, 1.0f / 60.0f);
-            require(s.pos < pos && s.pos >= float(kHalf), "snap advances monotonically toward target without overshoot");
-            pos = s.pos;
-            done = s.done;
-            ++frames60;
-        }
-        require(done && pos == float(kHalf) && frames60 >= 4 && frames60 <= 12,
-                "60 FPS options page snap finishes smoothly in ~4-12 frames");
-
-        pos = float(kHalf);
-        int frames25 = 0;
-        done = false;
-        while (!done && frames25 < 10) {
-            auto s = patches::advance_options_snap(pos, 0, 1.0f / 25.0f);
-            pos = s.pos;
-            done = s.done;
-            ++frames25;
-        }
-        require(done && pos == 0.0f && frames25 <= 6, "25 FPS options page snap finishes promptly");
-
-        // Rapid multi-page retargeting while mid-slide.
-        auto t1 = patches::compute_options_turn(0, 0, false, kHalf, 6, +1);
-        require(t1.valid && t1.target_page == 2 && t1.target_scroll == kHalf && t1.mode == 1u,
-                "page 1 -> 2 starts next turn");
-        auto t2 = patches::compute_options_turn(-120, t1.target_scroll, true, kHalf, 6, +1);
-        require(t2.valid && t2.target_page == 3 && t2.target_scroll == 2 * kHalf && t2.mode == 1u,
-                "mid-slide next turn retargets from page 2 to page 3");
-        auto trev = patches::compute_options_turn(-120, t1.target_scroll, true, kHalf, 6, -1);
-        require(trev.valid && trev.target_page == 1 && trev.target_scroll == 0 && trev.mode == 2u,
-                "mid-slide prev turn cleanly reverses back to page 1");
-        require(!patches::compute_options_turn(0, 0, false, kHalf, 6, -1).valid,
-                "cannot turn left past page 1");
-        require(!patches::compute_options_turn(5 * kHalf, 5 * kHalf, false, kHalf, 6, +1).valid,
-                "cannot turn right past page 6");
-    }
-
-    // Added rows fade with the game's
-    {
-        const float rows[] = {1.0f, 0.5f, 0.0f};  // opening: the first is there, the second on its way
-        require(patches::added_row_fade(0.0f, rows) == 1.0f && patches::added_row_fade(1.0f, rows) == 0.5f,
-                "a row in the place of one of the game's fades exactly with it");
-        require(patches::added_row_fade(0.5f, rows) == 0.75f, "a row between two of the game's fades between them");
-        require(patches::added_row_fade(-7.0f, rows) == 1.0f && patches::added_row_fade(40.0f, rows) == 0.0f,
-                "rows scrolled out of view follow the nearest one");
-        require(patches::added_row_fade(3.0f, {}) == 1.0f, "without the game's rows, added rows stay visible");
     }
 }
 

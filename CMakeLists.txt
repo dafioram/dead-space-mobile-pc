@@ -107,6 +107,10 @@ add_executable(deadspace
     src/companion.cpp
     src/companion_canvas.cpp
     src/companion_font.cpp
+    src/companion_font_cff.cpp
+    src/native_options.cpp
+    src/options_screen.cpp
+    src/ui_painter.cpp
     src/companion_map.cpp
     src/companion_map_page.cpp
     src/companion_map_reader.cpp

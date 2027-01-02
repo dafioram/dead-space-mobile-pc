@@ -1442,54 +1442,32 @@ inline bool patch_android_select_art(sbin::Database& db) {
         });
 }
 
-// Side arrows of the paged menus (Options, Survival Select, Chapter Select). The visible artwork is
+// Side arrows of the paged menus (Survival Select, Chapter Select). The visible artwork is
 // 35 x 25 units, inset 5 units horizontally and 24 vertically in its button.
 inline constexpr float kArrowArtW = 35.0f;
 inline constexpr float kArrowArtH = 25.0f;
 inline constexpr float kArrowArtInsetX = 5.0f;
-inline constexpr float kArrowArtInsetY = 24.0f;
-
-// Retail iPad puts the Options arrows just outside the window frame, centred on its height. The frame of
-// the 480 x 320 layouts the port uses spans x -208..197, y -144..108 around the screen centre.
-inline constexpr float kOptionsFrameLeft = -208.0f;
-inline constexpr float kOptionsFrameRight = 197.0f;
-inline constexpr float kOptionsFrameCentreY = -18.0f;
-inline constexpr float kOptionsRowsHalfW = 174.0f;  // the option rows reach this far from the centre
+inline constexpr float kPageHalfW = 174.0f;  // what is between the arrows reaches this far from the centre
 inline constexpr float kArrowScreenMargin = 4.0f;
 inline constexpr float kArrowMinScale = 0.5f;
 
 // Size of the arrows for a screen `layout_width` units wide: full size down to 4:3, smaller where only a
-// narrow strip is left beside the option rows (5:4).
+// narrow strip is left beside the page (5:4).
 inline float menu_arrow_scale(float layout_width) {
-    const float strip = layout_width * 0.5f - kArrowScreenMargin - kOptionsRowsHalfW;
+    const float strip = layout_width * 0.5f - kArrowScreenMargin - kPageHalfW;
     return std::clamp(strip / kArrowArtW, kArrowMinScale, 1.0f);
 }
 
-// Positions BTN_ARROW_LEFT/RIGHT on the title-screen and pause-menu Options, and sizes the shared arrow
-// artwork and its hit area. Run after patch_android_select_art.
-inline bool patch_menu_arrows(sbin::Database& db, float layout_width) {
-    const float limit = layout_width * 0.5f - kArrowScreenMargin;
-    const float left = std::max(kOptionsFrameLeft - kArrowArtW, -limit);
-    const float right = std::min(kOptionsFrameRight + kArrowArtW, limit);
-    const float top = kOptionsFrameCentreY - kArrowArtH * 0.5f - kArrowArtInsetY;
+// Sizes the arrows and their hit area for the screen. Run after patch_android_select_art.
+inline void fit_menu_arrows(sbin::Database& db, float layout_width) {
     const float scale = menu_arrow_scale(layout_width);
-
-    const bool placed = detail::edit_layout_entities(
-        db, [](const std::string& layout) { return layout == "UI_OPTIONS_MAIN" || layout == "HUD_OPTIONS"; },
-        [&](const std::string&, detail::LayoutEntityEdit& e) {
-            if (e.points.size() < 2 || (e.name != "BTN_ARROW_LEFT" && e.name != "BTN_ARROW_RIGHT")) return false;
-            const float x0 = e.name == "BTN_ARROW_LEFT" ? left - kArrowArtInsetX : right + kArrowArtInsetX - kArrowArtW;
-            e.points[0] = {x0, top, 0.5f, 0.5f};
-            e.points[1] = {x0 + kArrowArtW, top + kArrowArtH, 0.5f, 0.5f};
-            return true;
-        });
     if (scale < 1.0f) {
         detail::edit_layout_entities(
             db, [](const std::string& layout) { return layout.starts_with("UI_BUTTON_ARROW_"); },
             [&](const std::string& layout, detail::LayoutEntityEdit& e) {
                 if (layout == "UI_BUTTON_ARROW_LEFT" || layout == "UI_BUTTON_ARROW_RIGHT") {
                     if (e.name != "BTN_REGION") return false;
-                    // keep the hit area off the option rows
+                    // keep the hit area off the page
                     const float inner = 2.0f * kArrowArtInsetX + kArrowArtW * scale;
                     for (auto& p : e.points)
                         if (p.x != 0.0f) p.x = std::copysign(inner, p.x);
@@ -1502,7 +1480,6 @@ inline bool patch_menu_arrows(sbin::Database& db, float layout_width) {
                 return true;
             });
     }
-    return placed;
 }
 
 struct KillBreakdown {

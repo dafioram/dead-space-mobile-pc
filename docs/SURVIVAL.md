@@ -35,7 +35,7 @@ port adds the rest and needs the imported iPad files for the arenas, the art and
 | Story after a run | The Credits are added without a word | The same, with a message at the top of the screen |
 | Starter kit of an empty slot | No Kinesis | With Kinesis |
 | Where enemies appear | Can be right beside the player | At least 7 m away where the arena allows it |
-| Wave, kills, score and Credits in a line, and wave messages | None | With `survival_show_stats = 1` in `port_settings.ini`; off by default |
+| Wave, kills, score and Credits in a line, and wave messages | None | With Options > General > Survival Stats (`survival_show_stats`); off by default |
 
 ### Different, and left so for now
 

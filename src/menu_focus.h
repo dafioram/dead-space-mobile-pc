@@ -1,5 +1,5 @@
-// Pure highlight rules for keyboard / controller menu navigation: where the highlight starts on a screen,
-// where a direction key takes it, and which arrow of an options row Left / Right press.
+// Pure highlight rules for keyboard / controller menu navigation: where the highlight starts on a screen, and
+// where a direction key takes it.
 #pragma once
 
 #include <algorithm>
@@ -15,12 +15,9 @@ struct Button {
     std::uint32_t obj = 0;
     std::string name;
     int x = 0, y = 0, w = 0, h = 0;  // game screen pixels
-    bool in_window = false;          // inside a scrolling window (an options row)
     bool item = false;               // an entry of the bench's or the store's list (not a LayoutButton)
     bool virt = false;      // drawn by a layout but no widget of the game's (the main menu's Quit): obj is not an address
     bool selected = false;  // the game shows it as the current choice (a difficulty, a profile, a card)
-    std::uint32_t right_obj = 0;  // an options row (merge_option_rows): its right arrow, obj being the left one
-    int left_x = 0, right_x = 0;  // centres of the two arrows of an options row
 };
 
 inline const Button* find(const std::vector<Button>& v, std::uint32_t obj) {
@@ -71,15 +68,6 @@ inline const Button* step(const std::vector<Button>& v, const Button& from, int 
     return best;
 }
 
-// The top-left button among the rows of a scrolling window (an options page), or null if none is shown.
-inline const Button* first_row(const std::vector<Button>& v) {
-    std::vector<Button> rows;
-    for (auto& b : v)
-        if (b.in_window) rows.push_back(b);
-    const Button* r = nearest(rows, -1, -1);
-    return r ? find(v, r->obj) : nullptr;
-}
-
 // The button the highlight should start on when the top-left one is a poor choice, or null: the choice that
 // carries on (retry after dying, resume, replay) and otherwise whatever the game shows as selected.
 inline const Button* preferred_button(const std::vector<Button>& v) {
@@ -113,46 +101,6 @@ inline const Button* first_item(const std::vector<Button>& v) {
     for (auto& b : v)
         if (b.item && (!best || b.y < best->y || (b.y == best->y && b.x < best->x))) best = &b;
     return best;
-}
-
-// Joins the two arrows of every options row into one entry, so that Up / Down move by rows and Left / Right
-// are free to change the value.
-inline std::vector<Button> merge_option_rows(const std::vector<Button>& v) {
-    std::vector<Button> out;
-    for (auto& b : v) {
-        const bool left = b.in_window && b.name == "BTN_LEFT", right = b.in_window && b.name == "BTN_RIGHT";
-        const Button* pair = nullptr;
-        if (left || right)
-            for (auto& o : v)
-                if (o.in_window && o.name == (left ? "BTN_RIGHT" : "BTN_LEFT") &&
-                    std::abs((o.y + o.h / 2) - (b.y + b.h / 2)) * 2 < std::min(o.h, b.h) &&
-                    (left ? o.x > b.x : o.x < b.x))
-                    pair = &o;
-        if (right && pair) continue;  // (added with its left arrow)
-        out.push_back(b);
-        if (!pair) continue;
-        Button& row = out.back();
-        row.right_obj = pair->obj;
-        row.left_x = b.x + b.w / 2;
-        row.right_x = pair->x + pair->w / 2;
-        const int bottom = std::max(b.y + b.h, pair->y + pair->h);
-        row.y = std::min(b.y, pair->y);
-        row.w = pair->x + pair->w - b.x;
-        row.h = bottom - row.y;
-    }
-    return out;
-}
-
-// Left / Right on an options screen: change the row's value, or move along the bottom buttons. Pages turn
-// only with LB / RB and Page Up / Down.
-struct OptionsStep {
-    bool adjust = false;           // press the row's arrow
-    const Button* move = nullptr;  // highlight this one
-};
-inline OptionsStep options_step(const std::vector<Button>& v, const Button& cur, int dx) {
-    if (cur.right_obj) return {true, nullptr};
-    const Button* n = step(v, cur, dx, 0, true);
-    return {false, n && !n->in_window ? n : nullptr};
 }
 
 // An entry of a scrolling list: where it starts and how long it is, along the list

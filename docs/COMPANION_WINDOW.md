@@ -4,12 +4,13 @@ Notes for [issue 112](https://github.com/dafioram/dead-space-mobile-pc/issues/11
 window beside the game on Windows 11 (AMD GPU, one 1080p monitor, both windows windowed).
 
 **Status:** experimental. It opens only with `--companion`, `--companion-window` or `--companion-display N` (see
-[cli_options.md](cli_options.md)), and is not in Options yet. Closing it ends it for that run.
+[cli_options.md](cli_options.md)). Closing it ends it for that run. Options > General has two of its settings, **Turn
+Map With You** and **Show Enemies in Story**, which are greyed out while there is no companion window.
 
 ## Settings
 
 In `userdata/port_settings.ini`, written there the first time the companion opens. They are read when it opens, so
-change them while the game is closed.
+change them while the game is closed, or `companion_rotate` and `companion_enemies` in Options.
 
 | Setting | Values | |
 |---|---|---|

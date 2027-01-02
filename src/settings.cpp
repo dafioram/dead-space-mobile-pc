@@ -3,6 +3,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <sstream>
 
 #include "log.h"
@@ -17,6 +18,7 @@ std::string g_path;
 bool g_loaded_from_file = false;
 bool g_saved_this_session = false;
 std::map<std::string, std::string> g_values;
+std::optional<std::map<std::string, std::string>> g_before;  // while changes are held
 }  // namespace
 
 void load(const std::string& path) {
@@ -25,6 +27,7 @@ void load(const std::string& path) {
     g_loaded_from_file = false;
     g_saved_this_session = false;
     g_values.clear();
+    g_before.reset();
     std::ifstream f(save_io::utf8_path(path));
     if (!f) {
         std::error_code error;
@@ -51,7 +54,7 @@ void load(const std::string& path) {
 
 bool save() {
     std::lock_guard lk(g_lock);
-    if (g_path.empty()) return true;
+    if (g_path.empty() || g_before) return true;
     std::ostringstream f;
     f << "# Dead Space PC port settings\n";
     for (auto& [k, v] : g_values) f << k << " = " << v << "\n";
@@ -125,7 +128,7 @@ int get_or_seed_int(const std::string& key, int def) {
 bool create_if_absent() {
     {
         std::lock_guard lk(g_lock);
-        if (g_path.empty()) return false;
+        if (g_path.empty() || g_before) return false;
         std::error_code error;
         if (std::filesystem::exists(save_io::utf8_path(g_path), error) || error) return false;
     }
@@ -150,6 +153,36 @@ void erase_prefix(const std::string& prefix) {
         }
     }
     save();
+}
+
+void hold() {
+    std::lock_guard lk(g_lock);
+    if (!g_before) g_before = g_values;
+}
+
+std::optional<std::string> held_value(const std::string& key) {
+    std::lock_guard lk(g_lock);
+    const auto& from = g_before ? *g_before : g_values;
+    const auto it = from.find(key);
+    return it == from.end() ? std::nullopt : std::optional(it->second);
+}
+
+void restore_held(const std::string& key) {
+    std::lock_guard lk(g_lock);
+    if (!g_before) return;
+    if (const auto it = g_before->find(key); it != g_before->end()) g_values[key] = it->second;
+    else g_values.erase(key);
+}
+
+bool release() {
+    {
+        std::lock_guard lk(g_lock);
+        if (!g_before) return true;
+        const bool same = *g_before == g_values;
+        g_before.reset();
+        if (same) return true;
+    }
+    return save();
 }
 
 }  // namespace settings

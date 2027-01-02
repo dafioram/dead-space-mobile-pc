@@ -325,6 +325,18 @@ void set_choice(const Choice& choice) {
     g_apply_now = true;
 }
 
+bool is_open() { return g_win != nullptr; }
+
+void show_story_enemies(bool on) {
+    g_map.story_enemies = on;
+    g_next_draw = 0;
+}
+
+void turn_map(bool on) {
+    g_map.turning = on;
+    g_next_draw = 0;
+}
+
 bool has_focus() { return focused(g_win); }
 
 bool switch_zoom() {

@@ -17,7 +17,7 @@ void set_dump_path(const char* path);
 // Installs im::SoundManager entry hooks. Must be called before SoundManager runs.
 bool install();
 
-// The Voices option: dialogue, audio logs and suit announcements (soundBase type 2), in percent. Works with both players.
+// The Voices option: dialogue and suit announcements (soundBase type 2), in percent. Works with both players.
 // Until it is first set they follow the Sound FX volume, as in the original.
 int voice_volume();
 void set_voice_volume(int percent);

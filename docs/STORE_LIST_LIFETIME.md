@@ -91,9 +91,9 @@ intended `--data` root. Do not overwrite assets or original profiles.
 3. Open a bench, navigate the horizontal item list, enter/back out of its node
    grid, close and revisit. Confirm focus is sensible and scrolling is confined
    to the current list.
-4. Check Options page turning, vertical scrolling, mouse controls and keyboard/
-   controller highlights. Both wide-screen and smaller window layouts matter
-   because navigation now uses the actual native draw clip.
+4. Check the lists of Achievements and Wallpapers, and the Help and About pages.
+   Both wide-screen and smaller window layouts matter because navigation now uses
+   the actual native draw clip.
 5. Confirm ordinary walking, RIG, locator, menus and scripted sequences remain
    unchanged. Test Native/Legacy if practical.
 

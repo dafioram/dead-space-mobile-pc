@@ -135,10 +135,10 @@ void test_state_text_and_levels() {
 
 // A font with three characters: A is a square, B the same square moved by a composite glyph, C an octagon-like
 // shape made only of curve control points.
+std::vector<std::uint8_t> assemble(std::vector<std::pair<const char*, std::vector<std::uint8_t>>> outlines);
 std::vector<std::uint8_t> synthetic_font() {
-    std::vector<std::uint8_t> glyf, loca, out;
+    std::vector<std::uint8_t> glyf, loca;
     const auto p16 = [](std::vector<std::uint8_t>& v, int x) { v.push_back(std::uint8_t(x >> 8)), v.push_back(std::uint8_t(x)); };
-    const auto p32 = [&](std::vector<std::uint8_t>& v, unsigned x) { p16(v, int(x >> 16)), p16(v, int(x & 0xffff)); };
     const auto simple = [&](std::uint8_t flag, std::vector<int> xs, std::vector<int> ys) {
         for (int v : {1, 0, 0, 0, 0, int(xs.size()) - 1, 0}) p16(glyf, v);
         for (std::size_t i = 0; i < xs.size(); ++i) glyf.push_back(flag);
@@ -154,22 +154,85 @@ std::vector<std::uint8_t> synthetic_font() {
     mark();
     simple(0, {0, 0, 400, 0}, {0, 400, 0, -400});  // glyph 3: four control points, no point on the curve
     mark();
-    std::vector<std::uint8_t> head(54), maxp, hhea(36), hmtx, cmap;
+    return assemble({{"glyf", glyf}, {"loca", loca}});
+}
+
+// The same characters in the other format: A with a subroutine for all fonts of the file, B with stems, a mask and a
+// subroutine of its own set, C a circle. `cid`: with a table that says which set each character uses.
+std::vector<std::uint8_t> synthetic_cff(bool cid) {
+    using Bytes = std::vector<std::uint8_t>;
+    const auto add = [](Bytes& to, const Bytes& from) { to.insert(to.end(), from.begin(), from.end()); };
+    const auto code = [](std::initializer_list<int> items) {  // numbers, and operators as 10000 + operator
+        Bytes b;
+        for (int v : items) {
+            if (v >= 10000) b.push_back(std::uint8_t(v - 10000));
+            else b.insert(b.end(), {28, std::uint8_t(v >> 8), std::uint8_t(v)});
+        }
+        return b;
+    };
+    const auto wide = [](int v) { return Bytes{29, std::uint8_t(v >> 24), std::uint8_t(v >> 16), std::uint8_t(v >> 8), std::uint8_t(v)}; };
+    const auto list = [&](const std::vector<Bytes>& items) {
+        Bytes b{std::uint8_t(items.size() >> 8), std::uint8_t(items.size())};
+        if (items.empty()) return b;
+        b.push_back(2);
+        int at = 1;
+        for (std::size_t i = 0; i <= items.size(); ++i) {
+            b.insert(b.end(), {std::uint8_t(at >> 8), std::uint8_t(at)});
+            if (i < items.size()) at += int(items[i].size());
+        }
+        for (const Bytes& i : items) add(b, i);
+        return b;
+    };
+    constexpr int op = 10000, kCall = op + 10, kCallGlobal = op + 29, kReturn = op + 11, kEnd = op + 14;
+    Bytes b_glyph = code({600, 0, 400, op + 18, 100, 400});  // the width, a stem, and one more that the mask takes along
+    add(b_glyph, {19, 0x80});
+    add(b_glyph, code({300, 100, op + 21, -107, kCall, kEnd}));
+    const Bytes glyphs = list({code({kEnd}), code({100, op + 22, -107, kCallGlobal}), b_glyph,
+                               code({300, 400, op + 21, 110, 90, -90, -110, -110, -90, -90, -110, op + 31,
+                                     -110, -90, 90, 110, 110, 90, 90, 110, op + 31, kEnd})});
+    const Bytes global = list({code({400, 400, -400, op + 7, kEnd})});
+    const Bytes local = list({code({400, 400, -400, op + 7, kReturn})});
+    Bytes priv = code({4, op + 19});  // its subroutines follow these four bytes
+    const Bytes head{1, 0, 4, 1}, names = list({{'x'}}), strings = list({});
+    const auto top = [&](int at_glyphs, int at_priv, int at_sets, int at_select) {
+        Bytes d;
+        if (cid) add(d, code({391, 392, 0, op + 12})), d.push_back(30);
+        add(d, wide(at_glyphs)), d.push_back(17);
+        if (cid) add(d, wide(at_sets)), add(d, {12, 36}), add(d, wide(at_select)), add(d, {12, 37});
+        else add(d, wide(int(priv.size()))), add(d, wide(at_priv)), d.push_back(18);
+        return list({d});
+    };
+    const int start = int(head.size() + names.size() + top(0, 0, 0, 0).size() + strings.size() + global.size());
+    const int at_priv = start + int(glyphs.size()), at_sets = at_priv + int(priv.size() + local.size());
+    Bytes set = wide(int(priv.size()));
+    add(set, wide(at_priv)), set.push_back(18);
+    const Bytes sets = list({{}, set}), select{3, 0, 2, 0, 0, 0, 0, 2, 1, 0, 4};  // characters 0 and 1 use set 0, the others set 1
+    Bytes out = head;
+    for (const Bytes& part : {names, top(start, at_priv, at_sets, at_sets + int(sets.size())), strings, global, glyphs, priv, local}) add(out, part);
+    if (cid) add(out, sets), add(out, select);
+    return assemble({{"CFF ", out}});
+}
+
+std::vector<std::uint8_t> assemble(std::vector<std::pair<const char*, std::vector<std::uint8_t>>> outlines) {
+    const auto p16 = [](std::vector<std::uint8_t>& v, int x) { v.push_back(std::uint8_t(x >> 8)), v.push_back(std::uint8_t(x)); };
+    const auto p32 = [&](std::vector<std::uint8_t>& v, unsigned x) { p16(v, int(x >> 16)), p16(v, int(x & 0xffff)); };
+    std::vector<std::uint8_t> out, head(54), maxp, hhea(36), hmtx, cmap;
     head[18] = 1000 >> 8, head[19] = 1000 & 255;
     p32(maxp, 0x10000), p16(maxp, 4);
     hhea[35] = 2;
     for (int v : {0, 0, 600, 0, 0, 0}) p16(hmtx, v);  // the last width also counts for glyphs 2 and 3
     for (int v : {0, 1, 3, 1, 0, 12, 4, 32, 0, 4, 4, 1, 0, 0x43, 0xffff, 0, 0x41, 0xffff, 1 - 0x41, 1, 0, 0}) p16(cmap, v);
-    const std::pair<const char*, std::vector<std::uint8_t>*> tables[] = {{"cmap", &cmap}, {"glyf", &glyf}, {"head", &head},
-        {"hhea", &hhea}, {"hmtx", &hmtx}, {"loca", &loca}, {"maxp", &maxp}};
-    p32(out, 0x10000), p16(out, 7), p32(out, 0), p16(out, 0);
-    std::size_t at = 12 + 16 * 7;
+    auto& tables = outlines;
+    for (auto& [tag, data] : {std::pair{"cmap", &cmap}, {"head", &head}, {"hhea", &hhea}, {"hmtx", &hmtx}, {"maxp", &maxp}})
+        tables.emplace_back(tag, *data);
+    p32(out, 0x10000), p16(out, int(tables.size())), p32(out, 0), p16(out, 0);
+    std::size_t at = 12 + 16 * tables.size();
     for (const auto& [tag, data] : tables) {
         out.insert(out.end(), tag, tag + 4);
-        p32(out, 0), p32(out, unsigned(at)), p32(out, unsigned(data->size()));
-        at += data->size();
+        p32(out, 0), p32(out, unsigned(at)), p32(out, unsigned(data.size()));
+        at += data.size();
     }
-    for (const auto& entry : tables) out.insert(out.end(), entry.second->begin(), entry.second->end());
+    for (const auto& [tag, data] : tables) out.insert(out.end(), data.begin(), data.end());
     return out;
 }
 
@@ -198,8 +261,24 @@ void test_font() {
     require(font.render(U'D', 100).w == 0, "unknown characters draw nothing");
 }
 
-void test_damaged_fonts() {
-    const std::vector<std::uint8_t> good = synthetic_font();
+void test_cff_font() {
+    for (bool cid : {false, true}) {
+        const std::string kind = cid ? "several sets: " : "one set: ";
+        const auto check = [&](bool ok, const char* what) { require(ok, (kind + what).c_str()); };
+        Font font;
+        check(font.load(synthetic_cff(cid)) && font.has(U'A') && !font.has(U'D'), "the font loads");
+        const GlyphBitmap a = font.render(U'A', 100), b = font.render(U'B', 100);
+        check(a.w == 40 && a.h == 40 && a.left == 10 && a.top == 40 && std::fabs(coverage(a) - 1600) < 0.01, "a square from a subroutine");
+        check(b.w == 40 && b.h == 40 && b.left == 30 && b.top == 50 && std::fabs(coverage(b) - 1600) < 0.01,
+                "stems, masks and widths are skipped, and its own subroutine is used");
+        const GlyphBitmap c = font.render(U'C', 100);
+        require(c.w == 40 && c.h == 40 && c.left == 10 && c.top == 40, "a circle from curves");
+        check(coverage(c) > 1215 && coverage(c) < 1262, "has the area of one");
+        check(font.render(U'D', 100).w == 0, "unknown characters draw nothing");
+    }
+}
+
+void test_damaged_fonts(const std::vector<std::uint8_t>& good) {
     for (std::size_t n = 0; n < good.size(); n += 3) {
         Font font;
         font.load({good.begin(), good.begin() + std::ptrdiff_t(n)});
@@ -412,7 +491,8 @@ int main() {
         test_rate();
         test_state_text_and_levels();
         test_font();
-        test_damaged_fonts();
+        test_cff_font();
+        for (const auto& font : {synthetic_font(), synthetic_cff(false), synthetic_cff(true)}) test_damaged_fonts(font);
         test_floor_outline();
         test_walking_straight();
         test_seen_areas();

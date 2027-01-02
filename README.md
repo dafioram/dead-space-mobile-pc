@@ -31,7 +31,7 @@ which may be older; check the release notes and the included `BUILD_INFO.txt`.
 - Windows (x86-64), Linux (x86-64 / ARM64), and macOS (Apple Silicon, macOS 15+) support
 - Optional Native renderer (on by default on macOS): dynamic lights, shadows, ambient occlusion, bloom, anti-aliasing
 - Texture pack support in both Legacy and Native renderers (PNG and Reanimated HD KTX1 — see [docs/TEXTURE_PACKS.md](docs/TEXTURE_PACKS.md))
-- Higher frame rates, skippable cutscenes, Quit button, extended Options menu
+- Higher frame rates, skippable cutscenes, Quit button, new Options menu
 - In-game dev options (god mode, spawn enemies, level select, ...)
 - Many bug fixes and enhancements over the original
 

@@ -1,5 +1,6 @@
 // Port settings that are not part of the game's own save data (userdata/port_settings.ini).
 #pragma once
+#include <optional>
 #include <string>
 
 namespace settings {
@@ -21,4 +22,12 @@ int get_or_seed_int(const std::string& key, int def);
 bool create_if_absent();
 void erase_key(const std::string& key);        // removes a single key if present and saves immediately
 void erase_prefix(const std::string& prefix);  // removes matching keys and saves immediately
+
+// While changes are held, every function above works on the values in memory as always, but nothing is written: the file
+// keeps the values from before, even if the game ends here. Main thread.
+void hold();
+// The value `key` had when hold() was called, or nothing if it was not set.
+std::optional<std::string> held_value(const std::string& key);
+void restore_held(const std::string& key);  // gives `key` that value again, or removes it
+bool release();                             // ends it, and writes the file if anything is different from before
 }  // namespace settings

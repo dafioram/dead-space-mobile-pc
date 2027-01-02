@@ -43,6 +43,7 @@
 #include "locator_input.h"
 #include "memory.h"
 #include "movement_handoff.h"
+#include "native_options.h"
 #include "settings.h"
 #include "survival_mode.h"
 
@@ -1377,21 +1378,6 @@ std::string display_code_name(int code, PadFamily family) {
     }
     return code_name(code);
 }
-const std::vector<int>& bindable_codes() {
-    static std::vector<int> v = [] {
-        std::vector<int> r;
-        for (int sc = 1; sc < SDL_NUM_SCANCODES; sc++) {
-            const char* n = SDL_GetScancodeName(SDL_Scancode(sc));
-            if (n && *n) r.push_back(sc);
-        }
-        for (int b = 1; b < 8; b++)
-            if (mouse_name(b)) r.push_back(kMouseCode + b);
-        for (int c = kPadCode; c < kPadCode + 128; c++)
-            if (pad_name(c)) r.push_back(c);
-        return r;
-    }();
-    return v;
-}
 void run_on_game_thread(std::function<void(unsigned)> fn) {
     std::lock_guard lk(g_lock);
     g_jobs.push_back(std::move(fn));
@@ -1432,6 +1418,7 @@ bool blocks_gameplay_pointer() { return block_scripted_pointer() && noninteracti
 void press_back() { back_key(); }
 void begin_capture(int i) { g_capture = i; }
 bool capturing() { return g_capture >= 0; }
+bool waiting_for_key() { return g_capture >= 0 && g_capture < kPadBindBase; }
 bool fast_forwarding() { return g_fast_forward; }
 void set_test_mode(bool on) { g_test = on; }
 void set_give_weapons(bool on) { g_give_weapons = on; }
@@ -1688,6 +1675,10 @@ void pad_button(int code, bool down) {
             if (code == active_pad_code(P_FIRE)) g_lmb = false;
             return;
         }
+        // Moving, A and the shoulder buttons arrive there as keys, as in every menu.
+        if (native_options::is_open() && b != SDL_CONTROLLER_BUTTON_A && b != SDL_CONTROLLER_BUTTON_LEFTSHOULDER &&
+            b != SDL_CONTROLLER_BUTTON_RIGHTSHOULDER && (b < SDL_CONTROLLER_BUTTON_DPAD_UP || b > SDL_CONTROLLER_BUTTON_DPAD_RIGHT))
+            return native_options::pad_button(b);
         // (there is no HUD to ask on the title screen)
         const bool in_rig = hud_live() && fn_in_rig && (cpu::call(fn_in_rig, {g_hud}) & 0xff);
         const bool in_pause = in_rig && fn_in_pause_menu && (cpu::call(fn_in_pause_menu, {g_hud}) & 0xff);
@@ -1850,6 +1841,22 @@ bool pad_event(const SDL_Event& e) {
     }
 }
 
+// Keyboard or mouse in use again: prompts go back to keys.
+void note_device(const SDL_Event& e, SDL_Window* win) {
+    if ((e.type == SDL_KEYDOWN && e.key.keysym.unused != kSynth) || e.type == SDL_MOUSEBUTTONDOWN ||
+        (e.type == SDL_MOUSEMOTION && std::abs(e.motion.xrel) + std::abs(e.motion.yrel) > 6)) {
+        g_pad_active = false;
+        // In menus, mouse input makes the cursor visible again (not during cutscenes).
+        const bool focused = !win || (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0;
+        if (!should_hide_cursor(g_mouse_captured, false, cutscene_active(), g_keys[SDL_SCANCODE_LALT], focused) &&
+            (e.type == SDL_MOUSEBUTTONDOWN ||
+             (e.type == SDL_MOUSEMOTION && std::abs(e.motion.xrel) + std::abs(e.motion.yrel) > 6))) {
+            SDL_ShowCursor(SDL_ENABLE);
+            g_cutscene_hid_cursor = false;
+        }
+    }
+}
+
 bool event(const SDL_Event& e, SDL_Window* win) {
     sync_native_input_reset();
     // Events are polled before frame(). Hand ownership back immediately when a
@@ -1866,19 +1873,7 @@ bool event(const SDL_Event& e, SDL_Window* win) {
         return false;
     }
     if (pad_event(e)) return true;
-    // keyboard or mouse in use again: prompts go back to keys
-    if ((e.type == SDL_KEYDOWN && e.key.keysym.unused != kSynth) || e.type == SDL_MOUSEBUTTONDOWN ||
-        (e.type == SDL_MOUSEMOTION && std::abs(e.motion.xrel) + std::abs(e.motion.yrel) > 6)) {
-        g_pad_active = false;
-        // In menus, mouse input makes the cursor visible again (not during cutscenes).
-        const bool focused = !win || (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0;
-        if (!should_hide_cursor(g_mouse_captured, false, cutscene_active(), g_keys[SDL_SCANCODE_LALT], focused) &&
-            (e.type == SDL_MOUSEBUTTONDOWN ||
-             (e.type == SDL_MOUSEMOTION && std::abs(e.motion.xrel) + std::abs(e.motion.yrel) > 6))) {
-            SDL_ShowCursor(SDL_ENABLE);
-            g_cutscene_hid_cursor = false;
-        }
-    }
+    note_device(e, win);
     if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
         SDL_Scancode sc = e.key.keysym.scancode;
         if (sc > 0 && sc < SDL_NUM_SCANCODES) g_keys[sc] = e.type == SDL_KEYDOWN;

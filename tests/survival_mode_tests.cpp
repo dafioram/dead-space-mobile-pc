@@ -1176,10 +1176,8 @@ void test_android_select_art_fallback() {
                                  "framework_mainmenu/prfl_on_frame.tif"});
     add_layout("UI_BUTTON_ARROW_LEFT_OFF", {"buttons/btn_arrow_menu_off.tif", "icons/icon_arrow_menu.tif"});
     add_layout("UI_OTHER", {"buttons/btn_arrow_menu_off.tif"});
-    add_layout("UI_OPTIONS_MAIN", {"BTN_ARROW_RIGHT", "BTN_BACK"});
     require(survival_core::patch_android_select_art(db), "Android select artwork applied");
-    // 5:4: 400 units across, so the arrows sit inside the window frame and shrink beside the option rows
-    require(survival_core::patch_menu_arrows(db, 400.0f), "menu arrows placed");
+    survival_core::fit_menu_arrows(db, 400.0f);  // 5:4
 
     sbin::Database v;
     require(v.parse(db.serialize()), "Android select artwork layouts parse cleanly");
@@ -1206,34 +1204,17 @@ void test_android_select_art_fallback() {
         } else if (lid == "UI_BUTTON_ARROW_LEFT_OFF") {
             require(image(0) == "buttons/btn_btm_sml_off.tif", "arrow frame replaced");
             require(image(1) == "icons/icon_arrow_right.tif" && x(1, 0) > x(1, 1), "left arrow is mirrored");
-            require(std::fabs(x(0, 1) - 22.0f) < 0.01f, "arrow artwork shrinks to the strip beside the rows on 5:4");
-            ++checked;
-        } else if (lid == "UI_OPTIONS_MAIN") {
-            require(x(0, 1) - 5.0f == 196.0f, "Options right arrow stays on a 5:4 screen");
-            require(x(1, 0) == 1.0f && x(1, 1) == 2.0f, "other Options widgets stay in place");
+            require(std::fabs(x(0, 1) - 22.0f) < 0.01f, "arrow artwork shrinks to the strip beside the page on 5:4");
             ++checked;
         } else if (lid == "UI_OTHER") {
             require(image(0) == "buttons/btn_arrow_menu_off.tif", "unrelated layouts untouched");
             ++checked;
         }
     }
-    require(checked == 4, "all artwork fallback layouts verified");
+    require(checked == 3, "all artwork fallback layouts verified");
 
-    // 16:9 and wider: full size, just outside the Options window frame (x -208..197), however wide the screen
-    for (const float width : {568.9f, 746.7f}) {
+    for (const float width : {568.9f, 746.7f})
         require(survival_core::menu_arrow_scale(width) == 1.0f, "arrows are full size on wide screens");
-        sbin::Database wide;
-        require(wide.parse(db.serialize()) && survival_core::patch_menu_arrows(wide, width), "wide menu arrows placed");
-        bool seen = false;
-        survival_core::detail::edit_layout_entities(
-            wide, [](const std::string& l) { return l == "UI_OPTIONS_MAIN"; },
-            [&](const std::string&, survival_core::detail::LayoutEntityEdit& e) {
-                if (e.name != "BTN_ARROW_RIGHT") return false;
-                seen = e.points[1].x - 5.0f == 232.0f && e.points[0].x == 202.0f && e.points[0].ax == 0.5f;
-                return false;
-            });
-        require(seen, "right arrow is attached to the frame edge");
-    }
     require(survival_core::menu_arrow_scale(426.7f) == 1.0f, "4:3 keeps full-size arrows");
     require(survival_core::menu_arrow_scale(400.0f) < 0.7f, "5:4 shrinks them");
 }
