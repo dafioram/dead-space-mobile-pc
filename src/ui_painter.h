@@ -68,6 +68,7 @@ private:
     void draw_with_shader();
     void draw_fixed_function();
     void upload();
+    void mark_changed(int x, int y, int w, int h);
 
     std::string assets_;
     std::array<companion::Font, 3> fonts_;  // western; Chinese and Korean; Japanese
@@ -81,7 +82,7 @@ private:
     std::map<std::pair<char32_t, int>, Glyph> glyphs_;  // by character and size
     std::vector<std::uint8_t> atlas_;                   // coverage; its first pixels are solid, for shapes
     int shelf_x_ = 0, shelf_y_ = 0, shelf_h_ = 0;
-    bool atlas_changed_ = false;
+    std::array<int, 4> changed_{};  // the part of it that OpenGL does not have yet: left, top, right, bottom
     unsigned texture_ = 0, program_ = 0, vao_ = 0, buffer_ = 0;
     int u_scale_ = -1, u_atlas_ = -1;
     bool shader_failed_ = false;

@@ -3,6 +3,8 @@
 #include <iostream>
 #include <stdexcept>
 
+#include "ui_text.h"
+
 using namespace options;
 
 namespace {
@@ -269,6 +271,14 @@ void test_mouse() {
     require(m.click(at(prompt_button(kHd, 1, 3))).kind == Effect::discard, "its buttons can");
 }
 
+void test_cutting_text() {
+    const auto cut = [](std::string s) { return ui::drop_last_char(s), s; };
+    require(cut("Ger\xc3\xa4t") == "Ger\xc3\xa4", "a plain letter goes alone, not with the one before it");
+    require(cut("Ger\xc3\xa4") == "Ger", "a letter of two bytes goes whole");
+    require(cut("\xe9\x9f\xb3\xe9\x87\x8f") == "\xe9\x9f\xb3" && cut("\xe9\x9f\xb3" "3") == "\xe9\x9f\xb3", "and one of three");
+    require(cut("a") == "" && cut("\xc3\xa4") == "" && cut("") == "" && cut("\x80") == "", "down to nothing");
+}
+
 }  // namespace
 
 int main() {
@@ -281,6 +291,7 @@ int main() {
         test_closing_asks();
         test_reset();
         test_mouse();
+        test_cutting_text();
     } catch (const std::exception& e) {
         std::cerr << "options model test failed: " << e.what() << "\n";
         return 1;

@@ -1,4 +1,5 @@
 #include "options_screen.h"
+#include "ui_text.h"
 
 #include <algorithm>
 #include <cmath>
@@ -104,11 +105,7 @@ void Screen::fitted(float x, float y, float size, const std::string& text, float
         size = std::max(smallest, std::min(size * width / w, size * 0.98f));
     if (w <= width) return painter.text(x, y, size, text, color, align);
     std::string cut_text = text;
-    while (!cut_text.empty() && painter.text_width(size, cut_text + "...") > width) {
-        do cut_text.pop_back();
-        while (!cut_text.empty() && (static_cast<unsigned char>(cut_text.back()) & 0xc0) == 0x80);
-        if (!cut_text.empty() && static_cast<unsigned char>(cut_text.back()) >= 0xc0) cut_text.pop_back();
-    }
+    while (!cut_text.empty() && painter.text_width(size, cut_text + "...") > width) ui::drop_last_char(cut_text);
     painter.text(x, y, size, cut_text + "...", color, align);
 }
 

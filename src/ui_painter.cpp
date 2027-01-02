@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include "hle/gles.h"
 #include "host_file.h"
@@ -168,7 +169,7 @@ const Painter::Glyph* Painter::glyph(char32_t c, int em_px) {
         shelf_h_ = std::max(shelf_h_, g.h + 1);
         for (int y = 0; y < g.h; y++)
             std::copy_n(&bitmap.alpha[std::size_t(y) * std::size_t(g.w)], g.w, &atlas_[std::size_t(g.y + y) * kAtlasSide + std::size_t(g.x)]);
-        atlas_changed_ = true;
+        mark_changed(g.x, g.y, g.w, g.h);
     }
     return &glyphs_.emplace(key, g).first->second;
 }
@@ -178,7 +179,13 @@ void Painter::new_atlas() {
     atlas_.assign(std::size_t(kAtlasSide) * kAtlasSide, 0);
     for (int y = 0; y < 4; y++) std::fill_n(&atlas_[std::size_t(y) * kAtlasSide], 4, std::uint8_t(255));
     shelf_x_ = 5, shelf_y_ = 0, shelf_h_ = 5;
-    atlas_changed_ = true;
+    mark_changed(0, 0, kAtlasSide, kAtlasSide);
+}
+
+void Painter::mark_changed(int x, int y, int w, int h) {
+    auto& [left, top, right, bottom] = changed_;
+    if (right <= left) changed_ = {x, y, x + w, y + h};
+    else changed_ = {std::min(left, x), std::min(top, y), std::max(right, x + w), std::max(bottom, y + h)};
 }
 
 void Painter::text(float x, float y, float size, std::string_view s, Color color, Align align) {
@@ -366,10 +373,14 @@ void Painter::upload() {
     const bool first = !texture_;
     if (first) glGenTextures(1, &texture_);
     glBindTexture(GL_TEXTURE_2D, texture_);
-    if (!first && !atlas_changed_) return;
-    atlas_changed_ = false;
-    std::vector<std::uint8_t> rgba(atlas_.size() * 4, 255);  // (a format that every OpenGL here has)
-    for (std::size_t i = 0; i < atlas_.size(); i++) rgba[i * 4 + 3] = atlas_[i];
+    if (first) changed_ = {0, 0, kAtlasSide, kAtlasSide};
+    const auto [left, top, right, bottom] = std::exchange(changed_, {});
+    const int w = right - left, h = bottom - top;
+    if (w <= 0) return;
+    std::vector<std::uint8_t> rgba(std::size_t(w) * std::size_t(h) * 4, 255);  // (a format that every OpenGL here has)
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            rgba[(std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4 + 3] = atlas_[std::size_t(top + y) * kAtlasSide + std::size_t(left + x)];
     constexpr GLenum kStore[] = {GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_PIXELS};
     GLint old[4];
     for (int i = 0; i < 4; i++) old[i] = get_int(kStore[i]), glPixelStorei(kStore[i], i == 0 ? 4 : 0);
@@ -382,7 +393,8 @@ void Painter::upload() {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kAtlasSide, kAtlasSide, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+    if (first) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+    else glTexSubImage2D(GL_TEXTURE_2D, 0, left, top, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
     if (unpack) gl.BindBuffer(kUnpackBuffer, GLuint(unpack));
     for (int i = 0; i < 4; i++) glPixelStorei(kStore[i], old[i]);
 }
@@ -415,7 +427,8 @@ void Painter::draw_with_shader() {
     std::array<GLenum, 4> targets{};
     for (std::size_t i = 0; i < targets.size(); i++) targets[i] = GLenum(get_int(GLenum(GL_DRAW_BUFFER0 + i)));
     const GLenum picture = GL_COLOR_ATTACHMENT0;
-    if (gl.DrawBuffers) gl.DrawBuffers(1, &picture);
+    const bool attachments = gl.DrawBuffers && hle::g_default_fbo;  // (the window itself has none)
+    if (attachments) gl.DrawBuffers(1, &picture);
 
     upload();
     glViewport(0, 0, width_, height_);
@@ -443,7 +456,7 @@ void Painter::draw_with_shader() {
         glDrawArrays(GL_TRIANGLES, GLint(batches_[i].first), GLsizei(end - batches_[i].first));
     }
 
-    if (gl.DrawBuffers) {
+    if (attachments) {
         GLsizei count = GLsizei(targets.size());
         while (count > 1 && targets[std::size_t(count - 1)] == GL_NONE) count--;
         gl.DrawBuffers(count, targets.data());

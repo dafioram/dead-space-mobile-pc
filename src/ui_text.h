@@ -26,4 +26,10 @@ inline void append_utf8(std::string& to, char32_t c) {
     else to += {char(0xe0 | (c >> 12)), char(0x80 | ((c >> 6) & 0x3f)), char(0x80 | (c & 0x3f))};
 }
 
+// Removes the last character, all bytes of it.
+inline void drop_last_char(std::string& s) {
+    while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xc0) == 0x80) s.pop_back();
+    if (!s.empty()) s.pop_back();
+}
+
 }  // namespace ui

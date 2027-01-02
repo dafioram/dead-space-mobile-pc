@@ -39,7 +39,7 @@ using options::Row;
 // shown with the functions that the setters use themselves. Two functions must stay unused: Settings::resetSettings and
 // resetSettingsNotBrightness also select the first save slot.
 struct Game {
-    u32 instance, language, language_count, language_at, set_language, sfx, set_sfx, music, set_music, brightness, set_brightness,
+    u32 instance, language, language_count, language_at, set_language, free_text, sfx, set_sfx, music, set_music, brightness, set_brightness,
         subtitles, set_subtitles, tutorials, set_tutorials, reload, set_reload, sensitivity, set_sensitivity, inverted, set_inverted,
         sounds, category_volume, play_sound, world_brightness, application, on_language, title_state;
 } fn{};
@@ -51,6 +51,7 @@ bool find_functions() {
         {&fn.language_count, "_ZN8Settings16getLanguageCountEv"},
         {&fn.language_at, "_ZN8Settings20getSupportedLanguageEi"},
         {&fn.set_language, "_ZN8Settings18setLanguageByIndexEi"},
+        {&fn.free_text, "_ZN5eastl12basic_stringIwN2im20StringEASTLAllocatorEED1Ev"},
         {&fn.sfx, "_ZNK8Settings12getSFXVolumeEv"},
         {&fn.set_sfx, "_ZN8Settings12setSFXVolumeEf"},
         {&fn.music, "_ZNK8Settings14getMusicVolumeEv"},
@@ -131,6 +132,7 @@ int language_index() {
     std::memset(mem::host(text), 0, 32);
     cpu::call(fn.language, {text, game_settings()});
     const std::string now = read_wstring(text);
+    cpu::call(fn.free_text, {text});
     const int count = int(cpu::call(fn.language_count, {game_settings()}));
     for (int i = 0; i < count; i++) {
         const u32 language = cpu::call(fn.language_at, {game_settings(), u32(i)});
